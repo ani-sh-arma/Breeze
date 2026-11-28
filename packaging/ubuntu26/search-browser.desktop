@@ -1,0 +1,21 @@
+[Desktop Entry]
+Name=Search
+GenericName=Web Browser
+Comment=A small, fast, quiet web browser
+Exec=/opt/search-browser/search-browser %U
+Terminal=false
+Type=Application
+Icon=search-browser
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=Search
+StartupNotify=true
+Actions=new-window;new-private-tab;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/opt/search-browser/search-browser
+
+[Desktop Action new-private-tab]
+Name=New Private Tab
+Exec=/opt/search-browser/search-browser --private

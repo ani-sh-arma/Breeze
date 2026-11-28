@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""
+Bench CLI for SearchLinux — mirrors Search/bench over Unix domain socket.
+Usage:
+  ./bench probe
+  ./bench open https://example.com
+  ./bench wait <tabId>
+  ./bench text <tabId>
+  ./bench shot <tabId> out.png
+  ./bench click <tabId> "button.go"
+  ./bench close all
+"""
+import json
+import os
+import socket
+import sys
+
+
+def socket_path() -> str:
+    xdg = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    probe = os.environ.get("SEARCH_PROBE", "")
+    if probe:
+        cleaned = "".join(c for c in probe.lower() if c.isalnum() or c == "-")
+        world = "test" if not cleaned or cleaned in ("1", "test") else cleaned
+        folder = os.path.join(xdg, f"search-browser-{world}")
+    else:
+        folder = os.path.join(xdg, "search-browser")
+    return os.path.join(folder, "bench.sock")
+
+
+def send(payload: dict) -> dict:
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(socket_path())
+    sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+    buf = b""
+    while b"\n" not in buf:
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    sock.close()
+    return json.loads(buf.decode("utf-8").splitlines()[0])
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 1
+    cmd = sys.argv[1]
+    if cmd == "probe":
+        print(json.dumps(send({"cmd": "probe"}), indent=2))
+    elif cmd == "open":
+        print(json.dumps(send({"cmd": "open", "url": sys.argv[2]})))
+    elif cmd == "wait":
+        print(json.dumps(send({"cmd": "wait", "id": sys.argv[2] if len(sys.argv) > 2 else None})))
+    elif cmd == "text":
+        print(send({"cmd": "text", "id": sys.argv[2] if len(sys.argv) > 2 else None}).get("text", ""))
+    elif cmd == "shot":
+        tab_id = sys.argv[2] if len(sys.argv) > 3 else None
+        out = sys.argv[3] if len(sys.argv) > 3 else sys.argv[2]
+        print(json.dumps(send({"cmd": "shot", "id": tab_id, "path": out})))
+    elif cmd == "click":
+        print(json.dumps(send({"cmd": "click", "id": sys.argv[2], "selector": sys.argv[3]})))
+    elif cmd == "close":
+        print(json.dumps(send({"cmd": "close", "id": sys.argv[2] if len(sys.argv) > 2 else "all"})))
+    elif cmd == "quit":
+        print(json.dumps(send({"cmd": "quit"})))
+    else:
+        print(f"Unknown command: {cmd}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

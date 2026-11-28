@@ -1,0 +1,20 @@
+{
+  "name": "search-linux",
+  "version": "1.0.0",
+  "description": "Search browser ported to Linux (Ubuntu 26 LTS) on Chromium via Electron",
+  "main": "dist/main/index.js",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "start": "npm run build && electron .",
+    "start:dev": "npm run build && electron . --no-sandbox",
+    "test": "npm run build && npx tsc -p tsconfig.tests.json && node --test dist-tests/tests/*.test.js",
+    "pack:deb": "npm run build && node scripts/build-deb.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "typescript": "^5.8.2",
+    "@types/node": "^22.13.10"
+  }
+}
