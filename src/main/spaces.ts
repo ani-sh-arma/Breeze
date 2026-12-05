@@ -100,6 +100,15 @@ export class SpacesAndProfiles {
     return true;
   }
 
+  moveSpace(id: string, delta: -1 | 1): boolean {
+    const idx = this.spaces.findIndex((s) => s.id === id);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= this.spaces.length) return false;
+    [this.spaces[idx], this.spaces[nextIdx]] = [this.spaces[nextIdx], this.spaces[idx]];
+    this.saveSpaces();
+    return true;
+  }
+
   createProfile(name: string): Profile {
     const profileId = crypto.randomUUID();
     const homeSpaceId = crypto.randomUUID();

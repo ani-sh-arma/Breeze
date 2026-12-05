@@ -44,6 +44,14 @@ contextBridge.exposeInMainWorld('searchUI', {
     ipcRenderer.on('browser:newSpace', listener);
     return () => ipcRenderer.removeListener('browser:newSpace', listener);
   },
+  onEditSpace: (cb: (data: { id: string; name: string; colour: number; icon: string; sharesSignIns: boolean }) => void) => {
+    const listener = (
+      _e: Electron.IpcRendererEvent,
+      data: { id: string; name: string; colour: number; icon: string; sharesSignIns: boolean }
+    ) => cb(data);
+    ipcRenderer.on('browser:editSpace', listener);
+    return () => ipcRenderer.removeListener('browser:editSpace', listener);
+  },
   onRenameTab: (cb: (data: { id: string; name: string }) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, data: { id: string; name: string }) => cb(data);
     ipcRenderer.on('browser:renameTab', listener);

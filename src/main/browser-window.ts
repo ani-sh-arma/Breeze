@@ -31,6 +31,8 @@ import {
   PendingPasskeyPrompt,
   PendingPasswordSave,
   Prefs,
+  SIDEBAR_WIDTH_PX,
+  SidebarWidthPreset,
   TabGroup,
   TabSnapshot,
   TabSplit,
@@ -2619,6 +2621,134 @@ export class SearchWindow {
     return split ? split.tabs : [active];
   }
 
+  /** Whether the non-default active space should draw a colored window outline. */
+  private hasActiveSpaceOutline(): boolean {
+    const prefs = this.services.prefs.current;
+    if (!prefs.spaceDifferentiator || !prefs.usesSpaces) return false;
+    if (this.currentSpaceId === FIRST_SPACE_ID) return false;
+    const sp = this.services.spaces.allSpaces(this.currentProfileId).find((s) => s.id === this.currentSpaceId);
+    return Boolean(sp && sp.colour >= 1 && sp.colour <= 5);
+  }
+
+  /** Strip known tracking parameters from a URL when copying clean links. */
+  private cleanTrackingUrl(rawUrl: string): { url: string; cleaned: boolean } {
+    try {
+      const u = new URL(rawUrl);
+      let removed = false;
+      for (const k of Array.from(u.searchParams.keys())) {
+        if (/^(utm_|fbclid|gclid|dclid|mc_|igshid|_hs|ref$)/i.test(k)) {
+          u.searchParams.delete(k);
+          removed = true;
+        }
+      }
+      return { url: u.toString(), cleaned: removed };
+    } catch {
+      return { url: rawUrl, cleaned: false };
+    }
+  }
+
+  private copyCleanLink(rawUrl: string): void {
+    if (!rawUrl || rawUrl === 'about:blank') {
+      this.showToast({ title: 'Nothing to copy', description: 'This tab has no page URL yet.', variant: 'info' });
+      return;
+    }
+    const res = this.cleanTrackingUrl(rawUrl);
+    clipboard.writeText(res.url);
+    this.showToast({
+      title: res.cleaned ? 'Clean link copied' : 'URL copied to clipboard',
+      description: res.url,
+      variant: 'success',
+    });
+  }
+
+  private toggleBookmarkForTab(tab: ManagedTab): void {
+    const url = tab.view?.webContents.getURL() || tab.snapshot.url;
+    if (!url || url === 'about:blank' || tab.snapshot.internalPage) return;
+    const bm = this.services.getBookmarks(this.currentProfileId);
+    if (bm.contains(url)) {
+      bm.removeByUrl(url);
+      this.showToast('Bookmark removed');
+    } else {
+      bm.addSite(tab.snapshot.title || url, url);
+      this.showToast('Bookmarked');
+    }
+    this.pushState();
+  }
+
+  private toggleKeepAwakeForTab(tab: ManagedTab): void {
+    const url = tab.view?.webContents.getURL() || tab.snapshot.url;
+    try {
+      const host = withoutWww(new URL(url).hostname);
+      if (!host) return;
+      const cur = new Set(this.services.prefs.current.keepAwakeHosts);
+      if (cur.has(host)) cur.delete(host);
+      else cur.add(host);
+      this.services.prefs.update({ keepAwakeHosts: Array.from(cur) });
+      tab.snapshot.keepAwake = cur.has(host);
+      this.pushState();
+    } catch {
+      // ignore non-HTTP URLs
+    }
+  }
+
+  private closeSpaceTabs(spaceId: string, predicate: (t: ManagedTab, idx: number, list: ManagedTab[]) => boolean): number {
+    const list = this.tabsBySpace.get(spaceId);
+    if (!list) return 0;
+    const toClose = list.filter((t, i) => predicate(t, i, list));
+    if (toClose.length === 0) return 0;
+    const closeIds = new Set(toClose.map((t) => t.snapshot.id));
+
+    if (spaceId === this.currentSpaceId && this.activeTabId && closeIds.has(this.activeTabId)) {
+      const survivor = list.find((t) => !closeIds.has(t.snapshot.id));
+      if (survivor) this.selectTab(survivor.snapshot.id);
+    }
+
+    for (const tab of toClose) {
+      if (!tab.snapshot.shy && !tab.snapshot.bench && tab.snapshot.url !== 'about:blank') {
+        this.closedTabs.unshift({
+          entry: this.toSessionEntry(tab),
+          spaceId: tab.spaceId,
+          closedAt: Date.now(),
+        });
+      }
+      this.destroyTabView(tab);
+    }
+    this.closedTabs = this.closedTabs.slice(0, 30);
+
+    const remaining = list.filter((t) => !closeIds.has(t.snapshot.id));
+    this.splits = this.splits
+      .map((s) => {
+        if (!s.tabs.some((tid) => closeIds.has(tid))) return s;
+        const nextTabs = s.tabs.filter((tid) => !closeIds.has(tid));
+        if (nextTabs.length < 2) return null;
+        return {
+          ...s,
+          tabs: nextTabs,
+          sizes: nextTabs.map(() => 1 / nextTabs.length),
+          focused: nextTabs.includes(s.focused) ? s.focused : nextTabs[0],
+        };
+      })
+      .filter((s): s is TabSplit => s !== null);
+    this.mruIds = this.mruIds.filter((tid) => !closeIds.has(tid));
+
+    if (remaining.length === 0) {
+      const blank = this.makeManagedTab({ spaceId, url: 'about:blank' });
+      remaining.push(blank);
+      if (spaceId === this.currentSpaceId) this.activeTabId = blank.snapshot.id;
+      else this.activeTabBySpace.set(spaceId, blank.snapshot.id);
+    } else if (spaceId !== this.currentSpaceId) {
+      const prevActive = this.activeTabBySpace.get(spaceId);
+      if (!prevActive || closeIds.has(prevActive)) {
+        this.activeTabBySpace.set(spaceId, remaining[0].snapshot.id);
+      }
+    }
+    this.tabsBySpace.set(spaceId, remaining);
+    this.persistSession(spaceId);
+    if (spaceId === this.currentSpaceId) this.layoutViews();
+    this.pushState();
+    return toClose.length;
+  }
+
   layoutViews(): void {
     if (this.win.isDestroyed()) return;
     const [winW, winH] = this.win.getContentSize();
@@ -2654,12 +2784,16 @@ export class SearchWindow {
     const useCard = prefs.cardEdge && (!isFull || prefs.keepCardInFullScreen) && (prefs.sidebar || isFull);
     const gap = useCard ? 8 : 0;
     const borderOffset = useCard ? 1 : 0;
+    const edgeOutline = !useCard && this.hasActiveSpaceOutline() ? 2 : 0;
     const sidePanelSpace = this.sidePanelUrl ? this.sidePanelWidth + gap : 0;
+    const topBar = stripHeight + bookmarksHeight + addressTopHeight + splitBarHeight;
 
-    const stageX = (prefs.sidePosition === 'left' ? colWidth : 0) + gap + borderOffset;
-    const stageY = stripHeight + bookmarksHeight + addressTopHeight + splitBarHeight + gap + borderOffset;
-    const stageW = Math.max(100, winW - colWidth - (gap + borderOffset) * 2 - sidePanelSpace);
-    const stageH = Math.max(100, winH - stageY - gap - borderOffset);
+    const leftMargin = (prefs.sidePosition === 'left' && colWidth > 0 ? colWidth : edgeOutline) + gap + borderOffset;
+    const rightMargin = (prefs.sidePosition === 'right' && colWidth > 0 ? colWidth : edgeOutline) + gap + borderOffset + sidePanelSpace;
+    const stageX = leftMargin;
+    const stageY = (topBar > 0 ? topBar : edgeOutline) + gap + borderOffset;
+    const stageW = Math.max(100, winW - leftMargin - rightMargin);
+    const stageH = Math.max(100, winH - stageY - edgeOutline - gap - borderOffset);
 
     const visibleIds = new Set(this.visibleTabIds());
 
@@ -3270,16 +3404,40 @@ export class SearchWindow {
       case 'tab:contextMenu': {
         if (this.floatingSidebarOpen) this.floatingInteractUntil = Date.now() + 2500;
         const id = String(payload.id ?? '');
-        const tab = this.tabs.find((t) => t.snapshot.id === id);
-        if (!tab) return false;
+        const tabIndex = this.tabs.findIndex((t) => t.snapshot.id === id);
+        if (tabIndex < 0) return false;
+        const tab = this.tabs[tabIndex];
+        const tabUrl = tab.view?.webContents.getURL() || tab.snapshot.url;
+        const isWebPage = Boolean(tabUrl && tabUrl !== 'about:blank' && !tab.snapshot.internalPage);
+        const bm = this.services.getBookmarks(this.currentProfileId);
+        const isBookmarked = isWebPage && bm.contains(tabUrl);
         const spaces = this.services.spaces.allSpaces(this.currentProfileId);
         const groups = this.services.prefs.current.usesTabGroups ? this.tabGroups : [];
+        const otherUnpinnedCount = this.tabs.filter(
+          (t) => t.snapshot.id !== id && !t.snapshot.pin && !t.snapshot.everywhere
+        ).length;
+        const belowUnpinnedCount =
+          !tab.snapshot.pin && !tab.snapshot.everywhere
+            ? this.tabs.filter((t, idx) => idx > tabIndex && !t.snapshot.pin && !t.snapshot.everywhere).length
+            : 0;
+
         const menuItems: Electron.MenuItemConstructorOptions[] = [
           {
-            label: tab.snapshot.everywhere ? 'Remove from Essentials' : 'Add to Essentials',
-            click: () => void this.performAction('tab:essential', { id }),
+            label: 'Reload Tab',
+            enabled: isWebPage,
+            click: () => tab.view?.webContents.reload(),
           },
-          { label: tab.snapshot.pin && !tab.snapshot.everywhere ? 'Unpin Tab' : 'Pin Tab', click: () => void this.performAction('tab:pin', { id }) },
+          {
+            label: 'Hard Reload (Ignore Cache)',
+            enabled: isWebPage,
+            click: () => tab.view?.webContents.reloadIgnoringCache(),
+          },
+          { type: 'separator' },
+          {
+            label: isBookmarked ? 'Remove Bookmark' : 'Add Bookmark',
+            enabled: isWebPage,
+            click: () => this.toggleBookmarkForTab(tab),
+          },
           {
             label: 'Duplicate Tab',
             click: () => {
@@ -3288,11 +3446,39 @@ export class SearchWindow {
             },
           },
           {
+            label: 'Copy Link',
+            click: () => {
+              clipboard.writeText(tabUrl);
+              this.showToast({ title: 'URL copied to clipboard', description: tabUrl, variant: 'success' });
+            },
+          },
+          {
+            label: 'Copy Clean Link',
+            enabled: isWebPage,
+            click: () => this.copyCleanLink(tabUrl),
+          },
+          { type: 'separator' },
+          {
+            label: tab.snapshot.everywhere ? 'Remove from Essentials' : 'Add to Essentials',
+            click: () => void this.performAction('tab:essential', { id }),
+          },
+          {
+            label: tab.snapshot.pin && !tab.snapshot.everywhere ? 'Unpin Tab' : 'Pin Tab',
+            click: () => void this.performAction('tab:pin', { id }),
+          },
+          {
             label: 'Rename Tab…',
             click: () => void this.performAction('view:renameTab', { id }),
           },
-          { label: 'Copy Link', click: () => { const u = tab.view?.webContents.getURL() || tab.snapshot.url; clipboard.writeText(u); this.showToast({ title: 'URL copied to clipboard', description: u, variant: 'success' }); } },
-          { label: tab.snapshot.muted ? 'Unmute Tab' : 'Mute Tab', click: () => void this.performAction('tab:mute', { id }) },
+          {
+            label: tab.snapshot.muted ? 'Unmute Tab' : 'Mute Tab',
+            click: () => void this.performAction('tab:mute', { id }),
+          },
+          {
+            label: tab.snapshot.keepAwake ? 'Allow Tab to Sleep' : 'Keep Site Awake',
+            enabled: isWebPage,
+            click: () => this.toggleKeepAwakeForTab(tab),
+          },
           {
             label: 'Split with Active Tab',
             enabled: Boolean(this.activeTabId && this.activeTabId !== id),
@@ -3333,7 +3519,35 @@ export class SearchWindow {
               })),
           });
         }
-        menuItems.push({ type: 'separator' }, { label: 'Close Tab', click: () => this.closeTab(id) });
+        menuItems.push(
+          { type: 'separator' },
+          {
+            label: 'Reopen Closed Tab',
+            enabled: this.closedTabs.length > 0,
+            click: () => this.reopenClosedTab(),
+          },
+          {
+            label: 'Close Other Unpinned Tabs',
+            enabled: otherUnpinnedCount > 0,
+            click: () => {
+              this.closeSpaceTabs(
+                this.currentSpaceId,
+                (t) => t.snapshot.id !== id && !t.snapshot.pin && !t.snapshot.everywhere
+              );
+            },
+          },
+          {
+            label: 'Close Tabs Below',
+            enabled: belowUnpinnedCount > 0,
+            click: () => {
+              this.closeSpaceTabs(
+                this.currentSpaceId,
+                (t, idx) => idx > tabIndex && !t.snapshot.pin && !t.snapshot.everywhere
+              );
+            },
+          },
+          { label: 'Close Tab', click: () => this.closeTab(id) }
+        );
         Menu.buildFromTemplate(menuItems).popup({ window: this.win });
         return true;
       }
@@ -3357,19 +3571,7 @@ export class SearchWindow {
       }
       case 'tab:keepAwake': {
         const tab = this.activeTab;
-        if (tab) {
-          try {
-            const host = withoutWww(new URL(tab.snapshot.url).hostname);
-            const cur = new Set(this.services.prefs.current.keepAwakeHosts);
-            if (cur.has(host)) cur.delete(host);
-            else cur.add(host);
-            this.services.prefs.update({ keepAwakeHosts: Array.from(cur) });
-            tab.snapshot.keepAwake = cur.has(host);
-            this.pushState();
-          } catch {
-            // ignore
-          }
-        }
+        if (tab) this.toggleKeepAwakeForTab(tab);
         return true;
       }
       case 'tab:openUrl':
@@ -3414,6 +3616,21 @@ export class SearchWindow {
         this.setOverlayActive(true, true, 'modal');
         this.overlayView.webContents.send('browser:newSpace');
         return true;
+      case 'view:editSpace': {
+        const targetId = String(payload.id ?? this.currentSpaceId);
+        const space = this.services.spaces.allSpaces(this.currentProfileId).find((s) => s.id === targetId);
+        if (!space) return false;
+        this.setOverlayActive(true, true, 'modal');
+        this.overlayView.webContents.send('browser:editSpace', {
+          id: space.id,
+          name: space.name,
+          colour: space.colour,
+          icon: space.icon,
+          sharesSignIns: space.sharesSignIns,
+          isDefault: space.id === FIRST_SPACE_ID,
+        });
+        return true;
+      }
       case 'view:renameTab': {
         const id = String(payload.id ?? this.activeTabId ?? '');
         const tab = this.tabs.find((t) => t.snapshot.id === id);
@@ -3429,6 +3646,12 @@ export class SearchWindow {
       case 'prefs:update': {
         const prev = this.services.prefs.current;
         const patch = { ...(payload as Partial<Prefs>) };
+        if (patch.sidebarWidth !== undefined && SIDEBAR_WIDTH_PX[patch.sidebarWidth as SidebarWidthPreset] !== undefined) {
+          patch.columnWidth = SIDEBAR_WIDTH_PX[patch.sidebarWidth as SidebarWidthPreset];
+        } else if (typeof patch.columnWidth === 'number') {
+          patch.sidebarWidth =
+            patch.columnWidth <= 264 ? 'small' : patch.columnWidth <= 312 ? 'medium' : 'large';
+        }
         if (patch.sidebarAutoHide === true && !prev.sidebarAutoHide) {
           patch.iconColumn = false;
           patch.folded = false;
@@ -3578,9 +3801,128 @@ export class SearchWindow {
           ...(payload.name !== undefined ? { name: String(payload.name) } : {}),
           ...(payload.icon !== undefined ? { icon: String(payload.icon) } : {}),
           ...(payload.colour !== undefined ? { colour: Number(payload.colour) } : {}),
+          ...(payload.sharesSignIns !== undefined ? { sharesSignIns: Boolean(payload.sharesSignIns) } : {}),
         });
-        if (updated) this.pushState();
+        if (updated) {
+          this.layoutViews();
+          this.services.broadcastAll();
+        }
         return updated;
+      }
+      case 'space:move': {
+        const delta = Number(payload.delta) < 0 ? -1 : 1;
+        const moved = this.services.spaces.moveSpace(String(payload.id ?? ''), delta);
+        if (moved) this.services.broadcastAll();
+        return moved;
+      }
+      case 'space:duplicate': {
+        const sourceId = String(payload.id ?? '');
+        const src = this.services.spaces.allSpaces(this.currentProfileId).find((s) => s.id === sourceId);
+        if (!src) return null;
+        const nextColour = src.colour > 0 ? src.colour : 1;
+        const copy = this.services.spaces.createSpace({
+          name: `${src.name} Copy`,
+          colour: nextColour,
+          icon: src.icon,
+          sharesSignIns: src.sharesSignIns,
+          profileId: src.profile,
+        });
+        const srcTabs = (this.tabsBySpace.get(sourceId) ?? []).filter((t) => !t.snapshot.everywhere);
+        const clonedTabs =
+          srcTabs.length > 0
+            ? srcTabs.map((t) => {
+                const cloned = this.makeManagedTab({
+                  spaceId: copy.id,
+                  url: t.snapshot.url,
+                  title: t.snapshot.title,
+                  pin: t.snapshot.pin,
+                  shy: t.snapshot.shy,
+                });
+                cloned.snapshot.home = t.snapshot.home;
+                cloned.snapshot.name = t.snapshot.name;
+                return cloned;
+              })
+            : [this.makeManagedTab({ spaceId: copy.id, url: 'about:blank' })];
+        this.tabsBySpace.set(copy.id, clonedTabs);
+        this.activeTabBySpace.set(copy.id, clonedTabs[0].snapshot.id);
+        this.persistSession(copy.id);
+        this.switchSpace(copy.id);
+        this.showToast({ title: `Space “${copy.name}” created`, variant: 'success' });
+        return copy;
+      }
+      case 'space:clearUnpinned': {
+        const targetId = String(payload.id ?? this.currentSpaceId);
+        const closed = this.closeSpaceTabs(targetId, (t) => !t.snapshot.pin && !t.snapshot.everywhere);
+        if (closed > 0) {
+          this.showToast({
+            title: `Closed ${closed} unpinned tab${closed === 1 ? '' : 's'}`,
+            variant: 'info',
+          });
+        }
+        return closed > 0;
+      }
+      case 'space:contextMenu': {
+        if (this.floatingSidebarOpen) this.floatingInteractUntil = Date.now() + 2500;
+        const spaceId = String(payload.id ?? '');
+        const spaces = this.services.spaces.allSpaces(this.currentProfileId);
+        const spaceIdx = spaces.findIndex((s) => s.id === spaceId);
+        if (spaceIdx < 0) return false;
+        const space = spaces[spaceIdx];
+        const isDefault = space.id === FIRST_SPACE_ID;
+        const spaceTabs = this.tabsBySpace.get(space.id) ?? [];
+        const unpinnedCount = spaceTabs.filter((t) => !t.snapshot.pin && !t.snapshot.everywhere).length;
+
+        const menuItems: Electron.MenuItemConstructorOptions[] = [
+          {
+            label: 'Switch to Space',
+            enabled: space.id !== this.currentSpaceId,
+            click: () => this.switchSpace(space.id),
+          },
+          {
+            label: 'New Tab in Space',
+            click: () => {
+              if (space.id !== this.currentSpaceId) this.switchSpace(space.id);
+              this.newTab({ fromSidebar: this.floatingSidebarOpen });
+            },
+          },
+          { type: 'separator' },
+          {
+            label: 'Edit Space…',
+            click: () => void this.performAction('view:editSpace', { id: space.id }),
+          },
+          {
+            label: 'Duplicate Space',
+            click: () => void this.performAction('space:duplicate', { id: space.id }),
+          },
+          {
+            label: 'Move Space Left',
+            enabled: spaceIdx > 0,
+            click: () => void this.performAction('space:move', { id: space.id, delta: -1 }),
+          },
+          {
+            label: 'Move Space Right',
+            enabled: spaceIdx < spaces.length - 1,
+            click: () => void this.performAction('space:move', { id: space.id, delta: 1 }),
+          },
+          { type: 'separator' },
+          {
+            label: `Close Unpinned Tabs${unpinnedCount > 0 ? ` (${unpinnedCount})` : ''}`,
+            enabled: unpinnedCount > 0,
+            click: () => void this.performAction('space:clearUnpinned', { id: space.id }),
+          },
+          {
+            label: 'Export All Spaces…',
+            click: () => void this.performAction('spaces:export'),
+          },
+          { type: 'separator' },
+          {
+            label: isDefault ? 'Delete Space (Default)' : 'Delete Space',
+            enabled: !isDefault && spaces.length > 1,
+            click: () => void this.performAction('space:delete', { id: space.id }),
+          },
+        ];
+        Menu.buildFromTemplate(menuItems).popup({ window: this.win });
+        return true;
       }
       case 'space:create': {
         const space = this.services.spaces.createSpace({
@@ -3600,9 +3942,15 @@ export class SearchWindow {
       }
       case 'space:delete': {
         const targetId = String(payload.id);
-        const spaceName = this.services.spaces.getSpace(targetId)?.name ?? 'Space';
+        const spaceName = this.services.spaces.allSpaces(this.currentProfileId).find((s) => s.id === targetId)?.name ?? 'Space';
         if (this.services.spaces.deleteSpace(targetId)) {
+          const deadTabs = this.tabsBySpace.get(targetId) ?? [];
+          for (const t of deadTabs) this.destroyTabView(t);
           this.tabsBySpace.delete(targetId);
+          this.activeTabBySpace.delete(targetId);
+          const deadIds = new Set(deadTabs.map((t) => t.snapshot.id));
+          this.splits = this.splits.filter((s) => !s.tabs.some((tid) => deadIds.has(tid)));
+          this.mruIds = this.mruIds.filter((tid) => !deadIds.has(tid));
           if (this.currentSpaceId === targetId) this.switchSpace(FIRST_SPACE_ID);
           else this.services.broadcastAll();
           this.showToast({ title: `Space “${spaceName}” deleted`, variant: 'info' });
@@ -3683,17 +4031,7 @@ export class SearchWindow {
 
       case 'bookmark:toggleActive': {
         const tab = this.activeTab;
-        if (tab && tab.snapshot.url !== 'about:blank' && !tab.snapshot.internalPage) {
-          const bm = this.services.getBookmarks(this.currentProfileId);
-          if (bm.contains(tab.snapshot.url)) {
-            bm.removeByUrl(tab.snapshot.url);
-            this.showToast('Bookmark removed');
-          } else {
-            bm.addSite(tab.snapshot.title, tab.snapshot.url);
-            this.showToast('Bookmarked');
-          }
-          this.pushState();
-        }
+        if (tab) this.toggleBookmarkForTab(tab);
         return true;
       }
       case 'bookmark:addFolder':
@@ -3942,22 +4280,7 @@ export class SearchWindow {
       case 'page:copyCleanLink':
         if (this.activeTab) {
           const rawUrl = this.activeTab.view?.webContents.getURL() || this.activeTab.snapshot.url;
-          if (!rawUrl || rawUrl === 'about:blank') {
-            this.showToast({ title: 'Nothing to copy', description: 'This tab has no page URL yet.', variant: 'info' });
-            return true;
-          }
-          try {
-            const u = new URL(rawUrl);
-            for (const k of Array.from(u.searchParams.keys())) {
-              if (/^(utm_|fbclid|gclid|dclid|mc_|igshid|_hs|ref$)/i.test(k)) u.searchParams.delete(k);
-            }
-            const cleaned = u.toString();
-            clipboard.writeText(cleaned);
-            this.showToast({ title: 'Clean link copied', description: cleaned, variant: 'success' });
-          } catch {
-            clipboard.writeText(rawUrl);
-            this.showToast({ title: 'URL copied to clipboard', description: rawUrl, variant: 'success' });
-          }
+          this.copyCleanLink(rawUrl);
         }
         return true;
 

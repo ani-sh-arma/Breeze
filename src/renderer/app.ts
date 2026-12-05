@@ -30,6 +30,16 @@ declare global {
       onOpenDownloadsPopover(cb: () => void): () => void;
       onFocusBlankOmnibox(cb: () => void): () => void;
       onNewSpace(cb: () => void): () => void;
+      onEditSpace(
+        cb: (data: {
+          id: string;
+          name: string;
+          colour: number;
+          icon: string;
+          sharesSignIns: boolean;
+          isDefault: boolean;
+        }) => void
+      ): () => void;
       onRenameTab(cb: (data: { id: string; name: string }) => void): () => void;
       action(name: string, payload?: unknown): Promise<unknown>;
       suggest(typed: string): Promise<Suggestion[]>;
@@ -45,8 +55,14 @@ declare global {
 const APP_MODE: 'chrome' | 'overlay' =
   new URLSearchParams(window.location.search).get('mode') === 'overlay' ? 'overlay' : 'chrome';
 
+const FIRST_SPACE_ID = '00000000-0000-0000-0000-000000000001';
 const SPACE_COLORS = ['transparent', '#4285f5', '#33a873', '#f59e33', '#e65466', '#9e66e6'];
 const GROUP_COLORS = ['#737373', '#4285f5', '#33a873', '#f59e33', '#e65466', '#9e66e6'];
+const SIDEBAR_WIDTH_OPTIONS: Array<{ id: 'small' | 'medium' | 'large'; label: string; px: number }> = [
+  { id: 'small', label: 'Small', px: 248 },
+  { id: 'medium', label: 'Medium', px: 288 },
+  { id: 'large', label: 'Large', px: 336 },
+];
 
 let state: BrowserStatePayload | null = null;
 let shortcutCatalog: ShortcutCommandInfo[] = [];
@@ -59,6 +75,13 @@ let newSpaceOpen = false;
 let newSpaceName = '';
 let newSpaceColour = 1;
 let newSpaceIcon = 'briefcase';
+let editSpaceOpen = false;
+let editSpaceId = '';
+let editSpaceName = '';
+let editSpaceColour = 0;
+let editSpaceIcon = 'user';
+let editSpaceSharesSignIns = false;
+let editSpaceIsDefault = false;
 let renameTabId: string | null = null;
 let renameTabValue = '';
 let lastOverlayKey = '';
@@ -235,9 +258,17 @@ function applyThemeVariables(s: BrowserStatePayload): void {
   }
 
   const sp = currentSpace(s);
-  const color = SPACE_COLORS[sp?.colour ?? 0] ?? 'transparent';
-  const wash = color === 'transparent' ? 'transparent' : `${color}18`;
-  document.documentElement.style.setProperty('--space-wash', wash);
+  const rawColor = SPACE_COLORS[sp?.colour ?? 0] ?? 'transparent';
+  const showDiff = Boolean(
+    s.prefs.spaceDifferentiator &&
+      s.prefs.usesSpaces &&
+      sp &&
+      sp.id !== FIRST_SPACE_ID &&
+      rawColor !== 'transparent'
+  );
+  document.documentElement.style.setProperty('--space-wash', showDiff ? `${rawColor}18` : 'transparent');
+  document.documentElement.style.setProperty('--space-outline', showDiff ? rawColor : 'transparent');
+  appEl.classList.toggle('has-space-outline', showDiff);
 }
 
 function formatKeyEventCombo(e: KeyboardEvent): string | null {
@@ -278,6 +309,7 @@ function syncOverlayPresence(): void {
     unveilOpen ||
     downloadsPopoverOpen ||
     newSpaceOpen ||
+    editSpaceOpen ||
     Boolean(renameTabId) ||
     s.switcherOpen ||
     Boolean(s.peek) ||
@@ -1093,6 +1125,21 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
               keywords: 'floating hover autohide drawer edge',
             }
           ),
+          customRowHtml(
+            'Sidebar Width',
+            'Choose between Small (248px), Medium (288px, default), or Large (336px) for static & floating sidebars',
+            `<div class="seg-group" role="group" aria-label="Sidebar Width">${SIDEBAR_WIDTH_OPTIONS.map(
+              (opt) =>
+                `<button class="seg-btn ${p.sidebarWidth === opt.id ? 'selected' : ''}" data-pref-sidebar-width="${opt.id}" ${
+                  noSidebar || isIconCol ? 'disabled' : ''
+                } title="${opt.label} (${opt.px}px)">${opt.label} (${opt.px}px)</button>`
+            ).join('')}</div>`,
+            {
+              disabled: noSidebar || isIconCol,
+              reason: noSidebar ? 'Requires Vertical Sidebar layout' : 'Compact Icon-Only Sidebar uses fixed icon width',
+              keywords: 'sidebar width small medium large narrow wide size columnWidth',
+            }
+          ),
           selectHtml(
             'sidebarFloatingAnimate',
             'Floating Sidebar Transition',
@@ -1408,6 +1455,17 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             disabled: !p.usesSpaces,
             reason: 'Enable Spaces first',
           }),
+          toggleHtml(
+            'spaceDifferentiator',
+            'Space Differentiator Accent & Window Outline',
+            'Highlight non-default spaces with a sidebar tint and matching colored window outline; Personal stays neutral',
+            p.spaceDifferentiator,
+            {
+              disabled: !p.usesSpaces,
+              reason: 'Enable Spaces first',
+              keywords: 'space color outline border differentiator highlight tint accent',
+            }
+          ),
           toggleHtml('freshWindow', 'Start Each Launch with Fresh Spaces (Keep Only Pins)', '', p.freshWindow),
           customRowHtml(
             `Spaces (${s.spaces.length}) & Backup`,
@@ -1738,6 +1796,13 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
         else if (val === 'true') val = true;
         else if (val === 'false') val = false;
         void window.searchUI.action('prefs:update', { [key]: val });
+      });
+    });
+
+    slot.querySelectorAll('[data-pref-sidebar-width]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const w = (el as HTMLElement).dataset.prefSidebarWidth;
+        if (w) void window.searchUI.action('prefs:update', { sidebarWidth: w });
       });
     });
 
@@ -2173,30 +2238,41 @@ function renderOverlays(s: BrowserStatePayload): void {
     `);
   }
 
-  if (newSpaceOpen) {
+  if (newSpaceOpen || editSpaceOpen) {
+    const isEdit = editSpaceOpen;
+    const modalTitle = isEdit ? 'Edit Space' : 'New Space';
+    const curName = isEdit ? editSpaceName : newSpaceName;
+    const curIcon = isEdit ? editSpaceIcon : newSpaceIcon;
+    const curColour = isEdit ? editSpaceColour : newSpaceColour;
+    const swatchesDisabled = isEdit && editSpaceIsDefault;
     parts.push(`
-      <div class="modal-backdrop" id="newspace-backdrop">
+      <div class="modal-backdrop" id="spacemodal-backdrop">
         <div class="modal-card" style="max-width:420px">
-          <div style="font-weight:600;font-size:15px;margin-bottom:10px">New Space</div>
-          <input id="newspace-input" class="text-input" style="width:100%;margin-bottom:12px" placeholder="Space name (e.g. Work, Research)" value="${esc(newSpaceName)}" />
+          <div style="font-weight:600;font-size:15px;margin-bottom:10px">${modalTitle}</div>
+          <input id="spacemodal-input" class="text-input" style="width:100%;margin-bottom:12px" placeholder="Space name (e.g. Work, Research)" value="${esc(curName)}" />
           <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">Icon</div>
           <div class="icon-picker-grid" style="margin-bottom:12px">
             ${SPACE_ICON_CHOICES.map(
-              (k) => `<button class="icon-choice ${newSpaceIcon === k ? 'selected' : ''}" data-space-icon="${k}" title="${k}">${renderSpaceIcon(k)}</button>`
+              (k) => `<button class="icon-choice ${curIcon === k ? 'selected' : ''}" data-space-icon="${k}" title="${k}">${renderSpaceIcon(k)}</button>`
             ).join('')}
           </div>
-          <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">Accent</div>
-          <div class="swatch-row">
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">Accent${swatchesDisabled ? ' (Personal space stays neutral)' : ''}</div>
+          <div class="swatch-row" ${swatchesDisabled ? 'style="opacity:0.45;pointer-events:none"' : ''}>
             ${SPACE_COLORS.slice(1)
               .map(
                 (col, i) =>
-                  `<button class="swatch ${newSpaceColour === i + 1 ? 'selected' : ''}" data-space-colour="${i + 1}" style="background:${col}" title="Color ${i + 1}"></button>`
+                  `<button class="swatch ${curColour === i + 1 ? 'selected' : ''}" data-space-colour="${i + 1}" style="background:${col}" title="Color ${i + 1}"></button>`
               )
               .join('')}
           </div>
+          ${
+            isEdit && !editSpaceIsDefault
+              ? `<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12.5px;color:var(--ink);cursor:pointer"><input type="checkbox" id="spacemodal-sharesignin" ${editSpaceSharesSignIns ? 'checked' : ''} /> Share cookies & sign-ins with Personal space</label>`
+              : ''
+          }
           <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
-            <button class="btn" id="newspace-cancel">Cancel</button>
-            <button class="btn primary" id="newspace-create">Create Space</button>
+            <button class="btn" id="spacemodal-cancel">Cancel</button>
+            <button class="btn primary" id="spacemodal-submit">${isEdit ? 'Save Changes' : 'Create Space'}</button>
           </div>
         </div>
       </div>
@@ -2433,12 +2509,17 @@ function wireTabDragHandlers(container: Element, s: BrowserStatePayload): void {
   });
 
   container.querySelectorAll('[data-space-id]').forEach((el) => {
+    const h = el as HTMLElement;
     el.addEventListener('click', () => {
-      const h = el as HTMLElement;
       void window.searchUI.action('space:switch', {
         id: h.dataset.spaceId,
         fromSidebar: h.dataset.fromSidebar === '1',
       });
+    });
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      void window.searchUI.action('space:contextMenu', { id: h.dataset.spaceId });
     });
   });
 
@@ -2544,7 +2625,7 @@ function wireChromeHandlers(s: BrowserStatePayload): void {
     const startW = s.prefs.columnWidth;
     const onMove = (ev: MouseEvent) => {
       const delta = s.prefs.sidePosition === 'left' ? ev.clientX - startX : startX - ev.clientX;
-      const next = Math.max(180, Math.min(340, startW + delta));
+      const next = Math.max(180, Math.min(380, startW + delta));
       void window.searchUI.action('prefs:update', { columnWidth: next });
     };
     const onUp = () => {
@@ -2677,41 +2758,64 @@ function wireOverlayHandlers(container: HTMLElement, s: BrowserStatePayload, hos
     });
   });
 
-  const newSpaceInp = container.querySelector('#newspace-input') as HTMLInputElement | null;
-  if (newSpaceInp) {
-    newSpaceInp.focus();
-    newSpaceInp.addEventListener('input', () => { newSpaceName = newSpaceInp.value; });
-    newSpaceInp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        const name = newSpaceInp.value.trim() || `Space ${s.spaces.length + 1}`;
-        newSpaceOpen = false;
-        renderOverlays(s);
-        void window.searchUI.action('space:create', { name, colour: newSpaceColour, icon: newSpaceIcon });
-      }
+  const submitSpaceModal = () => {
+    if (editSpaceOpen) {
+      const id = editSpaceId;
+      const name = editSpaceName.trim() || 'Space';
+      const colour = editSpaceIsDefault ? 0 : editSpaceColour;
+      const icon = editSpaceIcon;
+      const sharesSignIns = editSpaceIsDefault ? false : editSpaceSharesSignIns;
+      editSpaceOpen = false;
+      renderOverlays(s);
+      void window.searchUI.action('space:update', { id, name, colour, icon, sharesSignIns });
+    } else if (newSpaceOpen) {
+      const name = newSpaceName.trim() || `Space ${s.spaces.length + 1}`;
+      newSpaceOpen = false;
+      renderOverlays(s);
+      void window.searchUI.action('space:create', { name, colour: newSpaceColour, icon: newSpaceIcon });
+    }
+  };
+  const spaceModalInp = container.querySelector('#spacemodal-input') as HTMLInputElement | null;
+  if (spaceModalInp) {
+    spaceModalInp.focus();
+    if (editSpaceOpen) spaceModalInp.select();
+    spaceModalInp.addEventListener('input', () => {
+      if (editSpaceOpen) editSpaceName = spaceModalInp.value;
+      else newSpaceName = spaceModalInp.value;
+    });
+    spaceModalInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitSpaceModal();
     });
   }
+  container.querySelector('#spacemodal-sharesignin')?.addEventListener('change', (e) => {
+    editSpaceSharesSignIns = (e.target as HTMLInputElement).checked;
+  });
   container.querySelectorAll('[data-space-icon]').forEach((el) => {
     el.addEventListener('click', () => {
-      newSpaceIcon = (el as HTMLElement).dataset.spaceIcon || 'briefcase';
+      const icon = (el as HTMLElement).dataset.spaceIcon || 'briefcase';
+      if (editSpaceOpen) editSpaceIcon = icon;
+      else newSpaceIcon = icon;
       renderOverlays(s);
     });
   });
   container.querySelectorAll('[data-space-colour]').forEach((el) => {
     el.addEventListener('click', () => {
-      newSpaceColour = Number((el as HTMLElement).dataset.spaceColour) || 1;
+      const col = Number((el as HTMLElement).dataset.spaceColour) || 1;
+      if (editSpaceOpen) editSpaceColour = col;
+      else newSpaceColour = col;
       renderOverlays(s);
     });
   });
-  container.querySelector('#newspace-backdrop')?.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).id === 'newspace-backdrop') { newSpaceOpen = false; renderOverlays(s); }
-  });
-  container.querySelector('#newspace-cancel')?.addEventListener('click', () => { newSpaceOpen = false; renderOverlays(s); });
-  container.querySelector('#newspace-create')?.addEventListener('click', () => {
-    const name = newSpaceName.trim() || `Space ${s.spaces.length + 1}`;
+  const closeSpaceModal = () => {
     newSpaceOpen = false;
+    editSpaceOpen = false;
     renderOverlays(s);
-    void window.searchUI.action('space:create', { name, colour: newSpaceColour, icon: newSpaceIcon });
+  };
+  container.querySelector('#spacemodal-backdrop')?.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).id === 'spacemodal-backdrop') closeSpaceModal();
   });
+  container.querySelector('#spacemodal-cancel')?.addEventListener('click', closeSpaceModal);
+  container.querySelector('#spacemodal-submit')?.addEventListener('click', submitSpaceModal);
 
   const renameInp = container.querySelector('#renametab-input') as HTMLInputElement | null;
   if (renameInp) {
@@ -2971,11 +3075,12 @@ if (APP_MODE === 'overlay') {
       void window.searchUI.action('passkey:cancel');
       return;
     }
-    if (e.key === 'Escape' && (state?.siteCardOpen || unveilOpen || downloadsPopoverOpen || newSpaceOpen || renameTabId)) {
+    if (e.key === 'Escape' && (state?.siteCardOpen || unveilOpen || downloadsPopoverOpen || newSpaceOpen || editSpaceOpen || renameTabId)) {
       e.preventDefault();
       unveilOpen = false;
       downloadsPopoverOpen = false;
       newSpaceOpen = false;
+      editSpaceOpen = false;
       renameTabId = null;
       if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
       if (state) renderOverlays(state);
@@ -2985,6 +3090,7 @@ if (APP_MODE === 'overlay') {
     downloadsPopoverOpen = false;
     unveilOpen = false;
     newSpaceOpen = false;
+    editSpaceOpen = false;
     renameTabId = null;
     void window.searchUI.action('view:siteCard');
   });
@@ -2992,6 +3098,7 @@ if (APP_MODE === 'overlay') {
     unveilOpen = true;
     downloadsPopoverOpen = false;
     newSpaceOpen = false;
+    editSpaceOpen = false;
     renameTabId = null;
     if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
     if (state) renderOverlays(state);
@@ -3000,15 +3107,32 @@ if (APP_MODE === 'overlay') {
     downloadsPopoverOpen = !downloadsPopoverOpen;
     unveilOpen = false;
     newSpaceOpen = false;
+    editSpaceOpen = false;
     renameTabId = null;
     if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
     if (state) renderOverlays(state);
   });
   window.searchUI.onNewSpace(() => {
     newSpaceOpen = true;
+    editSpaceOpen = false;
     newSpaceName = '';
     newSpaceColour = ((state?.spaces.length ?? 0) % 5) + 1;
     newSpaceIcon = SPACE_ICON_CHOICES[(state?.spaces.length ?? 0) % SPACE_ICON_CHOICES.length];
+    downloadsPopoverOpen = false;
+    unveilOpen = false;
+    renameTabId = null;
+    if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
+    if (state) renderOverlays(state);
+  });
+  window.searchUI.onEditSpace((data) => {
+    editSpaceOpen = true;
+    newSpaceOpen = false;
+    editSpaceId = data.id;
+    editSpaceName = data.name;
+    editSpaceColour = data.isDefault ? 0 : data.colour || 1;
+    editSpaceIcon = data.icon || 'briefcase';
+    editSpaceSharesSignIns = data.sharesSignIns;
+    editSpaceIsDefault = data.isDefault;
     downloadsPopoverOpen = false;
     unveilOpen = false;
     renameTabId = null;
@@ -3021,6 +3145,7 @@ if (APP_MODE === 'overlay') {
     downloadsPopoverOpen = false;
     unveilOpen = false;
     newSpaceOpen = false;
+    editSpaceOpen = false;
     if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
     if (state) renderOverlays(state);
   });

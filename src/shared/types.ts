@@ -3,6 +3,12 @@ import type { ThemeTokens } from './themes';
 export type Look = 'light' | 'dark' | 'system';
 export type Glyph = 'letters' | 'icons';
 export type SidebarPosition = 'left' | 'right';
+export type SidebarWidthPreset = 'small' | 'medium' | 'large';
+export const SIDEBAR_WIDTH_PX: Record<SidebarWidthPreset, number> = {
+  small: 248,
+  medium: 288,
+  large: 336,
+};
 export type TabsLayout = 'top' | 'left' | 'right' | 'icons';
 export type SleepPace = 'never' | 'later' | 'normal' | 'sooner';
 export type TabLifeHours = 0 | 12 | 24 | 168 | 720;
@@ -55,6 +61,7 @@ export interface Prefs {
   duskMode: 'colours' | 'filter';
   sidebar: boolean;
   sidePosition: SidebarPosition;
+  sidebarWidth: SidebarWidthPreset;
   columnWidth: number;
   iconColumn: boolean;
   sidebarAutoHide: boolean; // Floating sidebar: hidden until pointer reaches edge
@@ -129,6 +136,7 @@ export interface Prefs {
   usesSpaces: boolean;
   showsSpaceButtons: boolean;
   spacesOnCommand: boolean;
+  spaceDifferentiator: boolean;
   usesTabGroups: boolean;
   pinsGoHome: boolean;
   pinsPeek: boolean;

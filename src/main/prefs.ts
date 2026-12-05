@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_UI_THEME_ID } from '../shared/themes';
-import { Prefs } from '../shared/types';
+import { Prefs, SIDEBAR_WIDTH_PX } from '../shared/types';
 import { Store } from './store';
 
 export function defaultPrefs(testing: boolean): Prefs {
@@ -22,7 +22,8 @@ export function defaultPrefs(testing: boolean): Prefs {
     duskMode: 'colours',
     sidebar: !testing,
     sidePosition: 'left',
-    columnWidth: 248,
+    sidebarWidth: 'medium',
+    columnWidth: SIDEBAR_WIDTH_PX.medium,
     iconColumn: false,
     sidebarAutoHide: false,
     sidebarFloatingAnimate: true,
@@ -96,6 +97,7 @@ export function defaultPrefs(testing: boolean): Prefs {
     usesSpaces: false,
     showsSpaceButtons: false,
     spacesOnCommand: false,
+    spaceDifferentiator: true,
     usesTabGroups: true,
     pinsGoHome: true,
     pinsPeek: false,
@@ -146,6 +148,10 @@ export class PrefsStore {
       ...saved,
       shortcuts: { ...defaults.shortcuts, ...(saved.shortcuts ?? {}) },
     };
+    if (!('sidebarWidth' in saved)) {
+      this.prefs.sidebarWidth = 'medium';
+      this.prefs.columnWidth = SIDEBAR_WIDTH_PX.medium;
+    }
   }
 
   get current(): Prefs {

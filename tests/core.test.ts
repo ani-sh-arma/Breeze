@@ -31,7 +31,8 @@ import { Shield, cleanSecChUa, cleanUserAgent } from '../src/main/shield';
 import { FIRST_SPACE_ID, SpacesAndProfiles } from '../src/main/spaces';
 import { Store } from '../src/main/store';
 import { SecretBackend, Vault } from '../src/main/vault';
-import { defaultPrefs } from '../src/main/prefs';
+import { PrefsStore, defaultPrefs } from '../src/main/prefs';
+import { SIDEBAR_WIDTH_PX } from '../src/shared/types';
 import { DEFAULT_UI_THEME_ID, UI_THEMES, getThemeDefinition } from '../src/shared/themes';
 import { effectiveCombo, formatCombo, matchesCombo, SHORTCUT_COMMANDS } from '../src/shared/shortcuts';
 
@@ -515,4 +516,50 @@ test('OAuth User-Agent sanitization strips Electron & app tokens and defaults di
   assert.match(cleanedCh, /"Google Chrome";v="134"/);
 
   assert.equal(defaultPrefs(false).showTabNumbers, false);
+});
+
+test('Sidebar width presets default to medium (288px), migrate legacy prefs, and default spaceDifferentiator on', () => {
+  assert.deepEqual(SIDEBAR_WIDTH_PX, { small: 248, medium: 288, large: 336 });
+  const d = defaultPrefs(false);
+  assert.equal(d.sidebarWidth, 'medium');
+  assert.equal(d.columnWidth, 288);
+  assert.equal(d.spaceDifferentiator, true);
+
+  const store = tempStore();
+  // Simulate an older prefs file without sidebarWidth (old 248px default).
+  store.writeJson('prefs.json', { columnWidth: 248, sidebar: true });
+  const loaded = new PrefsStore(store);
+  assert.equal(loaded.current.sidebarWidth, 'medium');
+  assert.equal(loaded.current.columnWidth, 288);
+  assert.equal(loaded.current.spaceDifferentiator, true);
+});
+
+test('SpacesAndProfiles moveSpace reorders spaces left and right within bounds', () => {
+  const store = tempStore();
+  const sp = new SpacesAndProfiles(store);
+  const work = sp.createSpace({ name: 'Work', colour: 1 });
+  const research = sp.createSpace({ name: 'Research', colour: 2 });
+
+  assert.deepEqual(
+    sp.allSpaces().map((s) => s.id),
+    [FIRST_SPACE_ID, work.id, research.id]
+  );
+
+  // Moving first left or last right is a no-op
+  assert.equal(sp.moveSpace(FIRST_SPACE_ID, -1), false);
+  assert.equal(sp.moveSpace(research.id, 1), false);
+
+  // Move Research left past Work
+  assert.equal(sp.moveSpace(research.id, -1), true);
+  assert.deepEqual(
+    sp.allSpaces().map((s) => s.id),
+    [FIRST_SPACE_ID, research.id, work.id]
+  );
+
+  // Move Research back right
+  assert.equal(sp.moveSpace(research.id, 1), true);
+  assert.deepEqual(
+    sp.allSpaces().map((s) => s.id),
+    [FIRST_SPACE_ID, work.id, research.id]
+  );
 });
