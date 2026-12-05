@@ -57,27 +57,34 @@ const resEventName = `${webAuthnChannel}:res`;
 window.addEventListener(reqEventName, (ev) => {
   const raw = (ev as CustomEvent<string>).detail;
   if (typeof raw !== 'string') return;
-  let parsed: { callId: string; payload: unknown };
+  let parsed: { callId?: string; [key: string]: unknown };
   try {
-    parsed = JSON.parse(raw) as { callId: string; payload: unknown };
+    parsed = JSON.parse(raw) as { callId?: string; [key: string]: unknown };
   } catch {
     return;
   }
   void ipcRenderer
-    .invoke('passkey:request', parsed.payload)
+    .invoke('passkey:request', parsed)
     .then((result) => {
+      const errObj =
+        result && typeof result === 'object' && '__webauthnError' in result
+          ? (result as { __webauthnError: { name: string; message: string } }).__webauthnError
+          : null;
       window.dispatchEvent(
         new CustomEvent(resEventName, {
-          detail: JSON.stringify({ callId: parsed.callId, result }),
+          detail: JSON.stringify(errObj ? { callId: parsed.callId, error: errObj } : { callId: parsed.callId, result }),
         })
       );
     })
     .catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      const nameMatch = msg.match(/\b(AbortError|NotAllowedError|NotSupportedError|SecurityError|InvalidStateError)\b/);
+      const errName = nameMatch ? nameMatch[1] : 'NotAllowedError';
       window.dispatchEvent(
         new CustomEvent(resEventName, {
           detail: JSON.stringify({
             callId: parsed.callId,
-            error: { name: 'NotAllowedError', message: err instanceof Error ? err.message : String(err) },
+            error: { name: errName, message: msg },
           }),
         })
       );
@@ -128,12 +135,16 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
     });
   }
 
+  function toU8(input) {
+    if (!input) return new Uint8Array(0);
+    if (input instanceof ArrayBuffer) return new Uint8Array(input);
+    if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    return new Uint8Array(0);
+  }
+
   function bufToB64(input) {
-    if (!input) return '';
-    var u8;
-    if (input instanceof ArrayBuffer) u8 = new Uint8Array(input);
-    else if (ArrayBuffer.isView(input)) u8 = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-    else return '';
+    var u8 = toU8(input);
+    if (!u8.length) return '';
     var bin = '';
     for (var i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
     return btoa(bin);
@@ -152,8 +163,8 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
     return b64ToBuf(norm);
   }
 
-  function bufToB64Url(buf) {
-    var u8 = new Uint8Array(buf);
+  function bufToB64Url(input) {
+    var u8 = toU8(input);
     var bin = '';
     for (var i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
     return btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
@@ -268,7 +279,31 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
     PublicKeyCredential.isConditionalMediationAvailable = function() {
       return Promise.resolve(false);
     };
+    if (typeof PublicKeyCredential.getClientCapabilities === 'function') {
+      var origGetClientCapabilities = PublicKeyCredential.getClientCapabilities.bind(PublicKeyCredential);
+      PublicKeyCredential.getClientCapabilities = async function() {
+        var base = {};
+        try {
+          base = await origGetClientCapabilities();
+        } catch (e) {}
+        return Object.assign({}, base, {
+          conditionalCreate: false,
+          conditionalGet: false,
+          userVerifyingPlatformAuthenticator: true,
+          passkeyPlatformAuthenticator: true,
+          hybridTransport: true,
+        });
+      };
+    }
   } catch (e) {}
+
+  function isCrossOriginFrame() {
+    try {
+      return window.top !== window;
+    } catch (e) {
+      return true;
+    }
+  }
 
   navigator.credentials.create = async function(options) {
     if (!options || !options.publicKey) {
@@ -277,6 +312,7 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
     var pk = options.publicKey;
     var payload = {
       op: 'create',
+      crossOrigin: isCrossOriginFrame(),
       rpId: pk.rp && pk.rp.id ? String(pk.rp.id) : undefined,
       rpName: pk.rp && pk.rp.name ? String(pk.rp.name) : undefined,
       userIdB64: bufToB64(pk.user && pk.user.id),
@@ -285,7 +321,7 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
       challengeB64: bufToB64(pk.challenge),
       pubKeyCredParams: Array.isArray(pk.pubKeyCredParams) ? pk.pubKeyCredParams : [],
       excludeCredentialIds: Array.isArray(pk.excludeCredentials)
-        ? pk.excludeCredentials.map(function(c){ return bufToB64Url(c.id instanceof ArrayBuffer ? c.id : c.id.buffer); })
+        ? pk.excludeCredentials.map(function(c){ return bufToB64Url(c && c.id); }).filter(Boolean)
         : [],
       authenticatorAttachment: pk.authenticatorSelection && pk.authenticatorSelection.authenticatorAttachment
     };
@@ -300,16 +336,17 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
     if (!options || !options.publicKey) {
       return origGet(options);
     }
-    if (options.mediation === 'conditional') {
+    if (options.mediation === 'conditional' || options.mediation === 'silent') {
       return origGet(options);
     }
     var pk = options.publicKey;
     var payload = {
       op: 'get',
+      crossOrigin: isCrossOriginFrame(),
       rpId: pk.rpId ? String(pk.rpId) : undefined,
       challengeB64: bufToB64(pk.challenge),
       allowCredentialIds: Array.isArray(pk.allowCredentials)
-        ? pk.allowCredentials.map(function(c){ return bufToB64Url(c.id instanceof ArrayBuffer ? c.id : c.id.buffer); })
+        ? pk.allowCredentials.map(function(c){ return bufToB64Url(c && c.id); }).filter(Boolean)
         : []
     };
     var res = await callMain(payload, options.signal);
@@ -320,7 +357,83 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
   };
 })(${JSON.stringify(reqEventName)}, ${JSON.stringify(resEventName)});`;
 
+const chromeFullVersion = process.versions.chrome || '134.0.6998.205';
+const chromeMajorVersion = chromeFullVersion.split('.')[0] || '134';
+
+const browserIdentityScript = `(function(chromeFull, chromeMajor){
+  'use strict';
+  if (window.__breezeIdentityPatched) return;
+  window.__breezeIdentityPatched = true;
+  var brands = [
+    { brand: 'Chromium', version: chromeMajor },
+    { brand: 'Not:A-Brand', version: '24' },
+    { brand: 'Google Chrome', version: chromeMajor }
+  ];
+  var fullList = [
+    { brand: 'Chromium', version: chromeFull },
+    { brand: 'Not:A-Brand', version: '24.0.0.0' },
+    { brand: 'Google Chrome', version: chromeFull }
+  ];
+  try {
+    var origUAD = navigator.userAgentData;
+    if (origUAD) {
+      var origHigh = typeof origUAD.getHighEntropyValues === 'function'
+        ? origUAD.getHighEntropyValues.bind(origUAD)
+        : null;
+      var patchedUAD = Object.create(Object.getPrototypeOf(origUAD));
+      Object.defineProperties(patchedUAD, {
+        brands: { get: function(){ return brands.map(function(b){ return { brand: b.brand, version: b.version }; }); }, enumerable: true },
+        mobile: { get: function(){ return Boolean(origUAD.mobile); }, enumerable: true },
+        platform: { get: function(){ return origUAD.platform || 'Linux'; }, enumerable: true },
+        toJSON: {
+          value: function(){
+            return { brands: brands.slice(), mobile: Boolean(origUAD.mobile), platform: origUAD.platform || 'Linux' };
+          },
+          enumerable: true
+        },
+        getHighEntropyValues: {
+          value: async function(hints){
+            var res = origHigh ? await origHigh(hints) : { brands: brands.slice(), mobile: false, platform: 'Linux' };
+            var out = Object.assign({}, res);
+            if (!Array.isArray(hints) || hints.indexOf('brands') >= 0 || 'brands' in out) {
+              out.brands = brands.map(function(b){ return { brand: b.brand, version: b.version }; });
+            }
+            if (!Array.isArray(hints) || hints.indexOf('fullVersionList') >= 0 || 'fullVersionList' in out) {
+              out.fullVersionList = fullList.map(function(b){ return { brand: b.brand, version: b.version }; });
+            }
+            if (!Array.isArray(hints) || hints.indexOf('uaFullVersion') >= 0) {
+              out.uaFullVersion = chromeFull;
+            }
+            return out;
+          },
+          enumerable: true
+        }
+      });
+      Object.defineProperty(Navigator.prototype, 'userAgentData', {
+        get: function(){ return patchedUAD; },
+        configurable: true,
+        enumerable: true
+      });
+    }
+  } catch (e) {}
+  try {
+    if (typeof window.chrome !== 'object' || window.chrome === null) {
+      Object.defineProperty(window, 'chrome', { value: {}, writable: true, configurable: true, enumerable: true });
+    }
+    if (!window.chrome.app) {
+      window.chrome.app = {
+        isInstalled: false,
+        InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
+        RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' }
+      };
+    }
+    if (!window.chrome.csi) window.chrome.csi = function(){ return {}; };
+    if (!window.chrome.loadTimes) window.chrome.loadTimes = function(){ return {}; };
+  } catch (e) {}
+})(${JSON.stringify(chromeFullVersion)}, ${JSON.stringify(chromeMajorVersion)});`;
+
 try {
+  void webFrame.executeJavaScript(browserIdentityScript, true).catch(() => {});
   void webFrame.executeJavaScript(passkeyBridgeScript, true).catch(() => {});
 } catch {
   // ignore

@@ -19,10 +19,22 @@ export function cleanUserAgent(ua: string, chromeVersion = process.versions.chro
   return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
 }
 
-export function cleanSecChUa(headerVal: string, chromeMajor = (process.versions.chrome || '134').split('.')[0]): string {
-  return headerVal
-    .replace(/"Electron";v="[^"]*"/gi, `"Google Chrome";v="${chromeMajor}"`)
-    .replace(/"(?:search-linux|breeze-browser|Breeze|Search)";v="[^"]*"/gi, `"Google Chrome";v="${chromeMajor}"`);
+export function cleanSecChUa(
+  headerVal: string,
+  chromeMajor = (process.versions.chrome || '134').split('.')[0],
+  chromeFullVersion = process.versions.chrome || `${chromeMajor}.0.0.0`
+): string {
+  const isFullList = /;\s*v="\d+\.\d+/.test(headerVal);
+  const ver = isFullList ? chromeFullVersion : chromeMajor;
+  let cleaned = headerVal
+    .replace(/"Electron";v="[^"]*"/gi, `"Google Chrome";v="${ver}"`)
+    .replace(/"(?:search-linux|breeze-browser|Breeze|Search)";v="[^"]*"/gi, `"Google Chrome";v="${ver}"`);
+  if (!/"Google Chrome"/i.test(cleaned)) {
+    cleaned = cleaned.trim()
+      ? `${cleaned.replace(/,\s*$/, '')}, "Google Chrome";v="${ver}"`
+      : `"Chromium";v="${ver}", "Not:A-Brand";v="24", "Google Chrome";v="${ver}"`;
+  }
+  return cleaned;
 }
 
 export class Shield {
@@ -291,6 +303,9 @@ export class Shield {
       // recognize Breeze as standard Chromium and do not block sign-in or hide passkeys.
       const chromeVer = process.versions.chrome || '134.0.0.0';
       const chromeMajor = chromeVer.split('.')[0] || '134';
+      let hasSecChUa = false;
+      let hasSecChUaMobile = false;
+      let hasSecChUaPlatform = false;
       for (const k of Object.keys(details.requestHeaders)) {
         const lower = k.toLowerCase();
         if (lower === 'user-agent' && typeof details.requestHeaders[k] === 'string') {
@@ -299,7 +314,27 @@ export class Shield {
           (lower === 'sec-ch-ua' || lower === 'sec-ch-ua-full-version-list') &&
           typeof details.requestHeaders[k] === 'string'
         ) {
-          details.requestHeaders[k] = cleanSecChUa(details.requestHeaders[k] as string, chromeMajor);
+          if (lower === 'sec-ch-ua') hasSecChUa = true;
+          details.requestHeaders[k] = cleanSecChUa(details.requestHeaders[k] as string, chromeMajor, chromeVer);
+        } else if (lower === 'sec-ch-ua-mobile') {
+          hasSecChUaMobile = true;
+        } else if (lower === 'sec-ch-ua-platform') {
+          hasSecChUaPlatform = true;
+        }
+      }
+      // Electron's setUserAgent() suppresses default low-entropy Client Hints on HTTPS;
+      // restore standard Chrome Sec-CH-UA headers so OAuth / BotGuard checks match JS navigator.userAgentData.
+      if (details.url.startsWith('https://')) {
+        if (!hasSecChUa) {
+          details.requestHeaders['Sec-CH-UA'] = `"Chromium";v="${chromeMajor}", "Not:A-Brand";v="24", "Google Chrome";v="${chromeMajor}"`;
+        }
+        if (!hasSecChUaMobile) {
+          details.requestHeaders['Sec-CH-UA-Mobile'] = '?0';
+        }
+        if (!hasSecChUaPlatform) {
+          const plat =
+            process.platform === 'darwin' ? '"macOS"' : process.platform === 'win32' ? '"Windows"' : '"Linux"';
+          details.requestHeaders['Sec-CH-UA-Platform'] = plat;
         }
       }
       if (!this.keepsSignIns && details.resourceType !== 'mainFrame') {

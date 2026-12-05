@@ -515,6 +515,12 @@ test('OAuth User-Agent sanitization strips Electron & app tokens and defaults di
   assert.equal(cleanedCh.includes('Electron'), false);
   assert.match(cleanedCh, /"Google Chrome";v="134"/);
 
+  const rawChromiumOnly = '"Not:A-Brand";v="24", "Chromium";v="134"';
+  assert.match(cleanSecChUa(rawChromiumOnly, '134'), /"Google Chrome";v="134"/);
+
+  const rawFull = '"Not:A-Brand";v="24.0.0.0", "Chromium";v="134.0.6998.205"';
+  assert.match(cleanSecChUa(rawFull, '134', '134.0.6998.205'), /"Google Chrome";v="134\.0\.6998\.205"/);
+
   assert.equal(defaultPrefs(false).showTabNumbers, false);
 });
 

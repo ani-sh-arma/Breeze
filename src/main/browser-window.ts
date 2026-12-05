@@ -155,6 +155,7 @@ export class SearchWindow {
       reject: (err: Error) => void;
       op: 'create' | 'get';
       callerOrigin: string;
+      crossOrigin?: boolean;
       rpId: string;
       rpName: string;
       userIdB64?: string;
@@ -164,6 +165,7 @@ export class SearchWindow {
       pubKeyCredParams?: Array<{ type?: string; alg?: number }>;
       excludeCredentialIds?: string[];
       ephemeral?: boolean;
+      sourcePopupId?: number;
     }
   >();
   private popupWindows = new Set<BrowserWindow>();
@@ -1104,7 +1106,6 @@ export class SearchWindow {
       overrideBrowserWindowOptions: {
         width,
         height,
-        parent: this.win,
         autoHideMenuBar: true,
         ...(appIcon && !appIcon.isEmpty() ? { icon: appIcon } : {}),
         backgroundColor: this.isEffectiveDark() ? '#0d1117' : '#ffffff',
@@ -4310,6 +4311,7 @@ export class SearchWindow {
         try {
           const created = this.services.passkeys.create({
             callerOrigin: entry.callerOrigin,
+            crossOrigin: entry.crossOrigin,
             rpId: entry.rpId,
             rpName: entry.rpName,
             userIdB64: entry.userIdB64 || '',
@@ -4325,8 +4327,9 @@ export class SearchWindow {
           }
           entry.resolve(created);
         } catch (err) {
-          entry.reject(err instanceof Error ? err : new Error(String(err)));
+          this.resolvePasskeyError(entry, err);
         }
+        this.refocusPasskeyPopup(entry.sourcePopupId);
         this.pushState();
         return true;
       }
@@ -4342,14 +4345,16 @@ export class SearchWindow {
         try {
           const assertion = this.services.passkeys.get({
             callerOrigin: entry.callerOrigin,
+            crossOrigin: entry.crossOrigin,
             rpId: entry.rpId,
             challengeB64: entry.challengeB64,
             credentialId: credId,
           });
           entry.resolve(assertion);
         } catch (err) {
-          entry.reject(err instanceof Error ? err : new Error(String(err)));
+          this.resolvePasskeyError(entry, err);
         }
+        this.refocusPasskeyPopup(entry.sourcePopupId);
         this.pushState();
         return true;
       }
@@ -4362,6 +4367,7 @@ export class SearchWindow {
         this.pendingPasskeyPrompt = null;
         this.setOverlayActive(false);
         entry.resolve({ fallbackNative: true });
+        this.refocusPasskeyPopup(entry.sourcePopupId);
         this.pushState();
         return true;
       }
@@ -4389,18 +4395,56 @@ export class SearchWindow {
     return false;
   }
 
+  private findPopupForSender(sender: Electron.WebContents): BrowserWindow | undefined {
+    for (const pw of this.popupWindows) {
+      if (!pw.isDestroyed() && pw.webContents.id === sender.id) return pw;
+    }
+    return undefined;
+  }
+
+  private refocusPasskeyPopup(sourcePopupId?: number): void {
+    if (!sourcePopupId) return;
+    for (const pw of this.popupWindows) {
+      if (!pw.isDestroyed() && pw.webContents.id === sourcePopupId) {
+        pw.focus();
+        break;
+      }
+    }
+  }
+
+  private wrapWebAuthnError(err: unknown): { __webauthnError: { name: string; message: string } } {
+    const raw = err instanceof Error ? err.message : String(err);
+    const match = raw.match(/^(AbortError|NotAllowedError|NotSupportedError|SecurityError|InvalidStateError):\s*(.*)$/);
+    return {
+      __webauthnError: {
+        name: match ? match[1] : 'NotAllowedError',
+        message: match ? match[2] || raw : raw,
+      },
+    };
+  }
+
+  private resolvePasskeyError(
+    entry: { resolve: (val: unknown) => void },
+    err: unknown
+  ): void {
+    entry.resolve(this.wrapWebAuthnError(err));
+  }
+
   cancelPendingPasskey(): void {
     const reqId = this.pendingPasskeyPrompt?.requestId;
+    let sourcePopupId: number | undefined;
     if (reqId) {
       const entry = this.pendingPasskeyResolvers.get(reqId);
       if (entry) {
+        sourcePopupId = entry.sourcePopupId;
         this.pendingPasskeyResolvers.delete(reqId);
-        entry.reject(new Error('NotAllowedError: Passkey request cancelled by user'));
+        this.resolvePasskeyError(entry, new Error('NotAllowedError: Passkey request cancelled by user'));
       }
     }
     if (this.pendingPasskeyPrompt) {
       this.pendingPasskeyPrompt = null;
       this.setOverlayActive(false);
+      this.refocusPasskeyPopup(sourcePopupId);
       this.pushState();
     }
   }
@@ -4410,113 +4454,130 @@ export class SearchWindow {
     senderUrl: string,
     payload: Record<string, unknown>
   ): Promise<unknown> {
-    const op = String(payload.op ?? '');
-    if (op === 'abort') {
-      const abortId = String(payload.abortCallId ?? '');
-      if (abortId && this.pendingPasskeyResolvers.has(abortId)) {
-        const entry = this.pendingPasskeyResolvers.get(abortId)!;
-        this.pendingPasskeyResolvers.delete(abortId);
-        entry.reject(new Error('AbortError: The operation was aborted.'));
-        if (this.pendingPasskeyPrompt?.requestId === abortId) {
-          this.pendingPasskeyPrompt = null;
-          this.setOverlayActive(false);
-          this.pushState();
+    try {
+      const op = String(payload.op ?? '');
+      if (op === 'abort') {
+        const abortId = String(payload.abortCallId ?? '');
+        if (abortId && this.pendingPasskeyResolvers.has(abortId)) {
+          const entry = this.pendingPasskeyResolvers.get(abortId)!;
+          this.pendingPasskeyResolvers.delete(abortId);
+          this.resolvePasskeyError(entry, new Error('AbortError: The operation was aborted.'));
+          if (this.pendingPasskeyPrompt?.requestId === abortId) {
+            this.pendingPasskeyPrompt = null;
+            this.setOverlayActive(false);
+            this.refocusPasskeyPopup(entry.sourcePopupId);
+            this.pushState();
+          }
         }
+        return { aborted: true };
       }
-      return { aborted: true };
-    }
 
-    const { rpId, origin } = validateWebAuthnRpId(
-      senderUrl,
-      payload.rpId ? String(payload.rpId) : undefined
-    );
-    const ephemeral = this.isSenderShy(sender);
-    const requestId = payload.callId ? String(payload.callId) : crypto.randomUUID();
+      const { rpId, origin } = validateWebAuthnRpId(
+        senderUrl,
+        payload.rpId ? String(payload.rpId) : undefined
+      );
+      const ephemeral = this.isSenderShy(sender);
+      const crossOrigin = Boolean(payload.crossOrigin);
+      const sourcePopup = this.findPopupForSender(sender);
+      const sourcePopupId = sourcePopup && !sourcePopup.isDestroyed() ? sourcePopup.webContents.id : undefined;
+      const requestId = payload.callId ? String(payload.callId) : crypto.randomUUID();
 
-    if (op === 'create') {
-      const excludeIds = Array.isArray(payload.excludeCredentialIds)
-        ? payload.excludeCredentialIds.map((x) => String(x))
-        : [];
-      const attachment = payload.authenticatorAttachment ? String(payload.authenticatorAttachment) : undefined;
-      if (attachment === 'cross-platform') {
-        return { fallbackNative: true };
-      }
-      const excluded = this.services.passkeys.hasExcludedCredential(rpId, excludeIds);
-      const rpName = payload.rpName ? String(payload.rpName) : rpId;
-      const userName = payload.userName ? String(payload.userName) : 'Passkey user';
-      const userDisplayName = payload.userDisplayName ? String(payload.userDisplayName) : userName;
+      if (op === 'create') {
+        const excludeIds = Array.isArray(payload.excludeCredentialIds)
+          ? payload.excludeCredentialIds.map((x) => String(x))
+          : [];
+        const attachment = payload.authenticatorAttachment ? String(payload.authenticatorAttachment) : undefined;
+        if (attachment === 'cross-platform') {
+          return { fallbackNative: true };
+        }
+        const excluded = this.services.passkeys.hasExcludedCredential(rpId, excludeIds);
+        const rpName = payload.rpName ? String(payload.rpName) : rpId;
+        const userName = payload.userName ? String(payload.userName) : 'Passkey user';
+        const userDisplayName = payload.userDisplayName ? String(payload.userDisplayName) : userName;
 
-      // Cancel any stale prior prompt before opening the new one
-      if (this.pendingPasskeyPrompt) this.cancelPendingPasskey();
+        // Cancel any stale prior prompt before opening the new one
+        if (this.pendingPasskeyPrompt) this.cancelPendingPasskey();
 
-      return new Promise((resolve, reject) => {
-        this.pendingPasskeyResolvers.set(requestId, {
-          resolve,
-          reject,
-          op: 'create',
-          callerOrigin: origin,
-          rpId,
-          rpName,
-          userIdB64: String(payload.userIdB64 ?? ''),
-          userName,
-          userDisplayName,
-          challengeB64: String(payload.challengeB64 ?? ''),
-          pubKeyCredParams: Array.isArray(payload.pubKeyCredParams)
-            ? (payload.pubKeyCredParams as Array<{ type?: string; alg?: number }>)
-            : undefined,
-          excludeCredentialIds: excludeIds,
-          ephemeral,
+        return await new Promise((resolve, reject) => {
+          this.pendingPasskeyResolvers.set(requestId, {
+            resolve,
+            reject,
+            op: 'create',
+            callerOrigin: origin,
+            crossOrigin,
+            rpId,
+            rpName,
+            userIdB64: String(payload.userIdB64 ?? ''),
+            userName,
+            userDisplayName,
+            challengeB64: String(payload.challengeB64 ?? ''),
+            pubKeyCredParams: Array.isArray(payload.pubKeyCredParams)
+              ? (payload.pubKeyCredParams as Array<{ type?: string; alg?: number }>)
+              : undefined,
+            excludeCredentialIds: excludeIds,
+            ephemeral,
+            sourcePopupId,
+          });
+          this.pendingPasskeyPrompt = {
+            requestId,
+            mode: 'create',
+            rpId,
+            rpName,
+            origin,
+            userName,
+            userDisplayName,
+            candidates: [],
+            excluded,
+          };
+          this.setOverlayActive(true, true, 'modal');
+          if (sourcePopupId && !this.win.isDestroyed()) {
+            this.win.show();
+            this.win.focus();
+          }
+          this.pushState();
         });
-        this.pendingPasskeyPrompt = {
-          requestId,
-          mode: 'create',
-          rpId,
-          rpName,
-          origin,
-          userName,
-          userDisplayName,
-          candidates: [],
-          excluded,
-        };
-        this.setOverlayActive(true, true, 'modal');
-        this.pushState();
-      });
-    }
-
-    if (op === 'get') {
-      const allowIds = Array.isArray(payload.allowCredentialIds)
-        ? payload.allowCredentialIds.map((x) => String(x))
-        : [];
-      const candidates = this.services.passkeys.matchingForRp(rpId, allowIds, ephemeral);
-      if (allowIds.length > 0 && candidates.length === 0) {
-        return { fallbackNative: true };
       }
-      if (this.pendingPasskeyPrompt) this.cancelPendingPasskey();
 
-      return new Promise((resolve, reject) => {
-        this.pendingPasskeyResolvers.set(requestId, {
-          resolve,
-          reject,
-          op: 'get',
-          callerOrigin: origin,
-          rpId,
-          rpName: candidates[0]?.rpName || rpId,
-          challengeB64: String(payload.challengeB64 ?? ''),
-          ephemeral,
+      if (op === 'get') {
+        const allowIds = Array.isArray(payload.allowCredentialIds)
+          ? payload.allowCredentialIds.map((x) => String(x))
+          : [];
+        const candidates = this.services.passkeys.matchingForRp(rpId, allowIds, ephemeral);
+        if (this.pendingPasskeyPrompt) this.cancelPendingPasskey();
+
+        return await new Promise((resolve, reject) => {
+          this.pendingPasskeyResolvers.set(requestId, {
+            resolve,
+            reject,
+            op: 'get',
+            callerOrigin: origin,
+            crossOrigin,
+            rpId,
+            rpName: candidates[0]?.rpName || rpId,
+            challengeB64: String(payload.challengeB64 ?? ''),
+            ephemeral,
+            sourcePopupId,
+          });
+          this.pendingPasskeyPrompt = {
+            requestId,
+            mode: 'get',
+            rpId,
+            rpName: candidates[0]?.rpName || rpId,
+            origin,
+            candidates,
+          };
+          this.setOverlayActive(true, true, 'modal');
+          if (sourcePopupId && !this.win.isDestroyed()) {
+            this.win.show();
+            this.win.focus();
+          }
+          this.pushState();
         });
-        this.pendingPasskeyPrompt = {
-          requestId,
-          mode: 'get',
-          rpId,
-          rpName: candidates[0]?.rpName || rpId,
-          origin,
-          candidates,
-        };
-        this.setOverlayActive(true, true, 'modal');
-        this.pushState();
-      });
-    }
+      }
 
-    throw new Error('NotSupportedError: Unsupported passkey operation');
+      return this.wrapWebAuthnError(new Error('NotSupportedError: Unsupported passkey operation'));
+    } catch (err) {
+      return this.wrapWebAuthnError(err);
+    }
   }
 }
