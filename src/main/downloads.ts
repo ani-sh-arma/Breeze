@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DownloadItem, Session, shell } from 'electron';
+import { DownloadItem, Session, dialog, shell } from 'electron';
 import { ActiveDownload, KeepDownload } from '../shared/types';
 import { prettyHost } from './address';
 import { Store } from './store';
@@ -17,7 +17,8 @@ export class DownloadsStore {
   constructor(
     private readonly store: Store,
     private readonly onChange: () => void,
-    private readonly getDownloadsDir: () => string
+    private readonly getDownloadsDir: () => string,
+    private readonly getDownloadsAsk: () => boolean = () => false
   ) {
     this.kept = store.readJson<KeepDownload[]>('downloads.json', []);
     setInterval(() => {
@@ -61,7 +62,18 @@ export class DownloadsStore {
     ses.on('will-download', (_event, item) => {
       const id = crypto.randomUUID();
       const targetDir = this.getDownloadsDir();
-      const savePath = this.uniqueTargetPath(targetDir, item.getFilename() || 'download');
+      let savePath = this.uniqueTargetPath(targetDir, item.getFilename() || 'download');
+      if (this.getDownloadsAsk()) {
+        const picked = dialog.showSaveDialogSync({
+          title: 'Save File As',
+          defaultPath: savePath,
+        });
+        if (!picked) {
+          item.cancel();
+          return;
+        }
+        savePath = picked;
+      }
       item.setSavePath(savePath);
 
       const urlChain = item.getURLChain();
@@ -140,9 +152,19 @@ export class DownloadsStore {
   cancel(id: string): void {
     const entry = this.active.get(id);
     if (!entry) return;
-    entry.item.cancel();
+    try {
+      entry.item.cancel();
+    } catch {
+      // already interrupted/finished
+    }
     this.active.delete(id);
     this.onChange();
+  }
+
+  dismiss(id: string): void {
+    if (this.active.delete(id)) {
+      this.onChange();
+    }
   }
 
   addKept(keep: KeepDownload): void {

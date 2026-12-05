@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import { app, ipcMain, nativeTheme, safeStorage } from 'electron';
+import { SHORTCUT_COMMANDS } from '../shared/shortcuts';
+import { UI_THEMES } from '../shared/themes';
 import { BenchHandler, BenchServer } from './bench';
 import { BookmarksStore } from './bookmarks';
 import { SearchWindow, SharedServices } from './browser-window';
@@ -8,6 +10,8 @@ import { DownloadsStore } from './downloads';
 import { Dusk } from './dusk';
 import { ExtensionsManager } from './extensions';
 import { HistoryStore } from './history';
+import { logger } from './logger';
+import { perfTracker } from './perf';
 import { PrefsStore } from './prefs';
 import { SessionStore } from './session';
 import { Shield } from './shield';
@@ -16,20 +20,23 @@ import { Store } from './store';
 import { buildSuggestions } from './suggestions';
 import { Vault } from './vault';
 
-// Ubuntu 26.04 LTS Wayland/Ozone & sandbox ergonomics:
-// Enable Wayland IME & auto-detect Ozone platform when running under a GNOME Wayland session.
 if (process.platform === 'linux') {
-  app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform,WaylandWindowDecorations');
+  app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform');
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   if (process.env.SEARCH_NO_SANDBOX === '1' || process.argv.includes('--no-sandbox')) {
     app.commandLine.appendSwitch('no-sandbox');
   }
 }
 
+logger.installProcessHandlers(app);
+
 const store = new Store();
 const prefs = new PrefsStore(store);
 const shield = new Shield(store);
 shield.enabled = prefs.current.shieldEnabled;
+shield.stripClickIds = prefs.current.stripClickIds;
+shield.sendGpc = prefs.current.sendGpc;
+shield.keepsSignIns = prefs.current.keepsSignIns;
 const curtain = new Curtain(store);
 const dusk = new Dusk(store);
 dusk.enabled = prefs.current.duskEnabled;
@@ -45,7 +52,8 @@ const windows: SearchWindow[] = [];
 const downloads = new DownloadsStore(
   store,
   () => broadcastAll(),
-  () => prefs.current.downloadsDir
+  () => prefs.current.downloadsDir,
+  () => prefs.current.downloadsAsk
 );
 
 function getHistory(profileId: string): HistoryStore {
@@ -86,12 +94,21 @@ const services: SharedServices = {
   getHistory,
   getBookmarks,
   broadcastAll,
+  openWindow: (opts?: { spaceId?: string; isPrivate?: boolean }) => createWindow({ ...opts, isPrimary: false }),
 };
 
-function createWindow(opts?: { spaceId?: string; isPrimary?: boolean }): SearchWindow {
+function createWindow(opts?: { spaceId?: string; isPrimary?: boolean; isPrivate?: boolean }): SearchWindow {
+  logger.info('app', 'createWindow', opts);
   const sw = new SearchWindow(services, opts);
   windows.push(sw);
+  sw.win.webContents.on('ipc-message', (_e, channel, data) => {
+    if (channel === 'browser:newWindowRequest') {
+      const req = (data as { private?: boolean } | undefined) ?? {};
+      createWindow({ spaceId: sw.currentSpaceId, isPrimary: false, isPrivate: Boolean(req.private ?? sw.isPrivate) });
+    }
+  });
   sw.win.on('closed', () => {
+    logger.info('app', `window closed id=${sw.id}`);
     const idx = windows.indexOf(sw);
     if (idx >= 0) windows.splice(idx, 1);
   });
@@ -99,11 +116,11 @@ function createWindow(opts?: { spaceId?: string; isPrimary?: boolean }): SearchW
 }
 
 function windowForSender(sender: Electron.WebContents): SearchWindow | undefined {
-  return (
-    windows.find((w) => w.uiView.webContents.id === sender.id) ??
-    windows.find((w) => w.tabs.some((t) => t.view?.webContents.id === sender.id)) ??
-    windows[0]
-  );
+  return windows.find((w) => w.ownsWebContents(sender.id)) ?? windows[0];
+}
+
+function windowForPageSender(sender: Electron.WebContents): SearchWindow | undefined {
+  return windows.find((w) => w.ownsWebContents(sender.id));
 }
 
 const benchHandler: BenchHandler = {
@@ -140,7 +157,7 @@ const benchHandler: BenchHandler = {
       return { ok };
     }
     if (action === 'shot') {
-      const target = cmd.id === 'ui' ? undefined : (cmd.id ? String(cmd.id) : undefined);
+      const target = cmd.id === 'ui' || cmd.id === 'window' ? undefined : cmd.id ? String(cmd.id) : undefined;
       const png = await w.capturePagePng(target, cmd.id === 'window');
       if (!png) return { ok: false, error: 'capture failed' };
       const outPath = String(cmd.path ?? 'shot.png');
@@ -148,12 +165,21 @@ const benchHandler: BenchHandler = {
       return { ok: true, path: outPath };
     }
     if (action === 'uiEval') {
-      const value = await w.uiView.webContents.executeJavaScript(String(cmd.code ?? 'null'));
+      const targetWc = cmd.target === 'overlay' ? w.overlayView.webContents : w.win.webContents;
+      const value = await targetWc.executeJavaScript(String(cmd.code ?? 'null'));
       return { ok: true, value };
     }
     if (action === 'action') {
       const result = await w.performAction(String(cmd.name), (cmd.payload as Record<string, unknown>) ?? {});
       return { ok: true, result };
+    }
+    if (action === 'metrics' || action === 'perf') {
+      const metrics = await w.performAction('perf:metrics', {});
+      return { ok: true, metrics };
+    }
+    if (action === 'run-suite') {
+      const suite = await w.performAction('perf:runSuite', { count: Number(cmd.count ?? 6) });
+      return { ok: true, suite };
     }
     if (action === 'close') {
       if (cmd.id === 'all') {
@@ -189,21 +215,61 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
+    perfTracker.mark('app_ready');
     nativeTheme.themeSource = prefs.current.look;
     nativeTheme.on('updated', () => broadcastAll());
 
+    ipcMain.on('shield:shouldProtectPage', (e, pageUrl: string) => {
+      let host = '';
+      try {
+        host = new URL(pageUrl).hostname.toLowerCase();
+      } catch {
+        host = '';
+      }
+      const active = shield.enabled && !shield.isPaused(host);
+      e.returnValue = {
+        enabled: active,
+        youtubeScript: active && Shield.YOUTUBE_HOSTS.has(host) ? Shield.youtubeScrubberScript() : '',
+        cosmeticCss: active ? shield.cosmeticCssFor(pageUrl) ?? '' : '',
+      };
+    });
+
+    ipcMain.handle('browser:shortcuts', () => SHORTCUT_COMMANDS);
+    ipcMain.handle('browser:themes', () => UI_THEMES);
     ipcMain.handle('browser:getState', (e) => windowForSender(e.sender)?.buildState() ?? null);
     ipcMain.handle('browser:action', async (e, name: string, payload?: Record<string, unknown>) => {
-      if (name === 'window:new') {
-        const w = createWindow({ isPrimary: false });
-        return w.id;
+      try {
+        if (name === 'window:new') {
+          const senderWin = windowForSender(e.sender);
+          const w = createWindow({ isPrimary: false, isPrivate: Boolean(senderWin?.isPrivate) });
+          return w.id;
+        }
+        if (name === 'window:newPrivate') {
+          const w = createWindow({ isPrimary: false, isPrivate: true });
+          return w.id;
+        }
+        const w = windowForSender(e.sender);
+        if (!w) {
+          logger.warn('ipc', `action dropped (no window): ${name}`);
+          return null;
+        }
+        return await w.performAction(name, payload);
+      } catch (err) {
+        logger.error('ipc', `browser:action failed name=${name}`, err);
+        return null;
       }
-      const w = windowForSender(e.sender);
-      return w ? w.performAction(name, payload) : null;
     });
-    ipcMain.handle('browser:overlayActive', (e, active: boolean) => {
-      windowForSender(e.sender)?.setOverlayActive(Boolean(active));
-    });
+    ipcMain.handle(
+      'browser:overlayActive',
+      (
+        e,
+        active: boolean,
+        focusOverlay = true,
+        region: 'modal' | 'floating' | 'find' | 'password' | 'toast' | 'hiding' = 'modal'
+      ) => {
+        windowForSender(e.sender)?.setOverlayActive(Boolean(active), Boolean(focusOverlay), region);
+      }
+    );
     ipcMain.handle('browser:suggest', async (e, typed: string) => {
       const w = windowForSender(e.sender);
       if (!w) return [];
@@ -217,27 +283,67 @@ if (!gotLock) {
       });
     });
 
-    ipcMain.on('page:hoverLink', (e, href: string) => {
-      const w = windowForSender(e.sender);
-      w?.uiView.webContents.send('browser:hoverLink', href);
+    ipcMain.on('page:peek', (e, data: { url: string; alt?: boolean } | string) => {
+      const w = windowForPageSender(e.sender);
+      if (!w) return;
+      const choice = prefs.current.peekChoice;
+      if (choice === 'off') return;
+      const href = typeof data === 'string' ? data : data.url;
+      const alt = typeof data === 'string' ? false : Boolean(data.alt);
+      if (choice === 'altShift' && !alt) return;
+      w.openPeek(href);
     });
-    ipcMain.on('page:peek', (e, href: string) => {
-      windowForSender(e.sender)?.openPeek(href);
+    ipcMain.on('page:altSplit', (e, data: { url: string }) => {
+      const w = windowForPageSender(e.sender);
+      if (!w || !prefs.current.altClickSplits || !w.activeTabId || !data?.url) return;
+      const created = w.openUrl(data.url, { foreground: false, shy: w.activeTab?.snapshot.shy || w.isPrivate });
+      w.splitTabs(w.activeTabId, created.snapshot.id);
     });
     ipcMain.on('page:scroll', (e, y: number) => {
-      const w = windowForSender(e.sender);
+      const w = windowForPageSender(e.sender);
       const tab = w?.tabs.find((t) => t.view?.webContents.id === e.sender.id);
       if (tab) tab.snapshot.scrollY = Number(y) || 0;
     });
-    ipcMain.on('page:loginSubmit', (_e, data: { host: string; user: string; password: string; clear: boolean }) => {
-      if (data?.host && data?.password) {
-        vault.save(data.host, data.user ?? '', data.password, Boolean(data.clear));
-        broadcastAll();
+    ipcMain.on('page:loginFocus', (e, data: { host: string; isPassword?: boolean }) => {
+      const w = windowForPageSender(e.sender);
+      if (!w || w.isPrivate || !prefs.current.passwordsFill || !data?.host) return;
+      const senderUrl = e.sender.getURL();
+      const matches = vault.matching(data.host, senderUrl.startsWith('https://'));
+      if (!matches.length) return;
+      const cred = matches[0];
+      const secret = vault.secret(cred.host, cred.user);
+      if (!secret) return;
+      void e.sender
+        .executeJavaScript(
+          `(function(){
+            var a = document.activeElement;
+            if (!a || a.tagName !== 'INPUT') return;
+            var f = a.form || document;
+            var u = f.querySelector('input[type="email"],input[type="text"],input[autocomplete*="user" i]');
+            var p = f.querySelector('input[type="password"]');
+            if (u && !u.value) { u.value = ${JSON.stringify(cred.user)}; u.dispatchEvent(new Event('input', {bubbles:true})); }
+            if (p && !p.value && a === p) { p.value = ${JSON.stringify(secret)}; p.dispatchEvent(new Event('input', {bubbles:true})); }
+          })()`
+        )
+        .catch(() => {});
+    });
+    ipcMain.on('page:loginSubmit', (e, data: { host: string; user: string; password: string; clear: boolean }) => {
+      const w = windowForPageSender(e.sender);
+      if (!w || w.isPrivate || !prefs.current.passwordsSave) return;
+      if (data?.host && data?.password && !prefs.current.neverSaveHosts.includes(data.host.toLowerCase())) {
+        w.pendingPasswordSave = {
+          host: data.host.toLowerCase(),
+          user: data.user ?? '',
+          password: data.password,
+          clear: Boolean(data.clear),
+        };
+        w.setOverlayActive(true, false, 'password');
+        w.pushState();
       }
     });
     ipcMain.on('curtain:picked', (e, data: { selector: string; label: string; note?: string }) => {
-      const w = windowForSender(e.sender);
-      if (!w) return;
+      const w = windowForPageSender(e.sender);
+      if (!w || !w.hidingMode) return;
       const tab = w.tabs.find((t) => t.view?.webContents.id === e.sender.id) ?? w.activeTab;
       const host = tab ? curtain.hostOf(tab.snapshot.url) : null;
       if (host && data?.selector) {
@@ -249,26 +355,36 @@ if (!gotLock) {
         });
       }
       w.hidingMode = false;
+      w.setOverlayActive(false);
       w.pushState();
     });
     ipcMain.on('curtain:cancelled', (e) => {
-      const w = windowForSender(e.sender);
-      if (w) {
+      const w = windowForPageSender(e.sender);
+      if (w && w.hidingMode) {
         w.hidingMode = false;
+        w.setOverlayActive(false);
         w.pushState();
       }
     });
 
-    if (store.testing || process.env.SEARCH_BENCH === '1') {
+    if (store.testing || process.env.SEARCH_BENCH === '1' || prefs.current.benchEnabled) {
       benchServer.start();
     }
 
+    logger.info('app', 'whenReady complete', {
+      logPath: logger.logPath,
+      testing: store.testing,
+      sidebar: prefs.current.sidebar,
+      useSystemTitlebar: prefs.current.useSystemTitlebar,
+    });
     const mainWin = createWindow({ isPrimary: true });
+    perfTracker.mark('first_window');
     const cliUrl = process.argv.find((a) => /^https?:\/\//i.test(a) || a.startsWith('file://'));
     if (cliUrl) mainWin.openUrl(cliUrl, { foreground: true });
   });
 
   app.on('window-all-closed', () => {
+    logger.info('app', 'window-all-closed -> quitting');
     benchServer.stop();
     app.quit();
   });

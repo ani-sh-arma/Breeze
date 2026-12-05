@@ -43,17 +43,26 @@ export class Dusk {
     return host !== 'docs.google.com';
   }
 
-  async applyToPage(webContents: WebContents, rawUrl: string, frameIsDark: boolean): Promise<boolean> {
+  async applyToPage(
+    webContents: WebContents,
+    rawUrl: string,
+    frameIsDark: boolean,
+    mode: 'colours' | 'filter' = 'colours'
+  ): Promise<boolean> {
     const want = this.isWanted(rawUrl, frameIsDark);
     try {
-      await webContents.executeJavaScript(Dusk.script(want));
+      await webContents.executeJavaScript(Dusk.script(want, mode));
     } catch {
       // ignore
     }
     return want;
   }
 
-  static script(enable: boolean): string {
+  static script(enable: boolean, mode: 'colours' | 'filter' = 'colours'): string {
+    const filterCss =
+      mode === 'filter'
+        ? 'html{filter:invert(0.92) hue-rotate(180deg) !important;background:#111 !important} img,video,picture,canvas,svg,iframe{filter:invert(1) hue-rotate(180deg) !important}'
+        : 'html{filter:invert(0.88) hue-rotate(180deg) contrast(0.92) brightness(0.96) !important;background:#161616 !important} body{background-color:#161616 !important} img,video,picture,canvas,svg,iframe{filter:invert(1) hue-rotate(180deg) !important}';
     return `(function(){
       var id = '__search-dusk-style';
       var existing = document.getElementById(id);
@@ -74,9 +83,9 @@ export class Dusk {
       if (!existing) {
         existing = document.createElement('style');
         existing.id = id;
-        existing.textContent = 'html{filter:invert(0.9) hue-rotate(180deg) !important;background:#111 !important} img,video,picture,canvas,svg,iframe{filter:invert(1) hue-rotate(180deg) !important}';
         (document.head || document.documentElement).appendChild(existing);
       }
+      existing.textContent = ${JSON.stringify(filterCss)};
       return true;
     })();`;
   }

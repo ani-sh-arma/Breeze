@@ -65,7 +65,7 @@ export const SEARCH_ENGINES: Record<SearchEngineId, EngineSpec> = {
 };
 
 export function normalizeTemplate(raw: string): string {
-  let text = raw.trim().replaceAll('{searchTerms}', '%s');
+  let text = raw.trim().replaceAll('{searchTerms}', '%s').replaceAll('{search}', '%s');
   if (text && !text.includes('://')) {
     text = `https://${text}`;
   }

@@ -8,6 +8,8 @@ Usage:
   ./bench text <tabId>
   ./bench shot <tabId> out.png
   ./bench click <tabId> "button.go"
+  ./bench metrics
+  ./bench run-suite [count]
   ./bench close all
 """
 import json
@@ -63,6 +65,11 @@ def main() -> int:
         print(json.dumps(send({"cmd": "click", "id": sys.argv[2], "selector": sys.argv[3]})))
     elif cmd == "close":
         print(json.dumps(send({"cmd": "close", "id": sys.argv[2] if len(sys.argv) > 2 else "all"})))
+    elif cmd in ("metrics", "perf"):
+        print(json.dumps(send({"cmd": "metrics"}), indent=2))
+    elif cmd == "run-suite":
+        count = int(sys.argv[2]) if len(sys.argv) > 2 else 6
+        print(json.dumps(send({"cmd": "run-suite", "count": count}), indent=2))
     elif cmd == "quit":
         print(json.dumps(send({"cmd": "quit"})))
     else:

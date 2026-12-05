@@ -80,6 +80,148 @@ export function looksLikeHost(host: string): boolean {
   return tld.length >= 2 && /^[a-zA-Z]+$/.test(tld);
 }
 
+const SITE_SHORTCUTS: Record<string, { name: string; template: string; home?: string }> = {
+  '@gh': { name: 'GitHub', template: 'https://github.com/search?q=%s', home: 'https://github.com/' },
+  '@yt': { name: 'YouTube', template: 'https://www.youtube.com/results?search_query=%s', home: 'https://www.youtube.com/' },
+  '@w': { name: 'Wikipedia', template: 'https://en.wikipedia.org/w/index.php?search=%s', home: 'https://en.wikipedia.org/' },
+  '@r': { name: 'Reddit', template: 'https://www.reddit.com/search/?q=%s', home: 'https://www.reddit.com/' },
+  '@npm': { name: 'npm', template: 'https://www.npmjs.com/search?q=%s', home: 'https://www.npmjs.com/' },
+  '@mdn': { name: 'MDN', template: 'https://developer.mozilla.org/en-US/search?q=%s', home: 'https://developer.mozilla.org/' },
+  '@g': { name: 'Google', template: 'https://www.google.com/search?q=%s', home: 'https://www.google.com/' },
+  '@ddg': { name: 'DuckDuckGo', template: 'https://duckduckgo.com/?q=%s', home: 'https://duckduckgo.com/' },
+};
+
+/**
+ * Top 55+ most popular DuckDuckGo !bang shortcuts.
+ * Supports `!bang query`, `query !bang`, and standalone `!bang`.
+ */
+export const DDG_BANGS: Record<string, { name: string; template: string; home: string }> = {
+  g: { name: 'Google', template: 'https://www.google.com/search?q=%s', home: 'https://www.google.com/' },
+  google: { name: 'Google', template: 'https://www.google.com/search?q=%s', home: 'https://www.google.com/' },
+  gi: { name: 'Google Images', template: 'https://www.google.com/search?tbm=isch&q=%s', home: 'https://images.google.com/' },
+  img: { name: 'Google Images', template: 'https://www.google.com/search?tbm=isch&q=%s', home: 'https://images.google.com/' },
+  gn: { name: 'Google News', template: 'https://news.google.com/search?q=%s', home: 'https://news.google.com/' },
+  gm: { name: 'Google Maps', template: 'https://www.google.com/maps/search/%s', home: 'https://maps.google.com/' },
+  maps: { name: 'Google Maps', template: 'https://www.google.com/maps/search/%s', home: 'https://maps.google.com/' },
+  gs: { name: 'Google Scholar', template: 'https://scholar.google.com/scholar?q=%s', home: 'https://scholar.google.com/' },
+  scholar: { name: 'Google Scholar', template: 'https://scholar.google.com/scholar?q=%s', home: 'https://scholar.google.com/' },
+  gt: { name: 'Google Translate', template: 'https://translate.google.com/?sl=auto&tl=en&text=%s', home: 'https://translate.google.com/' },
+  translate: { name: 'Google Translate', template: 'https://translate.google.com/?sl=auto&tl=en&text=%s', home: 'https://translate.google.com/' },
+  yt: { name: 'YouTube', template: 'https://www.youtube.com/results?search_query=%s', home: 'https://www.youtube.com/' },
+  youtube: { name: 'YouTube', template: 'https://www.youtube.com/results?search_query=%s', home: 'https://www.youtube.com/' },
+  w: { name: 'Wikipedia', template: 'https://en.wikipedia.org/w/index.php?search=%s', home: 'https://en.wikipedia.org/' },
+  wiki: { name: 'Wikipedia', template: 'https://en.wikipedia.org/w/index.php?search=%s', home: 'https://en.wikipedia.org/' },
+  r: { name: 'Reddit', template: 'https://www.reddit.com/search/?q=%s', home: 'https://www.reddit.com/' },
+  reddit: { name: 'Reddit', template: 'https://www.reddit.com/search/?q=%s', home: 'https://www.reddit.com/' },
+  a: { name: 'Amazon', template: 'https://www.amazon.com/s?k=%s', home: 'https://www.amazon.com/' },
+  amz: { name: 'Amazon', template: 'https://www.amazon.com/s?k=%s', home: 'https://www.amazon.com/' },
+  amazon: { name: 'Amazon', template: 'https://www.amazon.com/s?k=%s', home: 'https://www.amazon.com/' },
+  gh: { name: 'GitHub', template: 'https://github.com/search?q=%s', home: 'https://github.com/' },
+  github: { name: 'GitHub', template: 'https://github.com/search?q=%s', home: 'https://github.com/' },
+  so: { name: 'Stack Overflow', template: 'https://stackoverflow.com/search?q=%s', home: 'https://stackoverflow.com/' },
+  npm: { name: 'npm', template: 'https://www.npmjs.com/search?q=%s', home: 'https://www.npmjs.com/' },
+  mdn: { name: 'MDN Web Docs', template: 'https://developer.mozilla.org/en-US/search?q=%s', home: 'https://developer.mozilla.org/' },
+  pypi: { name: 'PyPI', template: 'https://pypi.org/search/?q=%s', home: 'https://pypi.org/' },
+  crates: { name: 'crates.io', template: 'https://crates.io/search?q=%s', home: 'https://crates.io/' },
+  pkg: { name: 'Go Packages', template: 'https://pkg.go.dev/search?q=%s', home: 'https://pkg.go.dev/' },
+  docker: { name: 'Docker Hub', template: 'https://hub.docker.com/search?q=%s', home: 'https://hub.docker.com/' },
+  hf: { name: 'Hugging Face', template: 'https://huggingface.co/models?search=%s', home: 'https://huggingface.co/' },
+  arxiv: { name: 'arXiv', template: 'https://arxiv.org/search/?query=%s&searchtype=all', home: 'https://arxiv.org/' },
+  aw: { name: 'Arch Wiki', template: 'https://wiki.archlinux.org/index.php?search=%s', home: 'https://wiki.archlinux.org/' },
+  arch: { name: 'Arch Wiki', template: 'https://wiki.archlinux.org/index.php?search=%s', home: 'https://wiki.archlinux.org/' },
+  ubuntu: { name: 'Ubuntu Packages', template: 'https://packages.ubuntu.com/search?keywords=%s', home: 'https://packages.ubuntu.com/' },
+  man: { name: 'Linux man pages', template: 'https://man7.org/cgi-bin/search.cgi?q=%s', home: 'https://man7.org/linux/man-pages/' },
+  caniuse: { name: 'Can I Use', template: 'https://caniuse.com/?search=%s', home: 'https://caniuse.com/' },
+  hn: { name: 'Hacker News (Algolia)', template: 'https://hn.algolia.com/?q=%s', home: 'https://news.ycombinator.com/' },
+  ddg: { name: 'DuckDuckGo', template: 'https://duckduckgo.com/?q=%s', home: 'https://duckduckgo.com/' },
+  b: { name: 'Bing', template: 'https://www.bing.com/search?q=%s', home: 'https://www.bing.com/' },
+  bing: { name: 'Bing', template: 'https://www.bing.com/search?q=%s', home: 'https://www.bing.com/' },
+  bi: { name: 'Bing Images', template: 'https://www.bing.com/images/search?q=%s', home: 'https://www.bing.com/images' },
+  br: { name: 'Brave Search', template: 'https://search.brave.com/search?q=%s', home: 'https://search.brave.com/' },
+  brave: { name: 'Brave Search', template: 'https://search.brave.com/search?q=%s', home: 'https://search.brave.com/' },
+  kagi: { name: 'Kagi', template: 'https://kagi.com/search?q=%s', home: 'https://kagi.com/' },
+  sp: { name: 'Startpage', template: 'https://www.startpage.com/sp/search?query=%s', home: 'https://www.startpage.com/' },
+  q: { name: 'Qwant', template: 'https://www.qwant.com/?q=%s', home: 'https://www.qwant.com/' },
+  wa: { name: 'WolframAlpha', template: 'https://www.wolframalpha.com/input?i=%s', home: 'https://www.wolframalpha.com/' },
+  imdb: { name: 'IMDb', template: 'https://www.imdb.com/find/?q=%s', home: 'https://www.imdb.com/' },
+  rt: { name: 'Rotten Tomatoes', template: 'https://www.rottentomatoes.com/search?search=%s', home: 'https://www.rottentomatoes.com/' },
+  gr: { name: 'Goodreads', template: 'https://www.goodreads.com/search?q=%s', home: 'https://www.goodreads.com/' },
+  dict: { name: 'Merriam-Webster', template: 'https://www.merriam-webster.com/dictionary/%s', home: 'https://www.merriam-webster.com/' },
+  thes: { name: 'Thesaurus.com', template: 'https://www.thesaurus.com/browse/%s', home: 'https://www.thesaurus.com/' },
+  ud: { name: 'Urban Dictionary', template: 'https://www.urbandictionary.com/define.php?term=%s', home: 'https://www.urbandictionary.com/' },
+  x: { name: 'X / Twitter', template: 'https://x.com/search?q=%s', home: 'https://x.com/' },
+  tw: { name: 'X / Twitter', template: 'https://x.com/search?q=%s', home: 'https://x.com/' },
+  li: { name: 'LinkedIn', template: 'https://www.linkedin.com/search/results/all/?keywords=%s', home: 'https://www.linkedin.com/' },
+  ig: { name: 'Instagram', template: 'https://www.instagram.com/explore/tags/%s/', home: 'https://www.instagram.com/' },
+  twitch: { name: 'Twitch', template: 'https://www.twitch.tv/search?term=%s', home: 'https://www.twitch.tv/' },
+  spotify: { name: 'Spotify', template: 'https://open.spotify.com/search/%s', home: 'https://open.spotify.com/' },
+  ebay: { name: 'eBay', template: 'https://www.ebay.com/sch/i.html?_nkw=%s', home: 'https://www.ebay.com/' },
+  etsy: { name: 'Etsy', template: 'https://www.etsy.com/search?q=%s', home: 'https://www.etsy.com/' },
+  steam: { name: 'Steam', template: 'https://store.steampowered.com/search/?term=%s', home: 'https://store.steampowered.com/' },
+  protondb: { name: 'ProtonDB', template: 'https://www.protondb.com/search?q=%s', home: 'https://www.protondb.com/' },
+  pdb: { name: 'ProtonDB', template: 'https://www.protondb.com/search?q=%s', home: 'https://www.protondb.com/' },
+  wayback: { name: 'Wayback Machine', template: 'https://web.archive.org/web/*/%s', home: 'https://web.archive.org/' },
+  wb: { name: 'Wayback Machine', template: 'https://web.archive.org/web/*/%s', home: 'https://web.archive.org/' },
+  chatgpt: { name: 'ChatGPT', template: 'https://chatgpt.com/?q=%s', home: 'https://chatgpt.com/' },
+  gpt: { name: 'ChatGPT', template: 'https://chatgpt.com/?q=%s', home: 'https://chatgpt.com/' },
+  pplx: { name: 'Perplexity', template: 'https://www.perplexity.ai/search?q=%s', home: 'https://www.perplexity.ai/' },
+  claude: { name: 'Claude', template: 'https://claude.ai/new?q=%s', home: 'https://claude.ai/' },
+  osm: { name: 'OpenStreetMap', template: 'https://www.openstreetmap.org/search?query=%s', home: 'https://www.openstreetmap.org/' },
+  genius: { name: 'Genius', template: 'https://genius.com/search?q=%s', home: 'https://genius.com/' },
+  netflix: { name: 'Netflix', template: 'https://www.netflix.com/search?q=%s', home: 'https://www.netflix.com/' },
+  letterboxd: { name: 'Letterboxd', template: 'https://letterboxd.com/search/%s/', home: 'https://letterboxd.com/' },
+};
+
+export function resolveSiteShortcut(typed: string): { title: string; url: string; bang?: string } | null {
+  const parts = typed.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return null;
+
+  // Support @shortcut query (Search native syntax)
+  if (parts.length >= 2 && parts[0].startsWith('@')) {
+    const spec = SITE_SHORTCUTS[parts[0].toLowerCase()];
+    if (spec) {
+      const query = parts.slice(1).join(' ');
+      return {
+        title: `Search ${spec.name} for “${query}”`,
+        url: spec.template.replace('%s', encodeURIComponent(query)),
+        bang: parts[0].toLowerCase(),
+      };
+    }
+  }
+
+  // Support DuckDuckGo !bang syntax at start (!g query), end (query !g), or alone (!g)
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  let bangToken: string | null = null;
+  let queryParts: string[] = [];
+
+  if (first.startsWith('!') && first.length > 1) {
+    bangToken = first.slice(1).toLowerCase();
+    queryParts = parts.slice(1);
+  } else if (parts.length >= 2 && last.startsWith('!') && last.length > 1) {
+    bangToken = last.slice(1).toLowerCase();
+    queryParts = parts.slice(0, -1);
+  }
+
+  if (!bangToken) return null;
+  const spec = DDG_BANGS[bangToken];
+  if (!spec) return null;
+
+  const query = queryParts.join(' ');
+  if (!query) {
+    return {
+      title: `Open ${spec.name}`,
+      url: spec.home,
+      bang: `!${bangToken}`,
+    };
+  }
+  return {
+    title: `Search ${spec.name} for “${query}”`,
+    url: spec.template.replace('%s', encodeURIComponent(query)),
+    bang: `!${bangToken}`,
+  };
+}
+
 /**
  * Resolves a local path typed into the omnibox (/etc/hosts, ~/file.html).
  */
@@ -189,6 +331,41 @@ export function withoutWww(host: string): string {
   return lower.startsWith('www.') ? lower.slice(4) : lower;
 }
 
+const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
+  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
+  'com.br', 'org.br', 'net.br',
+  'co.in', 'org.in', 'net.in', 'gen.in', 'ind.in',
+  'co.nz', 'org.nz', 'net.nz',
+  'co.za', 'org.za',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn',
+  'com.tw', 'com.hk', 'com.sg', 'co.kr',
+  'com.mx', 'com.ar', 'com.tr', 'co.il', 'com.pl', 'com.ua',
+  'co.id', 'com.my', 'com.ph', 'com.vn', 'co.th', 'com.eg', 'com.sa', 'com.ng',
+  'github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'vercel.app', 'netlify.app',
+  'herokuapp.com', 'appspot.com', 'cloudfront.net', 's3.amazonaws.com',
+]);
+
+/**
+ * Extracts the registrable domain (eTLD+1) for a hostname, handling IPv4/IPv6
+ * literals, localhost, and common multi-label public suffixes.
+ */
+export function registrableDomain(host: string): string {
+  const clean = host.trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+  if (!clean) return '';
+  if (clean.includes(':')) return clean; // IPv6
+  const parts = clean.split('.').filter(Boolean);
+  if (parts.length <= 1) return clean;
+  if (parts.every((p) => /^\d+$/.test(p))) return clean; // IPv4
+  if (parts.length === 2) return clean;
+  const lastTwo = parts.slice(-2).join('.');
+  if (MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo)) {
+    return parts.slice(-3).join('.');
+  }
+  return lastTwo;
+}
+
 export function prettyHost(rawUrl: string): string {
   const internal = parseInternalPage(rawUrl);
   if (internal) return internalPageTitle(internal.kind);
@@ -241,23 +418,31 @@ export interface AddressCommandSpec {
 }
 
 export const ADDRESS_COMMANDS: AddressCommandSpec[] = [
+  { id: 'file.editAddressFloating', aliases: ['edit url', 'floating url', 'address bar'], title: 'Edit Current URL (Floating Bar)', shortcut: 'Alt+E' },
   { id: 'app.settings', aliases: ['settings', 'preferences'], title: 'Settings', shortcut: 'Ctrl+,' },
   { id: 'file.newTab', aliases: ['new tab'], title: 'New Tab', shortcut: 'Ctrl+T' },
-  { id: 'file.newPrivateTab', aliases: ['new private tab', 'private tab', 'incognito'], title: 'New Private Tab', shortcut: 'Ctrl+Shift+N' },
+  { id: 'file.newPrivateWindow', aliases: ['new private window', 'private window', 'incognito window'], title: 'New Private Window', shortcut: 'Ctrl+Shift+N' },
+  { id: 'file.newPrivateTab', aliases: ['new private tab', 'private tab', 'incognito tab'], title: 'New Private Tab', shortcut: 'Ctrl+Alt+Shift+N' },
   { id: 'spaces.new', aliases: ['new space'], title: 'New Space' },
   { id: 'bookmarks.show', aliases: ['bookmarks'], title: 'Bookmarks', shortcut: 'Ctrl+Shift+O' },
   { id: 'history.show', aliases: ['history'], title: 'History', shortcut: 'Ctrl+H' },
-  { id: 'history.downloads', aliases: ['downloads'], title: 'Downloads', shortcut: 'Ctrl+Shift+J' },
+  { id: 'history.downloads', aliases: ['downloads'], title: 'Downloads', shortcut: 'Ctrl+J' },
   { id: 'app.passwords', aliases: ['passwords'], title: 'Passwords', shortcut: 'Ctrl+Alt+L' },
-  { id: 'view.sidebar', aliases: ['toggle sidebar', 'sidebar'], title: 'Toggle Sidebar', shortcut: 'Ctrl+Shift+S' },
-  { id: 'view.fold', aliases: ['fold sidebar', 'hide sidebar'], title: 'Fold Sidebar', shortcut: 'Ctrl+S' },
-  { id: 'view.reader', aliases: ['reader mode', 'reading mode'], title: 'Reading Mode', shortcut: 'Ctrl+Shift+R' },
+  { id: 'view.fold', aliases: ['toggle sidebar', 'hide sidebar', 'fold sidebar'], title: 'Toggle Sidebar', shortcut: 'Ctrl+B' },
+  { id: 'view.sidebar', aliases: ['switch tab layout', 'sidebar top strip'], title: 'Switch Sidebar / Top Strip', shortcut: 'Ctrl+Alt+S' },
+  { id: 'view.floatingSidebar', aliases: ['floating sidebar', 'auto hide sidebar'], title: 'Toggle Floating Sidebar', shortcut: 'Ctrl+Shift+E' },
+  { id: 'tabs.copyAddress', aliases: ['copy link', 'copy url', 'copy address'], title: 'Copy Current Tab Link', shortcut: 'Ctrl+Shift+C' },
+  { id: 'edit.copyCleanLink', aliases: ['copy clean link'], title: 'Copy Clean Link', shortcut: 'Ctrl+Alt+C' },
+  { id: 'view.reader', aliases: ['reader mode', 'reading mode'], title: 'Reading Mode', shortcut: 'Alt+R' },
   { id: 'view.hide', aliases: ['hide element', 'zapper', 'hide something'], title: 'Hide Elements', shortcut: 'Ctrl+Shift+H' },
   { id: 'view.unveil', aliases: ['what is hidden here', 'unveil'], title: 'Hidden on This Site', shortcut: 'Ctrl+Shift+U' },
   { id: 'view.float', aliases: ['picture in picture', 'pip', 'float video'], title: 'Float Video', shortcut: 'Ctrl+Shift+P' },
   { id: 'view.dusk', aliases: ['darken pages', 'dark mode page', 'dusk'], title: 'Toggle Darken Page', shortcut: 'Ctrl+Shift+D' },
   { id: 'view.devtools', aliases: ['devtools', 'developer tools', 'inspector'], title: 'Developer Tools', shortcut: 'F12' },
   { id: 'tabs.split', aliases: ['split view', 'split current page'], title: 'Split Current Page', shortcut: 'Ctrl+Alt+N' },
+  { id: 'view.fullscreen', aliases: ['full screen', 'fullscreen'], title: 'Toggle Full Screen', shortcut: 'F11' },
+  { id: 'spaces.nextAlt', aliases: ['next space'], title: 'Next Space', shortcut: 'Alt+S' },
+  { id: 'spaces.previousAlt', aliases: ['previous space', 'prev space'], title: 'Previous Space', shortcut: 'Alt+A' },
   { id: 'file.import', aliases: ['import', 'bring things over'], title: 'Bring Things Over' },
   { id: 'app.notes', aliases: ["what's new", 'release notes'], title: "What's New" },
 ];

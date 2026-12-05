@@ -1,28 +1,50 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { ipcRenderer, webFrame } from 'electron';
 
-// Minimal isolated preload bridge for web pages.
-// Keeps Search invisible to page scripts while supporting:
-// - Hovered link status line
-// - Shift+click Peek
-// - Hide Elements picker bridge
-// - Password field autofill offer & submit capture
-contextBridge.exposeInMainWorld('__searchBridge', {
-  send: (channel: string, payload: unknown) => {
-    const allowed = new Set([
-      'curtain:picked',
-      'curtain:cancelled',
-      'page:hoverLink',
-      'page:peek',
-      'page:loginFocus',
-      'page:loginSubmit',
-      'page:scroll',
-      'page:shortcut',
-    ]);
-    if (allowed.has(channel)) {
-      ipcRenderer.send(channel, payload);
-    }
-  },
+// Minimal isolated preload for web pages (no page-world bridge exposed).
+// Injects page-world YouTube ad scrubber at document start when on YouTube,
+// provides hover-link pill, Shift/Alt-Shift Peek, Alt-Click Split View,
+// Curtain DOM picker relay, scroll tracking, and password form detection.
+document.addEventListener('__searchCurtainPicked', (e) => {
+  const detail = (e as CustomEvent<{ selector?: unknown; label?: unknown; note?: unknown }>).detail;
+  if (!detail || typeof detail.selector !== 'string') return;
+  const selector = detail.selector.trim();
+  if (!selector || selector.length > 512) return;
+  const label = typeof detail.label === 'string' ? detail.label.slice(0, 120) : selector;
+  const note = typeof detail.note === 'string' ? detail.note.slice(0, 48) : undefined;
+  ipcRenderer.send('curtain:picked', { selector, label, note });
 });
+
+document.addEventListener('__searchCurtainCancelled', () => {
+  ipcRenderer.send('curtain:cancelled');
+});
+
+const ytHosts = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+]);
+
+// Run document-start Shield cosmetic CSS + YouTube ad scrubber across all frames
+try {
+  const shouldProtect = ipcRenderer.sendSync('shield:shouldProtectPage', location.href) as {
+    enabled: boolean;
+    youtubeScript: string;
+    cosmeticCss?: string;
+  };
+  if (shouldProtect?.enabled) {
+    if (shouldProtect.cosmeticCss) {
+      void webFrame.insertCSS(shouldProtect.cosmeticCss);
+    }
+    if (shouldProtect.youtubeScript && ytHosts.has(location.hostname.toLowerCase())) {
+      void webFrame.executeJavaScript(shouldProtect.youtubeScript, true).catch(() => {});
+    }
+  }
+} catch {
+  // ignore
+}
 
 let hoverPill: HTMLDivElement | null = null;
 function showHoverPill(href: string): void {
@@ -52,17 +74,26 @@ window.addEventListener(
   { passive: true, capture: true }
 );
 
+// Mouse edge/exit handling is driven directly by OS cursor coordinates in SearchWindow
+// so nested cross-origin iframes and DevTools panes never emit conflicting mouse signals.
+
 window.addEventListener(
   'click',
   (e) => {
-    if (!e.shiftKey || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey) return;
     const target = e.target as Element | null;
     const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
     if (!anchor || !anchor.href) return;
-    if (anchor.href.startsWith('http://') || anchor.href.startsWith('https://')) {
+    if (!anchor.href.startsWith('http://') && !anchor.href.startsWith('https://')) return;
+    if (e.altKey && !e.shiftKey) {
+      // Optional Alt-click opens link in Split View (when enabled in settings)
+      ipcRenderer.send('page:altSplit', { url: anchor.href });
+      return;
+    }
+    if (e.shiftKey) {
       e.preventDefault();
       e.stopPropagation();
-      ipcRenderer.send('page:peek', anchor.href);
+      ipcRenderer.send('page:peek', { url: anchor.href, alt: e.altKey });
     }
   },
   { capture: true }
@@ -80,7 +111,6 @@ window.addEventListener(
   { passive: true }
 );
 
-// Detect focus on password / login fields for vault suggestions
 window.addEventListener(
   'focusin',
   (e) => {
@@ -100,7 +130,6 @@ window.addEventListener(
   { passive: true, capture: true }
 );
 
-// Offer to save password on form submit
 window.addEventListener(
   'submit',
   (e) => {

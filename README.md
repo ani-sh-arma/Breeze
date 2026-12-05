@@ -16,7 +16,7 @@ This port replaces the WebKit/AppKit layer with **Chromium** while keeping Searc
 | `WKContentRuleList` (`Shield.swift`) | `session.webRequest.onBeforeRequest` + cosmetic CSS (`src/main/shield.ts`) | Blocks third-party trackers before network + YouTube ad scrubber |
 | `WKWebExtension` + `ExtensionShims.swift` | Chromium native `session.extensions` + CRX3 verifier (`src/main/extensions.ts`) | Chrome Web Store CRX3 download & SHA-256 ID verification + unpacked loading |
 | `Curtain.swift` (Hide Elements) | Interactive DOM picker + per-host CSS injection (`src/main/curtain.ts`) | `Ctrl+Shift+H` to pick & hide, `Ctrl+Shift+U` to unveil |
-| `Reader.swift` | Prose/link-density extractor + `#office-reader` CSS (`src/main/reader.ts`) | `Ctrl+Shift+R` |
+| `Reader.swift` | Prose/link-density extractor + `#office-reader` CSS (`src/main/reader.ts`) | `Alt+R` |
 | `Dusk.swift` | Darken light pages (`src/main/dusk.ts`) | `Ctrl+Shift+D` per site |
 | `Vault.swift` (macOS Keychain) | Electron `safeStorage` (`libsecret` / GNOME Keyring) (`src/main/vault.ts`) | Encrypted credential storage + CSV import + `search://passwords` |
 | `Bench.swift` + `./bench` | Unix socket `bench.sock` + `./bench` (`src/main/bench.ts`) | Isolated `SEARCH_PROBE` test worlds |
@@ -38,14 +38,14 @@ This port replaces the WebKit/AppKit layer with **Chromium** while keeping Searc
 
 - `Ctrl+L` / `Ctrl+T`: Address bar / New tab
 - `Ctrl+W` / `Ctrl+Shift+T`: Close tab / Reopen closed tab
-- `Ctrl+1`–`Ctrl+9`: Jump to tab (`Ctrl+Alt+1`–`Ctrl+Alt+9`: Switch Space)
+- `Ctrl+1`–`Ctrl+9`: Jump to tab (`Alt+1`–`Alt+9`: Switch Space; customizable in Settings)
 - `Ctrl+Tab`: Recent tabs switcher
-- `Ctrl+Shift+S` / `Ctrl+S`: Toggle Sidebar vs Top Strip / Fold Sidebar
+- `Ctrl+Alt+S` / `Ctrl+B` / `Ctrl+Shift+E`: Switch Sidebar vs Top Strip / Fold Sidebar / Floating Sidebar
 - `Ctrl+Alt+N`: Split Current Page
-- `Ctrl+Shift+R`: Reading Mode · `Ctrl+Shift+H`: Hide Elements · `Ctrl+Shift+U`: Hidden on this site
+- `Alt+R`: Reading Mode · `Ctrl+Shift+H`: Hide Elements · `Ctrl+Shift+U`: Hidden on this site
 - `Ctrl+Shift+P`: Float Video (PiP) · `Ctrl+Shift+D`: Darken Page (Dusk)
 - `Ctrl+F`: Find on Page · `F12` / `Ctrl+Shift+I`: DevTools
-- `Ctrl+,`: Settings · `Ctrl+H`: History · `Ctrl+Shift+J`: Downloads · `Ctrl+Shift+O`: Bookmarks · `Ctrl+Alt+L`: Passwords
+- `Ctrl+,`: Settings · `Ctrl+H`: History · `Ctrl+J`: Downloads · `Ctrl+Shift+O`: Bookmarks · `Ctrl+Alt+L`: Passwords
 
 ## Running, Testing & Packaging
 

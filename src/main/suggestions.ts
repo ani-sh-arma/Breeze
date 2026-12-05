@@ -4,6 +4,7 @@ import {
   matchExactCommand,
   matchNearCommands,
   prettyHost,
+  resolveSiteShortcut,
   resolveUrlInput,
 } from './address';
 import { BookmarksStore } from './bookmarks';
@@ -54,6 +55,22 @@ export async function buildSuggestions(opts: {
   }
 
   const lower = trimmed.toLowerCase();
+
+  // 0. Site @shortcuts & DuckDuckGo !bangs (!g, !yt, !w, @gh, ...)
+  if (prefs.siteShortcuts) {
+    const bang = resolveSiteShortcut(trimmed);
+    if (bang) {
+      seenUrls.add(bang.url);
+      out.push({
+        id: `shortcut:${bang.url}`,
+        key: trimmed,
+        title: bang.title,
+        url: bang.url,
+        kind: 'search',
+        shortcut: bang.bang,
+      });
+    }
+  }
 
   // 1. Address bar commands (exact first, then fuzzy)
   if (prefs.addressCommands) {

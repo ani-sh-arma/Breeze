@@ -141,12 +141,14 @@ export class Curtain {
           var lbl = labelFor(current);
           var r = current.getBoundingClientRect();
           current.style.setProperty('display', 'none', 'important');
-          if (window.__searchBridge && sel) {
-            window.__searchBridge.send('curtain:picked', {
-              selector: sel,
-              label: lbl,
-              note: Math.round(r.width) + '×' + Math.round(r.height)
-            });
+          if (sel) {
+            document.dispatchEvent(new CustomEvent('__searchCurtainPicked', {
+              detail: {
+                selector: sel,
+                label: lbl,
+                note: Math.round(r.width) + '×' + Math.round(r.height)
+              }
+            }));
           }
         }
         cleanup();
@@ -155,7 +157,7 @@ export class Curtain {
         if (e.key === 'Escape') {
           e.preventDefault();
           cleanup();
-          if (window.__searchBridge) window.__searchBridge.send('curtain:cancelled', {});
+          document.dispatchEvent(new CustomEvent('__searchCurtainCancelled'));
         }
       }
       window.__searchCurtainPicker = { stop: cleanup };

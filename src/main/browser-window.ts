@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  BaseWindow,
   BrowserWindow,
   Menu,
   Session,
@@ -11,28 +10,40 @@ import {
   clipboard,
   dialog,
   nativeTheme,
+  screen,
   session,
   shell,
 } from 'electron';
 import {
+  SHORTCUT_COMMANDS,
+  effectiveCombo,
+  matchesCombo,
+  normalizeKeyName,
+} from '../shared/shortcuts';
+import { normalizeSplitSizes } from '../shared/splits';
+import { getThemeDefinition } from '../shared/themes';
+import {
   BrowserStatePayload,
+  BrowserToast,
   FindState,
-  InternalPage,
   PeekState,
+  PendingPasswordSave,
   Prefs,
-  Space,
   TabGroup,
   TabSnapshot,
   TabSplit,
+  WebmailChoice,
 } from '../shared/types';
 import {
   editableAddress,
   internalPageTitle,
   internalPageUrl,
   isExternalAppScheme,
+  matchExactCommand,
   parseInternalPage,
   prettyHost,
   resolveFileInput,
+  resolveSiteShortcut,
   resolveUrlInput,
   securityKind,
   withoutWww,
@@ -44,11 +55,13 @@ import { Dusk } from './dusk';
 import { buildSearchUrl } from './engine';
 import { ExtensionsManager } from './extensions';
 import { HistoryStore } from './history';
+import { logger } from './logger';
+import { perfTracker } from './perf';
 import { PrefsStore } from './prefs';
 import { toggleReaderScript } from './reader';
-import { ArchivedTab, SessionEntry, SessionStore } from './session';
+import { SessionEntry, SessionStore } from './session';
 import { Shield } from './shield';
-import { FIRST_SPACE_ID, PERSONAL_PROFILE_ID, SpacesAndProfiles } from './spaces';
+import { FIRST_SPACE_ID, SpacesAndProfiles } from './spaces';
 import { Store } from './store';
 import { Vault } from './vault';
 
@@ -57,7 +70,6 @@ interface ManagedTab {
   view: WebContentsView | null;
   spaceId: string;
   partition: string;
-  historyIds: number[];
 }
 
 interface ClosedTabRecord {
@@ -82,12 +94,16 @@ export interface SharedServices {
   getHistory(profileId: string): HistoryStore;
   getBookmarks(profileId: string): BookmarksStore;
   broadcastAll(): void;
+  openWindow(opts?: { spaceId?: string; isPrivate?: boolean }): SearchWindow;
 }
 
 export class SearchWindow {
   readonly id: number;
-  readonly win: BaseWindow;
-  readonly uiView: WebContentsView;
+  readonly isPrivate: boolean;
+  readonly isPrimary: boolean;
+  private readonly privatePartition: string | null = null;
+  readonly win: BrowserWindow;
+  readonly overlayView: WebContentsView;
 
   private tabsBySpace = new Map<string, ManagedTab[]>();
   private activeTabBySpace = new Map<string, string | null>();
@@ -100,8 +116,16 @@ export class SearchWindow {
   currentSpaceId: string;
   omniboxOpen = false;
   omniboxOverPage = false;
+  floatingSidebarOpen = false;
+  siteCardOpen = false;
+  switcherOpen = false;
+  switcherTabIds: string[] = [];
+  switcherIndex = 0;
   overlayActive = false;
+  overlayRegion: 'modal' | 'floating' | 'find' | 'password' | 'toast' | 'hiding' = 'modal';
   hidingMode = false;
+  private closeCanceled = false;
+  private lastNormalBounds: Electron.Rectangle;
   sidePanelUrl: string | null = null;
   sidePanelWidth = 340;
   private sidePanelView: WebContentsView | null = null;
@@ -109,32 +133,64 @@ export class SearchWindow {
   find: FindState = { active: false, query: '', matchOrdinal: 0, totalMatches: 0 };
   peek: PeekState | null = null;
   private peekView: WebContentsView | null = null;
-  private pipWin: BrowserWindow | null = null;
+
+  pendingPasswordSave: PendingPasswordSave | null = null;
+  toastMessage: string | null = null;
+  toasts: BrowserToast[] = [];
+  private toastTimers = new Map<string, NodeJS.Timeout>();
+  private lastEscapeInFullScreen = 0;
 
   private sleepTimer: NodeJS.Timeout | null = null;
   private autoCloseTimer: NodeJS.Timeout | null = null;
+  private floatingPollTimer: NodeJS.Timeout | null = null;
+  private floatingPinnedUntilEnter = false;
+  private floatingOpenedAt = 0;
+  private floatingLeavePendingAt = 0;
+  private floatingInteractUntil = 0;
 
   constructor(
     private readonly services: SharedServices,
-    opts?: { spaceId?: string; isPrimary?: boolean; width?: number; height?: number }
+    opts?: { spaceId?: string; isPrimary?: boolean; isPrivate?: boolean; width?: number; height?: number }
   ) {
+    this.isPrivate = Boolean(opts?.isPrivate);
+    this.isPrimary = Boolean(opts?.isPrimary);
     this.currentSpaceId = opts?.spaceId ?? FIRST_SPACE_ID;
     const isDark = this.isEffectiveDark();
+    const theme = getThemeDefinition(this.services.prefs.current.uiTheme);
+    const themeGround = isDark ? theme.dark.ground : theme.light.ground;
+    const useNativeFrame = this.services.prefs.current.useSystemTitlebar;
+    const initW = opts?.width ?? 1180;
+    const initH = opts?.height ?? 780;
+    this.lastNormalBounds = { x: 80, y: 80, width: initW, height: initH };
 
-    this.win = new BaseWindow({
-      width: opts?.width ?? 1180,
-      height: opts?.height ?? 780,
+    this.win = new BrowserWindow({
+      width: initW,
+      height: initH,
       minWidth: 640,
       minHeight: 420,
-      frame: false,
-      titleBarStyle: 'hidden',
-      backgroundColor: isDark ? '#1c1c1c' : '#ffffff',
+      frame: useNativeFrame,
+      ...(useNativeFrame ? { titleBarStyle: 'default' as const } : {}),
+      backgroundColor: themeGround,
       show: !this.services.store.testing || process.argv.includes('--ozone-platform=headless'),
-      title: 'Search',
+      title: this.isPrivate ? 'Search — Private Window' : 'Search',
+      webPreferences: {
+        preload: path.join(__dirname, '..', 'preload', 'chrome.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
     });
     this.id = this.win.id;
+    if (this.isPrivate) {
+      this.privatePartition = `private-win-${this.id}`;
+      this.configureSession(session.fromPartition(this.privatePartition), true);
+    }
+    logger.info('window', `created BrowserWindow id=${this.id}`, {
+      useNativeFrame,
+      initBounds: this.win.getBounds(),
+    });
 
-    this.uiView = new WebContentsView({
+    this.overlayView = new WebContentsView({
       webPreferences: {
         preload: path.join(__dirname, '..', 'preload', 'chrome.js'),
         contextIsolation: true,
@@ -143,34 +199,160 @@ export class SearchWindow {
         transparent: true,
       },
     });
-    this.uiView.setBackgroundColor('#00000000');
-    this.win.contentView.addChildView(this.uiView);
+    this.overlayView.setBackgroundColor('#00000000');
+    this.overlayView.setVisible(false);
+    this.win.contentView.addChildView(this.overlayView);
 
     const rendererHtml = path.join(__dirname, '..', 'renderer', 'index.html');
-    void this.uiView.webContents.loadFile(rendererHtml);
+    void this.win.loadFile(rendererHtml, { query: { mode: 'chrome' } });
+    void this.overlayView.webContents.loadFile(rendererHtml, { query: { mode: 'overlay' } });
 
-    this.uiView.webContents.on('before-input-event', (event, input) => {
+    const attachWebDiagnostics = (wc: Electron.WebContents, tag: string) => {
+      wc.on('render-process-gone', (_e, details) => {
+        logger.crash('renderer', `${tag} render-process-gone`, details);
+      });
+      wc.on('unresponsive', () => {
+        logger.warn('renderer', `${tag} unresponsive`);
+      });
+      wc.on('did-fail-load', (_e, code, desc, url) => {
+        logger.error('renderer', `${tag} did-fail-load`, { code, desc, url });
+      });
+      wc.on('console-message', (ev) => {
+        if (ev.level === 'error' || ev.level === 'warning') {
+          logger.error('renderer-console', `${tag}: ${ev.message}`, {
+            level: ev.level,
+            line: ev.lineNumber,
+            sourceId: ev.sourceId,
+          });
+        }
+      });
+    };
+    attachWebDiagnostics(this.win.webContents, `chrome#${this.id}`);
+    attachWebDiagnostics(this.overlayView.webContents, `overlay#${this.id}`);
+
+    this.win.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && this.handleAccelerator(input)) {
         event.preventDefault();
+      } else if (input.type === 'keyUp') {
+        this.handleKeyUp(input);
+      }
+    });
+    this.overlayView.webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && this.handleAccelerator(input)) {
+        event.preventDefault();
+      } else if (input.type === 'keyUp') {
+        this.handleKeyUp(input);
       }
     });
 
-    this.win.on('resize', () => this.layoutViews());
-    this.win.on('enter-full-screen', () => {
+    const recordNormalBounds = () => {
+      if (this.win.isDestroyed()) return;
+      if (!this.win.isMaximized() && !this.win.isFullScreen() && !this.win.isMinimized()) {
+        const b = this.win.getBounds();
+        if (b.width >= 320 && b.height >= 240) {
+          this.lastNormalBounds = b;
+        }
+      }
+    };
+
+    const relayout = () => {
+      recordNormalBounds();
       this.layoutViews();
+      setTimeout(() => {
+        if (!this.win.isDestroyed()) this.layoutViews();
+      }, 60);
+    };
+
+    const ensureVisibleFloatingBounds = (reason: string) => {
+      const check = () => {
+        if (this.win.isDestroyed()) return;
+        const b = this.win.getBounds();
+        const visible = this.win.isVisible();
+        const minimized = this.win.isMinimized();
+        const maximized = this.win.isMaximized();
+        logger.info('window', `post-${reason} state`, { b, visible, minimized, maximized });
+        if (!minimized && !maximized && (b.width < 320 || b.height < 240)) {
+          logger.warn('window', `restoring collapsed bounds on ${reason}`, { bad: b, fallback: this.lastNormalBounds });
+          this.win.setBounds(this.lastNormalBounds);
+        }
+        if (!minimized && !visible) {
+          logger.warn('window', `window unexpectedly invisible after ${reason}; restoring show()`);
+          this.win.show();
+        }
+        this.layoutViews();
+      };
+      setTimeout(check, 60);
+      setTimeout(check, 180);
+    };
+
+    this.win.on('resize', relayout);
+    this.win.on('move', recordNormalBounds);
+    this.win.on('maximize', () => {
+      logger.info('window', `maximize id=${this.id}`, this.win.getBounds());
+      relayout();
+      this.pushState();
+    });
+    this.win.on('unmaximize', () => {
+      logger.info('window', `unmaximize id=${this.id}`, this.win.getBounds());
+      relayout();
+      ensureVisibleFloatingBounds('unmaximize');
+      this.pushState();
+    });
+    this.win.on('minimize', () => {
+      logger.info('window', `minimize id=${this.id}`, { visible: this.win.isVisible(), bounds: this.win.getBounds() });
+    });
+    this.win.on('restore', () => {
+      logger.info('window', `restore id=${this.id}`, this.win.getBounds());
+      relayout();
+      this.pushState();
+    });
+    this.win.on('hide', () => {
+      logger.warn('window', `hide event on window id=${this.id}`, this.win.getBounds());
+    });
+    this.win.on('blur', () => {
+      if (this.switcherOpen) this.commitSwitcher();
+      if (this.siteCardOpen) this.closeSiteCard(true);
+    });
+    this.win.on('enter-full-screen', () => {
+      logger.info('window', `enter-full-screen id=${this.id}`, this.win.getBounds());
+      relayout();
       this.pushState();
     });
     this.win.on('leave-full-screen', () => {
-      this.layoutViews();
+      logger.info('window', `leave-full-screen id=${this.id}`, this.win.getBounds());
+      relayout();
+      ensureVisibleFloatingBounds('leave-full-screen');
       this.pushState();
+    });
+    this.win.on('close', (e) => {
+      logger.info('window', `close requested id=${this.id}`);
+      this.closeCanceled = false;
+      if (this.services.store.testing || !this.services.prefs.current.confirmQuit) return;
+      const totalTabs = Array.from(this.tabsBySpace.values()).reduce((sum, l) => sum + l.length, 0);
+      if (totalTabs <= 1) return;
+      const choice = dialog.showMessageBoxSync(this.win, {
+        type: 'question',
+        buttons: ['Close Window', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Close Search?',
+        message: `This window has ${totalTabs} open tabs.`,
+      });
+      if (choice === 1) {
+        this.closeCanceled = true;
+        e.preventDefault();
+      }
     });
     this.win.on('closed', () => {
       if (this.sleepTimer) clearInterval(this.sleepTimer);
       if (this.autoCloseTimer) clearInterval(this.autoCloseTimer);
+      for (const t of this.toastTimers.values()) clearTimeout(t);
+      this.toastTimers.clear();
+      if (this.floatingPollTimer) clearInterval(this.floatingPollTimer);
       this.destroyAllViews();
     });
 
-    if (opts?.isPrimary) {
+    if (opts?.isPrimary && !this.isPrivate) {
       this.restoreSpaces();
     } else {
       this.ensureSpaceInitialized(this.currentSpaceId);
@@ -180,8 +362,144 @@ export class SearchWindow {
     this.sleepTimer.unref();
     this.autoCloseTimer = setInterval(() => this.closeExpiredTabs(), 60_000);
     this.autoCloseTimer.unref();
+    this.syncFloatingMonitor();
 
     this.layoutViews();
+  }
+
+  private isAnyModalBlockingFloating(): boolean {
+    return (
+      (this.omniboxOpen && this.omniboxOverPage) ||
+      this.switcherOpen ||
+      Boolean(this.peek) ||
+      this.hidingMode ||
+      this.find.active ||
+      Boolean(this.pendingPasswordSave)
+    );
+  }
+
+  private openFloatingSidebar(byHover = true): void {
+    const prefs = this.services.prefs.current;
+    if (!prefs.sidebar || !prefs.sidebarAutoHide) return;
+    this.floatingPinnedUntilEnter = !byHover;
+    this.floatingLeavePendingAt = 0;
+    if (!this.floatingSidebarOpen) {
+      this.floatingSidebarOpen = true;
+      this.floatingOpenedAt = Date.now();
+      this.setOverlayActive(true, false, 'floating');
+      this.pushState();
+    }
+  }
+
+  private closeFloatingSidebar(): void {
+    this.floatingPinnedUntilEnter = false;
+    this.floatingLeavePendingAt = 0;
+    this.closeSiteCard(false);
+    if (this.floatingSidebarOpen) {
+      this.floatingSidebarOpen = false;
+      if (this.overlayActive && this.overlayRegion === 'floating') {
+        this.setOverlayActive(false);
+      }
+      this.pushState();
+    }
+  }
+
+  private closeSiteCard(push = true): void {
+    if (!this.siteCardOpen) return;
+    this.siteCardOpen = false;
+    if (this.floatingSidebarOpen) {
+      this.setOverlayActive(true, false, 'floating');
+    } else if (this.toasts.length > 0 || this.toastMessage) {
+      this.setOverlayActive(true, false, 'toast');
+    } else if (this.overlayActive && this.overlayRegion === 'modal') {
+      this.setOverlayActive(false);
+    }
+    if (push) this.pushState();
+  }
+
+  private goBackActiveTab(): void {
+    const wc = this.activeTab?.view?.webContents;
+    if (wc && !wc.isDestroyed() && wc.navigationHistory.canGoBack()) {
+      wc.navigationHistory.goBack();
+    }
+  }
+
+  private goForwardActiveTab(): void {
+    const wc = this.activeTab?.view?.webContents;
+    if (wc && !wc.isDestroyed() && wc.navigationHistory.canGoForward()) {
+      wc.navigationHistory.goForward();
+    }
+  }
+
+  private isWindowOrChildFocused(): boolean {
+    if (this.win.isDestroyed()) return false;
+    if (this.win.isFocused()) return true;
+    if (!this.overlayView.webContents.isDestroyed() && this.overlayView.webContents.isFocused()) return true;
+    const wc = this.activeTab?.view?.webContents;
+    if (wc && !wc.isDestroyed() && (wc.isFocused() || wc.isDevToolsFocused())) return true;
+    return false;
+  }
+
+  private syncFloatingMonitor(): void {
+    const prefs = this.services.prefs.current;
+    const needed = prefs.sidebar && prefs.sidebarAutoHide;
+    if (!needed) {
+      if (this.floatingPollTimer) {
+        clearInterval(this.floatingPollTimer);
+        this.floatingPollTimer = null;
+      }
+      if (this.floatingSidebarOpen) this.closeFloatingSidebar();
+      return;
+    }
+    if (this.floatingPollTimer) return;
+
+    this.floatingPollTimer = setInterval(() => {
+      if (this.win.isDestroyed() || !this.win.isVisible() || this.win.isMinimized()) return;
+      const p = this.services.prefs.current;
+      if (!p.sidebar || !p.sidebarAutoHide || this.isAnyModalBlockingFloating()) return;
+
+      const pt = screen.getCursorScreenPoint();
+      const cb = this.win.getContentBounds();
+      const relX = pt.x - cb.x;
+      const relY = pt.y - cb.y;
+      const inY = relY >= -4 && relY <= cb.height + 4;
+      const isRight = p.sidePosition === 'right';
+      const colW = p.iconColumn ? 54 : p.columnWidth;
+      const edgeHotWidth = 18;
+
+      if (!this.floatingSidebarOpen) {
+        if (!inY || !this.isWindowOrChildFocused()) return;
+        const atEdge = isRight
+          ? relX >= cb.width - edgeHotWidth && relX <= cb.width + 8
+          : relX >= -8 && relX <= edgeHotWidth;
+        if (atEdge) this.openFloatingSidebar(true);
+      } else {
+        const keepW = this.siteCardOpen ? Math.max(colW, 336) : colW;
+        const insideSidebar =
+          inY &&
+          (isRight
+            ? relX >= cb.width - keepW - 14 && relX <= cb.width + 8
+            : relX >= -8 && relX <= keepW + 14);
+        if (insideSidebar) {
+          this.floatingPinnedUntilEnter = false;
+          this.floatingLeavePendingAt = 0;
+        } else if (!this.floatingPinnedUntilEnter) {
+          const now = Date.now();
+          if (now < this.floatingInteractUntil) {
+            this.floatingLeavePendingAt = 0;
+            return;
+          }
+          // Give slide-in animation & fast edge flicks time to settle before closing
+          if (now - this.floatingOpenedAt < 220) return;
+          if (!this.floatingLeavePendingAt) {
+            this.floatingLeavePendingAt = now;
+          } else if (now - this.floatingLeavePendingAt >= 160) {
+            this.closeFloatingSidebar();
+          }
+        }
+      }
+    }, 30);
+    this.floatingPollTimer.unref();
   }
 
   get currentProfileId(): string {
@@ -232,6 +550,56 @@ export class SearchWindow {
     return nativeTheme.shouldUseDarkColors;
   }
 
+  showToast(
+    input:
+      | string
+      | {
+          title: string;
+          description?: string;
+          variant?: BrowserToast['variant'];
+          durationMs?: number;
+        }
+  ): void {
+    const spec = typeof input === 'string' ? { title: input } : input;
+    const id = crypto.randomUUID();
+    const toast: BrowserToast = {
+      id,
+      title: spec.title,
+      description: spec.description,
+      variant: spec.variant ?? 'default',
+    };
+    this.toasts = [...this.toasts.slice(-3), toast];
+    this.toastMessage = toast.title;
+    const timer = setTimeout(() => {
+      this.dismissToast(id);
+    }, spec.durationMs ?? 2800);
+    timer.unref();
+    this.toastTimers.set(id, timer);
+    if (!this.overlayActive || this.overlayRegion === 'toast') {
+      this.setOverlayActive(true, false, 'toast');
+    } else {
+      const [winW, winH] = this.win.getContentSize();
+      this.overlayView.setBounds(this.computeOverlayBounds(winW, winH));
+      if (this.peekView) this.win.contentView.addChildView(this.peekView);
+      this.win.contentView.addChildView(this.overlayView);
+    }
+    this.pushState();
+  }
+
+  dismissToast(id: string): void {
+    const timer = this.toastTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      this.toastTimers.delete(id);
+    }
+    this.toasts = this.toasts.filter((t) => t.id !== id);
+    this.toastMessage = this.toasts.length > 0 ? this.toasts[this.toasts.length - 1].title : null;
+    if (this.toasts.length === 0 && this.overlayActive && this.overlayRegion === 'toast') {
+      this.setOverlayActive(false);
+    }
+    this.pushState();
+  }
+
   private restoreSpaces(): void {
     const spaces = this.services.spaces.allSpaces();
     if (this.services.prefs.current.freshWindow) {
@@ -241,9 +609,19 @@ export class SearchWindow {
       this.restoreSpace(space.id);
     }
     this.ensureSpaceInitialized(this.currentSpaceId);
-    const active = this.activeTab;
-    if (active && !active.snapshot.internalPage && active.snapshot.url !== 'about:blank') {
-      void this.wakeTab(active);
+    if (!this.services.prefs.current.lazyBackgroundTabs) {
+      // The preference is off: restore the whole session awake, not just the
+      // tab in front.
+      for (const list of this.tabsBySpace.values()) {
+        for (const tab of list) {
+          if (!tab.snapshot.internalPage && tab.snapshot.url !== 'about:blank') void this.wakeTab(tab);
+        }
+      }
+    } else {
+      const active = this.activeTab;
+      if (active && !active.snapshot.internalPage && active.snapshot.url !== 'about:blank') {
+        void this.wakeTab(active);
+      }
     }
   }
 
@@ -286,7 +664,7 @@ export class SearchWindow {
           keepAwake: this.isHostKeepAwake(entry.url),
           readerActive: false,
           duskActive: false,
-          zoom: 1,
+          zoom: this.services.prefs.current.defaultZoom || 1,
           security: securityKind(entry.url),
           blockedPopups: [],
           internalPage: internal,
@@ -297,7 +675,6 @@ export class SearchWindow {
         view: null,
         spaceId,
         partition,
-        historyIds: [],
       };
     });
 
@@ -355,14 +732,17 @@ export class SearchWindow {
     const profile = this.services.spaces.getProfile(space.profile);
     const url = opts.url ?? 'about:blank';
     const internal = parseInternalPage(url);
-    const shy = Boolean(opts.shy);
-    const partition = this.services.store.partitionFor({
-      shy,
-      spaceId: opts.spaceId,
-      profileId: space.profile,
-      sharesSignIns: space.sharesSignIns,
-      homeSpaceId: profile.home,
-    });
+    const shy = Boolean(opts.shy || this.isPrivate);
+    const partition =
+      this.isPrivate && this.privatePartition
+        ? this.privatePartition
+        : this.services.store.partitionFor({
+            shy,
+            spaceId: opts.spaceId,
+            profileId: space.profile,
+            sharesSignIns: space.sharesSignIns,
+            homeSpaceId: profile.home,
+          });
     return {
       snapshot: {
         id: crypto.randomUUID(),
@@ -388,7 +768,7 @@ export class SearchWindow {
         keepAwake: this.isHostKeepAwake(url),
         readerActive: false,
         duskActive: false,
-        zoom: 1,
+        zoom: this.services.prefs.current.defaultZoom || 1,
         security: securityKind(url),
         blockedPopups: [],
         internalPage: internal,
@@ -399,7 +779,6 @@ export class SearchWindow {
       view: null,
       spaceId: opts.spaceId,
       partition,
-      historyIds: [],
     };
   }
 
@@ -415,9 +794,41 @@ export class SearchWindow {
   private configureSession(ses: Session, isShy: boolean): void {
     this.services.shield.attachSession(ses);
     this.services.downloads.attachSession(ses, isShy);
+    ses.setPermissionRequestHandler((_wc, permission, callback) => {
+      if (permission === 'notifications') {
+        callback(this.services.prefs.current.notificationsAsk);
+        return;
+      }
+      callback(true);
+    });
     if (!isShy) {
       void this.services.extensions.attachToSession(ses);
     }
+  }
+
+  private webmailUrlForMailto(mailtoRaw: string, webmail: WebmailChoice): string | null {
+    if (webmail === 'none') return null;
+    try {
+      const u = new URL(mailtoRaw);
+      const to = encodeURIComponent(u.pathname || '');
+      const subject = encodeURIComponent(u.searchParams.get('subject') || '');
+      const body = encodeURIComponent(u.searchParams.get('body') || '');
+      if (webmail === 'gmail') {
+        return `https://mail.google.com/mail/?view=cm&fs=1&to=${to}&su=${subject}&body=${body}`;
+      }
+      if (webmail === 'outlook') {
+        return `https://outlook.live.com/mail/0/deeplink/compose?to=${to}&subject=${subject}&body=${body}`;
+      }
+      if (webmail === 'fastmail') {
+        return `https://app.fastmail.com/mail/compose?to=${to}&subject=${subject}&body=${body}`;
+      }
+      if (webmail === 'proton') {
+        return `https://mail.proton.me/u/0/inbox#compose?to=${to}&subject=${subject}&body=${body}`;
+      }
+    } catch {
+      return null;
+    }
+    return null;
   }
 
   private async wakeTab(tab: ManagedTab): Promise<WebContentsView | null> {
@@ -444,7 +855,6 @@ export class SearchWindow {
     });
     tab.view = view;
     tab.snapshot.sleeping = false;
-    view.setBorderRadius(this.services.prefs.current.cardEdge && this.services.prefs.current.sidebar ? 10 : 0);
 
     const wc = view.webContents;
     wc.setAudioMuted(tab.snapshot.muted);
@@ -468,18 +878,27 @@ export class SearchWindow {
       this.pushState();
     });
 
-    wc.on('did-navigate', (_e, navUrl) => {
-      this.onTabNavigated(tab, navUrl);
+    wc.on('will-navigate', (event, targetUrl) => {
+      if (targetUrl.startsWith('mailto:')) {
+        const composed = this.webmailUrlForMailto(targetUrl, this.services.prefs.current.webmail);
+        if (composed) {
+          event.preventDefault();
+          this.openUrl(composed, { foreground: true, shy: false });
+        } else {
+          event.preventDefault();
+          void shell.openExternal(targetUrl);
+        }
+      }
     });
 
-    wc.on('did-navigate-in-page', (_e, navUrl) => {
-      this.onTabNavigated(tab, navUrl);
-    });
+    wc.on('did-navigate', (_e, navUrl) => this.onTabNavigated(tab, navUrl));
+    wc.on('did-navigate-in-page', (_e, navUrl) => this.onTabNavigated(tab, navUrl));
 
     wc.on('page-title-updated', (_e, title) => {
       tab.snapshot.title = title || prettyHost(tab.snapshot.url);
       if (!tab.snapshot.shy && !tab.snapshot.bench) {
-        this.services.getHistory(this.currentProfileId).record(tab.snapshot.url, tab.snapshot.title);
+        const profileId = this.services.spaces.getSpace(tab.spaceId).profile;
+        this.services.getHistory(profileId).record(tab.snapshot.url, tab.snapshot.title);
       }
       this.persistSession(tab.spaceId);
       this.pushState();
@@ -496,12 +915,21 @@ export class SearchWindow {
       const currentUrl = wc.getURL() || tab.snapshot.url;
       void this.services.shield.applyToPage(wc, currentUrl);
       void this.services.curtain.applyToPage(wc, currentUrl);
-      void this.services.dusk.applyToPage(wc, currentUrl, this.isEffectiveDark()).then((active) => {
-        if (tab.snapshot.duskActive !== active) {
-          tab.snapshot.duskActive = active;
-          this.pushState();
-        }
-      });
+      if (this.services.prefs.current.fadeScrollbars) {
+        void wc
+          .insertCSS(
+            `::-webkit-scrollbar{width:7px;height:7px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:rgba(128,128,128,0.28);border-radius:999px}::-webkit-scrollbar-thumb:hover{background:rgba(128,128,128,0.52)}`
+          )
+          .catch(() => {});
+      }
+      void this.services.dusk
+        .applyToPage(wc, currentUrl, this.isEffectiveDark(), this.services.prefs.current.duskMode)
+        .then((active) => {
+          if (tab.snapshot.duskActive !== active) {
+            tab.snapshot.duskActive = active;
+            this.pushState();
+          }
+        });
     });
 
     wc.on('media-started-playing', () => {
@@ -527,17 +955,41 @@ export class SearchWindow {
     });
 
     wc.setWindowOpenHandler((details) => {
+      if (this.services.shield.enabled) {
+        try {
+          const h = new URL(details.url).hostname.toLowerCase();
+          if (Shield.POPUNDER_DOMAINS.some((d) => Shield.matchesDomain(h, d))) {
+            tab.snapshot.blockedPopups = [...tab.snapshot.blockedPopups.slice(-4), details.url];
+            this.pushState();
+            return { action: 'deny' };
+          }
+        } catch {
+          // ignore
+        }
+      }
       if (details.disposition === 'foreground-tab' || details.disposition === 'background-tab') {
-        this.openUrl(details.url, { foreground: details.disposition === 'foreground-tab', shy: tab.snapshot.shy });
+        this.openUrl(details.url, { foreground: details.disposition === 'foreground-tab', shy: tab.snapshot.shy || this.isPrivate });
         return { action: 'deny' };
       }
       if (details.disposition === 'new-window') {
-        this.openUrl(details.url, { foreground: true, shy: tab.snapshot.shy });
+        this.openUrl(details.url, { foreground: true, shy: tab.snapshot.shy || this.isPrivate });
         return { action: 'deny' };
       }
       tab.snapshot.blockedPopups = [...tab.snapshot.blockedPopups.slice(-4), details.url];
       this.pushState();
       return { action: 'deny' };
+    });
+
+    wc.on('devtools-opened', () => {
+      const dtWc = wc.devToolsWebContents;
+      if (!dtWc) return;
+      dtWc.on('before-input-event', (event, input) => {
+        if (input.type === 'keyDown' && this.handleAccelerator(input)) {
+          event.preventDefault();
+        } else if (input.type === 'keyUp') {
+          this.handleKeyUp(input);
+        }
+      });
     });
 
     wc.on('before-input-event', (event, input) => {
@@ -554,7 +1006,6 @@ export class SearchWindow {
           !input.meta &&
           !input.shift
         ) {
-          // Let page consume Backspace in inputs; otherwise navigate back via quick check
           void wc
             .executeJavaScript(
               `(() => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable); })()`
@@ -564,6 +1015,20 @@ export class SearchWindow {
             })
             .catch(() => {});
         }
+      } else if (input.type === 'keyUp') {
+        this.handleKeyUp(input);
+      }
+    });
+
+    wc.on('render-process-gone', (_e, details) => {
+      logger.crash('tab', `tab ${tab.snapshot.id} render-process-gone url=${tab.snapshot.url}`, details);
+    });
+    wc.on('unresponsive', () => {
+      logger.warn('tab', `tab ${tab.snapshot.id} unresponsive url=${tab.snapshot.url}`);
+    });
+    wc.on('did-fail-load', (_e, code, desc, url) => {
+      if (code !== -3) {
+        logger.warn('tab', `tab ${tab.snapshot.id} did-fail-load`, { code, desc, url });
       }
     });
 
@@ -588,7 +1053,7 @@ export class SearchWindow {
             await wc.loadURL(upgraded);
             return;
           } catch {
-            // Fall back to plain HTTP if HTTPS fails
+            // Fall back to HTTP if HTTPS fails
           }
         }
       } catch {
@@ -606,7 +1071,8 @@ export class SearchWindow {
     tab.snapshot.canGoForward = tab.view?.webContents.navigationHistory.canGoForward() ?? false;
     tab.snapshot.blockedPopups = [];
     if (!tab.snapshot.shy && !tab.snapshot.bench) {
-      this.services.getHistory(this.currentProfileId).record(navUrl, tab.snapshot.title);
+      const profileId = this.services.spaces.getSpace(tab.spaceId).profile;
+      this.services.getHistory(profileId).record(navUrl, tab.snapshot.title);
     }
     this.persistSession(tab.spaceId);
     this.pushState();
@@ -631,10 +1097,7 @@ export class SearchWindow {
             this.splitTabs(tab.snapshot.id, newTab.snapshot.id);
           },
         },
-        {
-          label: 'Peek Link',
-          click: () => this.openPeek(params.linkURL),
-        },
+        { label: 'Peek Link', click: () => this.openPeek(params.linkURL) },
         { label: 'Copy Link Address', click: () => clipboard.writeText(params.linkURL) },
         { type: 'separator' }
       );
@@ -656,17 +1119,39 @@ export class SearchWindow {
       { label: 'Reading Mode', click: () => void this.toggleReaderMode() },
       { label: 'Float Video', click: () => void this.togglePiP() },
       { type: 'separator' },
-      {
-        label: 'Inspect Element',
-        click: () => tab.view?.webContents.inspectElement(params.x, params.y),
-      }
+      { label: 'Inspect Element', click: () => tab.view?.webContents.inspectElement(params.x, params.y) }
     );
     Menu.buildFromTemplate(items).popup({ window: this.win });
   }
 
+  /**
+   * Insert a newly made tab where the "Open New Tabs At" preference asks:
+   * after the active tab, at the top of the unpinned list, or at the end.
+   */
+  private insertNewTab(tab: ManagedTab, list = this.tabsBySpace.get(tab.spaceId) ?? this.tabs): void {
+    const place = this.services.prefs.current.newTabPlace;
+    if (place === 'top') {
+      const firstNonPin = list.findIndex((t) => !t.snapshot.pin);
+      list.splice(firstNonPin >= 0 ? firstNonPin : list.length, 0, tab);
+    } else if (place === 'end') {
+      list.push(tab);
+    } else {
+      const activeIdx = list.findIndex((t) => t.snapshot.id === this.activeTabId);
+      list.splice(activeIdx >= 0 ? activeIdx + 1 : list.length, 0, tab);
+    }
+  }
+
   openUrl(
     rawUrl: string,
-    opts?: { foreground?: boolean; shy?: boolean; bench?: boolean; inActiveTab?: boolean; spaceId?: string }
+    opts?: {
+      foreground?: boolean;
+      shy?: boolean;
+      bench?: boolean;
+      inActiveTab?: boolean;
+      spaceId?: string;
+      /** Make a new tab even when an internal page of the same kind is open. */
+      forceNew?: boolean;
+    }
   ): ManagedTab {
     const targetSpace = opts?.spaceId ?? this.currentSpaceId;
     this.ensureSpaceInitialized(targetSpace);
@@ -674,12 +1159,15 @@ export class SearchWindow {
 
     const internal = parseInternalPage(rawUrl);
     if (internal) {
-      // Reuse existing internal tab of same kind in this window/space
-      const existing = list.find((t) => t.snapshot.internalPage?.kind === internal.kind);
+      const existing = opts?.forceNew
+        ? undefined
+        : list.find((t) => t.snapshot.internalPage?.kind === internal.kind);
       if (existing) {
         existing.snapshot.internalPage = internal;
         existing.snapshot.url = internalPageUrl(internal);
         this.selectTab(existing.snapshot.id);
+        this.omniboxOpen = false;
+        this.setOverlayActive(false);
         return existing;
       }
     }
@@ -717,16 +1205,8 @@ export class SearchWindow {
         shy: opts?.shy,
         bench: opts?.bench,
       });
-      const place = this.services.prefs.current.newTabPlace;
-      if (place === 'top') {
-        const firstNonPin = list.findIndex((t) => !t.snapshot.pin);
-        list.splice(firstNonPin >= 0 ? firstNonPin : list.length, 0, tab);
-      } else if (place === 'end' || opts?.bench) {
-        list.push(tab);
-      } else {
-        const activeIdx = list.findIndex((t) => t.snapshot.id === this.activeTabId);
-        list.splice(activeIdx >= 0 ? activeIdx + 1 : list.length, 0, tab);
-      }
+      if (opts?.bench) list.push(tab);
+      else this.insertNewTab(tab, list);
     }
 
     if (opts?.foreground !== false && !opts?.bench) {
@@ -742,17 +1222,29 @@ export class SearchWindow {
     return tab;
   }
 
-  newTab(opts?: { shy?: boolean; openOmnibox?: boolean }): ManagedTab {
-    const tab = this.makeManagedTab({ spaceId: this.currentSpaceId, url: 'about:blank', shy: opts?.shy });
-    const list = this.tabs;
-    const activeIdx = list.findIndex((t) => t.snapshot.id === this.activeTabId);
-    list.splice(activeIdx >= 0 ? activeIdx + 1 : list.length, 0, tab);
+  newTab(opts?: { shy?: boolean; openOmnibox?: boolean; fromSidebar?: boolean }): ManagedTab {
+    const tab = this.makeManagedTab({ spaceId: this.currentSpaceId, url: 'about:blank', shy: Boolean(opts?.shy || this.isPrivate) });
+    this.closeSiteCard(false);
+    this.insertNewTab(tab, this.tabs);
+    const keepFloating = Boolean(opts?.fromSidebar && this.floatingSidebarOpen);
+    if (this.floatingSidebarOpen && !keepFloating) {
+      this.closeFloatingSidebar();
+    }
     this.selectTab(tab.snapshot.id);
-    if (opts?.openOmnibox !== false) {
+    if (opts?.openOmnibox !== false && !keepFloating) {
       this.omniboxOpen = false;
       this.omniboxOverPage = false;
       this.setOverlayActive(false);
-      this.uiView.webContents.focus();
+      this.win.webContents.focus();
+      this.win.webContents.send('browser:focusBlankOmnibox');
+      setTimeout(() => {
+        if (!this.win.isDestroyed() && this.activeTabId === tab.snapshot.id && !this.overlayActive) {
+          this.win.webContents.focus();
+          this.win.webContents.send('browser:focusBlankOmnibox');
+        }
+      }, 50);
+    } else if (keepFloating) {
+      this.floatingInteractUntil = Date.now() + 500;
     }
     this.persistSession(this.currentSpaceId);
     this.pushState();
@@ -762,6 +1254,9 @@ export class SearchWindow {
   selectTab(id: string): void {
     const tab = this.tabs.find((t) => t.snapshot.id === id);
     if (!tab) return;
+    if (this.activeTabId !== id) {
+      this.closeSiteCard(false);
+    }
     if (this.activeTabId && this.activeTabId !== id) {
       this.previousTabId = this.activeTabId;
       const old = this.tabs.find((t) => t.snapshot.id === this.activeTabId);
@@ -789,9 +1284,67 @@ export class SearchWindow {
 
     this.layoutViews();
     if (tab.snapshot.url === 'about:blank' || tab.snapshot.internalPage) {
-      this.uiView.webContents.focus();
-    } else if (tab.view) {
+      if (!this.floatingSidebarOpen) this.win.webContents.focus();
+      if (tab.snapshot.url === 'about:blank' && !tab.snapshot.internalPage && !this.floatingSidebarOpen) {
+        this.win.webContents.send('browser:focusBlankOmnibox');
+      }
+    } else if (tab.view && !this.overlayActive && !this.floatingSidebarOpen) {
       tab.view.webContents.focus();
+    }
+    this.persistSession(this.currentSpaceId);
+    this.pushState();
+  }
+
+  reorderTab(
+    id: string,
+    beforeId: string | null,
+    afterId: string | null = null,
+    targetKind?: 'essential' | 'pin' | 'regular'
+  ): void {
+    const list = this.tabs;
+    const fromIdx = list.findIndex((t) => t.snapshot.id === id);
+    if (fromIdx < 0 || id === beforeId || id === afterId) return;
+    const [moved] = list.splice(fromIdx, 1);
+    const applyKind = (kind: 'essential' | 'pin' | 'regular', groupID: string | null) => {
+      if (kind === 'essential') {
+        if (!moved.snapshot.pin) {
+          moved.snapshot.pin = (moved.snapshot.title || prettyHost(moved.snapshot.url) || 'S').charAt(0).toUpperCase();
+          moved.snapshot.pinID = moved.snapshot.pinID ?? crypto.randomUUID();
+          moved.snapshot.home = moved.snapshot.home ?? moved.snapshot.url;
+        }
+        moved.snapshot.everywhere = true;
+        moved.snapshot.groupID = null;
+      } else if (kind === 'pin') {
+        if (!moved.snapshot.pin) {
+          moved.snapshot.pin = (moved.snapshot.title || prettyHost(moved.snapshot.url) || 'S').charAt(0).toUpperCase();
+          moved.snapshot.pinID = moved.snapshot.pinID ?? crypto.randomUUID();
+          moved.snapshot.home = moved.snapshot.home ?? moved.snapshot.url;
+        }
+        moved.snapshot.everywhere = false;
+        moved.snapshot.groupID = null;
+      } else {
+        moved.snapshot.pin = null;
+        moved.snapshot.pinID = null;
+        moved.snapshot.everywhere = false;
+        moved.snapshot.groupID = groupID;
+      }
+    };
+    const insertWithMatch = (targetTab: ManagedTab, index: number) => {
+      const inferredKind =
+        targetKind ?? (targetTab.snapshot.everywhere ? 'essential' : targetTab.snapshot.pin ? 'pin' : 'regular');
+      applyKind(inferredKind, targetTab.snapshot.groupID);
+      list.splice(index, 0, moved);
+    };
+    if (beforeId) {
+      const toIdx = list.findIndex((t) => t.snapshot.id === beforeId);
+      if (toIdx >= 0) insertWithMatch(list[toIdx], toIdx);
+      else list.push(moved);
+    } else if (afterId) {
+      const afterIdx = list.findIndex((t) => t.snapshot.id === afterId);
+      if (afterIdx >= 0) insertWithMatch(list[afterIdx], afterIdx + 1);
+      else list.push(moved);
+    } else {
+      list.push(moved);
     }
     this.persistSession(this.currentSpaceId);
     this.pushState();
@@ -811,7 +1364,6 @@ export class SearchWindow {
       this.closedTabs = this.closedTabs.slice(0, 30);
     }
 
-    // Remove from any split
     this.splits = this.splits
       .map((s) => {
         if (!s.tabs.includes(id)) return s;
@@ -837,8 +1389,12 @@ export class SearchWindow {
         this.activeTabId = blank.snapshot.id;
       } else {
         this.persistSession(this.currentSpaceId);
+        this.closeCanceled = false;
         this.win.close();
-        return;
+        if (!this.closeCanceled) return;
+        const blank = this.makeManagedTab({ spaceId: this.currentSpaceId, url: 'about:blank' });
+        this.tabs.push(blank);
+        this.activeTabId = blank.snapshot.id;
       }
     } else if (this.activeTabId === id) {
       const prev =
@@ -846,6 +1402,9 @@ export class SearchWindow {
           ? this.tabs.find((t) => t.snapshot.id === this.previousTabId)
           : null;
       const next = prev ?? this.tabs[Math.min(idx, this.tabs.length - 1)];
+      if (this.floatingSidebarOpen) {
+        this.floatingInteractUntil = Date.now() + 500;
+      }
       this.selectTab(next.snapshot.id);
     }
 
@@ -860,13 +1419,35 @@ export class SearchWindow {
     if (rec.spaceId !== this.currentSpaceId) {
       this.switchSpace(rec.spaceId);
     }
-    this.openUrl(rec.entry.url, { foreground: true });
+    const entry = rec.entry;
+    const tab =
+      entry.url === 'about:blank'
+        ? this.newTab({ openOmnibox: false })
+        : this.openUrl(entry.url, { foreground: true, forceNew: true });
+    // A closed tab comes back as it was: pinned, named, grouped, muted and at
+    // its old scroll position.
+    tab.snapshot.pin = entry.pin;
+    tab.snapshot.pinID = entry.pinID;
+    tab.snapshot.name = entry.name;
+    tab.snapshot.groupID = entry.groupID;
+    tab.snapshot.home = entry.home;
+    tab.snapshot.listed = entry.listed;
+    tab.snapshot.everywhere = entry.everywhere;
+    tab.snapshot.muted = entry.muted;
+    tab.snapshot.scrollY = entry.scrollY;
+    tab.view?.webContents.setAudioMuted(entry.muted);
+    this.persistSession(this.currentSpaceId);
+    this.pushState();
   }
 
   duplicateActiveTab(): void {
     const tab = this.activeTab;
     if (!tab) return;
-    this.openUrl(tab.snapshot.url, { foreground: true, shy: tab.snapshot.shy });
+    if (tab.snapshot.url === 'about:blank') {
+      this.newTab({ openOmnibox: false });
+      return;
+    }
+    this.openUrl(tab.snapshot.url, { foreground: true, shy: tab.snapshot.shy, forceNew: true });
   }
 
   togglePin(id: string): void {
@@ -874,11 +1455,37 @@ export class SearchWindow {
     if (!tab || tab.snapshot.shy || tab.snapshot.bench) return;
     if (tab.snapshot.pin) {
       tab.snapshot.pin = null;
+      tab.snapshot.pinID = null;
       tab.snapshot.home = null;
+      tab.snapshot.everywhere = false;
+      this.showToast({ title: 'Tab unpinned', variant: 'info' });
     } else {
       const letter = (tab.snapshot.title || prettyHost(tab.snapshot.url) || 'S').charAt(0).toUpperCase();
       tab.snapshot.pin = letter;
+      tab.snapshot.pinID = crypto.randomUUID();
       tab.snapshot.home = tab.snapshot.url;
+      this.showToast({ title: 'Tab pinned', variant: 'success' });
+    }
+    this.persistSession(this.currentSpaceId);
+    this.pushState();
+  }
+
+  toggleEssential(id: string): void {
+    const tab = this.tabs.find((t) => t.snapshot.id === id);
+    if (!tab || tab.snapshot.shy || tab.snapshot.bench) return;
+    if (tab.snapshot.everywhere) {
+      tab.snapshot.everywhere = false;
+      this.showToast({ title: 'Removed from Essentials', variant: 'info' });
+    } else {
+      if (!tab.snapshot.pin) {
+        const letter = (tab.snapshot.title || prettyHost(tab.snapshot.url) || 'S').charAt(0).toUpperCase();
+        tab.snapshot.pin = letter;
+        tab.snapshot.pinID = crypto.randomUUID();
+        tab.snapshot.home = tab.snapshot.url;
+      }
+      tab.snapshot.everywhere = true;
+      tab.snapshot.groupID = null;
+      this.showToast({ title: 'Added to Essentials', variant: 'success' });
     }
     this.persistSession(this.currentSpaceId);
     this.pushState();
@@ -920,9 +1527,9 @@ export class SearchWindow {
     const second = this.makeManagedTab({ spaceId: this.currentSpaceId, url: 'about:blank' });
     this.tabs.push(second);
     this.splitTabs(cur.snapshot.id, second.snapshot.id);
-    this.omniboxOpen = true;
+    this.omniboxOpen = false;
     this.omniboxOverPage = false;
-    this.setOverlayActive(true);
+    this.setOverlayActive(false);
     this.pushState();
   }
 
@@ -931,9 +1538,100 @@ export class SearchWindow {
     if (!split || sizes.length !== split.tabs.length) return;
     const sum = sizes.reduce((a, b) => a + b, 0);
     if (sum <= 0) return;
-    split.sizes = sizes.map((x) => Math.max(0.15, x / sum));
+    split.sizes = normalizeSplitSizes(sizes, 0.15);
     this.layoutViews();
     this.persistSession(this.currentSpaceId);
+    this.pushState();
+  }
+
+  moveSplitPane(splitId: string, tabId: string, delta: -1 | 1): void {
+    const split = this.splits.find((s) => s.id === splitId);
+    if (!split) return;
+    const idx = split.tabs.indexOf(tabId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= split.tabs.length) return;
+    [split.tabs[idx], split.tabs[nextIdx]] = [split.tabs[nextIdx], split.tabs[idx]];
+    [split.sizes[idx], split.sizes[nextIdx]] = [split.sizes[nextIdx], split.sizes[idx]];
+    this.layoutViews();
+    this.persistSession(this.currentSpaceId);
+    this.pushState();
+  }
+
+  leaveSplit(tabId: string): void {
+    this.splits = this.splits
+      .map((s) => {
+        if (!s.tabs.includes(tabId)) return s;
+        const remaining = s.tabs.filter((x) => x !== tabId);
+        if (remaining.length < 2) return null;
+        return {
+          ...s,
+          tabs: remaining,
+          sizes: remaining.map(() => 1 / remaining.length),
+          focused: remaining.includes(s.focused) ? s.focused : remaining[0],
+        };
+      })
+      .filter((s): s is TabSplit => s !== null);
+    this.layoutViews();
+    this.persistSession(this.currentSpaceId);
+    this.pushState();
+  }
+
+  moveTabToSpace(id: string, targetSpaceId: string): void {
+    if (targetSpaceId === this.currentSpaceId) return;
+    const idx = this.tabs.findIndex((t) => t.snapshot.id === id);
+    if (idx < 0) return;
+    const [moved] = this.tabs.splice(idx, 1);
+
+    this.splits = this.splits
+      .map((s) => {
+        if (!s.tabs.includes(id)) return s;
+        const remaining = s.tabs.filter((x) => x !== id);
+        if (remaining.length < 2) return null;
+        return {
+          ...s,
+          tabs: remaining,
+          sizes: remaining.map(() => 1 / remaining.length),
+          focused: remaining.includes(s.focused) ? s.focused : remaining[0],
+        };
+      })
+      .filter((s): s is TabSplit => s !== null);
+
+    moved.snapshot.groupID = null;
+    moved.spaceId = targetSpaceId;
+
+    const space = this.services.spaces.getSpace(targetSpaceId);
+    const profile = this.services.spaces.getProfile(space.profile);
+    const nextPartition =
+      this.isPrivate && this.privatePartition
+        ? this.privatePartition
+        : this.services.store.partitionFor({
+            shy: moved.snapshot.shy,
+            spaceId: targetSpaceId,
+            profileId: space.profile,
+            sharesSignIns: space.sharesSignIns,
+            homeSpaceId: profile.home,
+          });
+    if (nextPartition !== moved.partition) {
+      this.destroyTabView(moved);
+      moved.partition = nextPartition;
+      moved.snapshot.sleeping = Boolean(
+        moved.snapshot.url && moved.snapshot.url !== 'about:blank' && !moved.snapshot.internalPage
+      );
+    }
+
+    this.ensureSpaceInitialized(targetSpaceId);
+    this.tabsBySpace.get(targetSpaceId)!.push(moved);
+
+    if (this.tabs.length === 0) {
+      this.ensureSpaceInitialized(this.currentSpaceId);
+    } else if (this.activeTabId === id) {
+      this.selectTab(this.tabs[Math.min(idx, this.tabs.length - 1)].snapshot.id);
+    }
+
+    this.persistSession(this.currentSpaceId);
+    this.persistSession(targetSpaceId);
+    this.layoutViews();
+    this.showToast({ title: `Moved tab to ${space.name}`, variant: 'info' });
     this.pushState();
   }
 
@@ -948,6 +1646,7 @@ export class SearchWindow {
 
   switchSpace(spaceId: string): void {
     if (spaceId === this.currentSpaceId) return;
+    this.closeSiteCard(false);
     this.ensureSpaceInitialized(spaceId);
     this.currentSpaceId = spaceId;
     const active = this.activeTab;
@@ -958,11 +1657,76 @@ export class SearchWindow {
     this.pushState();
   }
 
-  submitAddress(input: string): { ok: boolean; error?: string } {
+  stepSpace(delta: number): void {
+    const spaces = this.services.spaces.allSpaces();
+    if (spaces.length <= 1) return;
+    const idx = spaces.findIndex((s) => s.id === this.currentSpaceId);
+    const next = spaces[(idx + delta + spaces.length) % spaces.length];
+    if (next) this.switchSpace(next.id);
+  }
+
+  private isActiveTabBlank(): boolean {
+    return (
+      !this.activeTab ||
+      (this.activeTab.snapshot.url === 'about:blank' && !this.activeTab.snapshot.internalPage)
+    );
+  }
+
+  private openAddressEditor(): void {
+    this.closeSiteCard(false);
+    if (this.isActiveTabBlank()) {
+      this.omniboxOpen = false;
+      this.omniboxOverPage = false;
+      if (this.floatingSidebarOpen) {
+        this.closeFloatingSidebar();
+      } else {
+        this.setOverlayActive(false);
+      }
+      this.win.webContents.focus();
+      this.pushState();
+      this.win.webContents.send('browser:focusBlankOmnibox');
+      return;
+    }
+    if (this.floatingSidebarOpen) {
+      this.floatingPinnedUntilEnter = false;
+      this.floatingLeavePendingAt = 0;
+      this.floatingSidebarOpen = false;
+    }
+    this.omniboxOpen = true;
+    this.omniboxOverPage = true;
+    this.setOverlayActive(true, true, 'modal');
+    this.pushState();
+  }
+
+  submitAddress(input: string, shift = false): { ok: boolean; error?: string } {
     const trimmed = input.trim();
     if (!trimmed) {
-      this.uiView.webContents.send('browser:refusal');
+      this.win.webContents.send('browser:refusal');
+      this.overlayView.webContents.send('browser:refusal');
       return { ok: false, error: 'empty' };
+    }
+
+    const prefs = this.services.prefs.current;
+
+    // An address command typed in full runs, exactly as Search's
+    // AddressCommand.matching does; near matches stay suggestions only.
+    if (prefs.addressCommands) {
+      const command = matchExactCommand(trimmed);
+      if (command) {
+        this.omniboxOpen = false;
+        this.omniboxOverPage = false;
+        this.setOverlayActive(false);
+        void this.executeShortcutCommand(command.id);
+        return { ok: true };
+      }
+    }
+
+    if (prefs.siteShortcuts) {
+      const bang = resolveSiteShortcut(trimmed);
+      if (bang) {
+        this.openUrl(bang.url, { foreground: true, inActiveTab: true });
+        return { ok: true };
+      }
     }
 
     const fileUrl = resolveFileInput(trimmed);
@@ -973,6 +1737,13 @@ export class SearchWindow {
 
     const extUrl = isExternalAppScheme(trimmed);
     if (extUrl) {
+      if (extUrl.startsWith('mailto:')) {
+        const composed = this.webmailUrlForMailto(extUrl, prefs.webmail);
+        if (composed) {
+          this.openUrl(composed, { foreground: true, inActiveTab: true });
+          return { ok: true };
+        }
+      }
       void shell.openExternal(extUrl);
       this.omniboxOpen = false;
       this.setOverlayActive(false);
@@ -986,28 +1757,27 @@ export class SearchWindow {
       return { ok: true };
     }
 
-    if (this.services.prefs.current.searchOnType) {
-      const searchUrl = buildSearchUrl(
-        trimmed,
-        this.services.prefs.current.engine,
-        this.services.prefs.current.customEngine
-      );
-      if (searchUrl) {
-        this.openUrl(searchUrl, { foreground: true, inActiveTab: true });
-        return { ok: true };
-      }
+    const chosenEngine = shift && prefs.shiftEngine !== 'none' ? prefs.shiftEngine : prefs.engine;
+    const searchUrl = buildSearchUrl(trimmed, chosenEngine, prefs.customEngine);
+    if (searchUrl) {
+      this.openUrl(searchUrl, { foreground: true, inActiveTab: true });
+      return { ok: true };
     }
 
-    this.uiView.webContents.send('browser:refusal');
+    this.win.webContents.send('browser:refusal');
+    this.overlayView.webContents.send('browser:refusal');
     return { ok: false, error: 'not-a-url' };
   }
 
   async toggleReaderMode(): Promise<void> {
     const tab = this.activeTab;
     if (!tab?.view) return;
-    const active = await tab.view.webContents
-      .executeJavaScript(toggleReaderScript(this.services.prefs.current.look))
-      .catch(() => false);
+    const look = this.services.prefs.current.readerFollowsLook
+      ? this.isEffectiveDark()
+        ? 'dark'
+        : 'light'
+      : 'light';
+    const active = await tab.view.webContents.executeJavaScript(toggleReaderScript(look)).catch(() => false);
     tab.snapshot.readerActive = Boolean(active);
     this.pushState();
   }
@@ -1016,6 +1786,9 @@ export class SearchWindow {
     const tab = this.activeTab;
     if (!tab?.view) return;
     this.hidingMode = true;
+    // Only the bottom banner covers the page: a full-window overlay would
+    // swallow the very clicks the picker is waiting for.
+    this.setOverlayActive(true, false, 'hiding');
     void tab.view.webContents.executeJavaScript(Curtain.startPickerScript()).catch(() => {});
     this.pushState();
   }
@@ -1026,6 +1799,7 @@ export class SearchWindow {
     if (tab?.view) {
       void tab.view.webContents.executeJavaScript(Curtain.stopPickerScript()).catch(() => {});
     }
+    this.setOverlayActive(false);
     this.pushState();
   }
 
@@ -1054,7 +1828,8 @@ export class SearchWindow {
       tab.snapshot.duskActive = await this.services.dusk.applyToPage(
         tab.view.webContents,
         tab.snapshot.url,
-        this.isEffectiveDark()
+        this.isEffectiveDark(),
+        this.services.prefs.current.duskMode
       );
     }
     this.pushState();
@@ -1075,7 +1850,14 @@ export class SearchWindow {
     });
     this.peekView.setBorderRadius(12);
     this.peek = { url, title: prettyHost(url), loading: true };
+    this.setOverlayActive(true, false);
     this.win.contentView.addChildView(this.peekView);
+    this.peekView.webContents.on('did-navigate', (_e, navUrl) => {
+      if (this.peek) {
+        this.peek.url = navUrl;
+        this.pushState();
+      }
+    });
     this.peekView.webContents.on('page-title-updated', (_e, title) => {
       if (this.peek) {
         this.peek.title = title;
@@ -1088,6 +1870,10 @@ export class SearchWindow {
         this.pushState();
       }
     });
+    this.peekView.webContents.setWindowOpenHandler((details) => {
+      this.openUrl(details.url, { foreground: true, shy: this.isPrivate });
+      return { action: 'deny' };
+    });
     void this.peekView.webContents.loadURL(url).catch(() => {});
     this.layoutViews();
     this.pushState();
@@ -1095,17 +1881,26 @@ export class SearchWindow {
 
   closePeek(): void {
     if (this.peekView) {
-      this.win.contentView.removeChildView(this.peekView);
+      try {
+        this.win.contentView.removeChildView(this.peekView);
+      } catch {
+        // ignore
+      }
       this.peekView.webContents.close();
       this.peekView = null;
     }
     this.peek = null;
+    this.setOverlayActive(false);
     this.pushState();
   }
 
   openSidePanel(url: string | null): void {
     if (this.sidePanelView) {
-      this.win.contentView.removeChildView(this.sidePanelView);
+      try {
+        this.win.contentView.removeChildView(this.sidePanelView);
+      } catch {
+        // ignore
+      }
       this.sidePanelView.webContents.close();
       this.sidePanelView = null;
     }
@@ -1122,6 +1917,10 @@ export class SearchWindow {
           sandbox: true,
         },
       });
+      this.sidePanelView.webContents.setWindowOpenHandler((details) => {
+        this.openUrl(details.url, { foreground: true, shy: this.isPrivate });
+        return { action: 'deny' };
+      });
       this.win.contentView.addChildView(this.sidePanelView);
       void this.sidePanelView.webContents.loadURL(url).catch(() => {});
     }
@@ -1129,16 +1928,145 @@ export class SearchWindow {
     this.pushState();
   }
 
-  setOverlayActive(active: boolean): void {
+  ownsWebContents(webContentsId: number): boolean {
+    if (!this.win.isDestroyed() && this.win.webContents.id === webContentsId) return true;
+    if (!this.overlayView.webContents.isDestroyed() && this.overlayView.webContents.id === webContentsId) return true;
+    if (this.peekView && !this.peekView.webContents.isDestroyed() && this.peekView.webContents.id === webContentsId) {
+      return true;
+    }
+    if (
+      this.sidePanelView &&
+      !this.sidePanelView.webContents.isDestroyed() &&
+      this.sidePanelView.webContents.id === webContentsId
+    ) {
+      return true;
+    }
+    for (const list of this.tabsBySpace.values()) {
+      for (const tab of list) {
+        if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.id === webContentsId) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private allActiveSessions(): Session[] {
+    const out = new Set<Session>();
+    if (this.isPrivate && this.privatePartition) {
+      out.add(session.fromPartition(this.privatePartition));
+      return Array.from(out);
+    }
+    out.add(session.fromPartition(this.activeTab?.partition ?? `persist:profile-${this.currentProfileId}`));
+    for (const list of this.tabsBySpace.values()) {
+      for (const tab of list) {
+        if (!tab.snapshot.shy) out.add(session.fromPartition(tab.partition));
+      }
+    }
+    return Array.from(out);
+  }
+
+  private currentStageTop(): number {
+    const prefs = this.services.prefs.current;
+    const stripHeight = !prefs.sidebar && !prefs.folded ? (prefs.compactStrip ? 36 : 52) : 0;
+    const showBookmarksBar =
+      prefs.bookmarksBar &&
+      !(prefs.sidebar && prefs.bookmarksBarInSidebar) &&
+      (!prefs.bookmarksBarNewTabOnly || this.activeTab?.snapshot.url === 'about:blank');
+    const bookmarksHeight = showBookmarksBar ? 30 : 0;
+    const addressTopHeight = prefs.sidebar && prefs.addressLine && prefs.addressPlace === 'top' ? 38 : 0;
+    const active = this.activeTabId;
+    const split = prefs.splitView && active ? this.splits.find((s) => s.tabs.includes(active)) : undefined;
+    const splitBarHeight = prefs.splitView && split && split.tabs.length > 1 && prefs.splitControls ? 30 : 0;
+    return stripHeight + bookmarksHeight + addressTopHeight + splitBarHeight;
+  }
+
+  private computeOverlayBounds(winW: number, winH: number): Electron.Rectangle {
+    if (this.overlayRegion === 'floating') {
+      const prefs = this.services.prefs.current;
+      const colW = prefs.iconColumn ? 54 : prefs.columnWidth;
+      // Reserve horizontal inset + drop-shadow room so .floating-sidebar-wrap is never clipped
+      const viewW = Math.min(winW, colW + 24);
+      return {
+        x: prefs.sidePosition === 'right' ? Math.max(0, winW - viewW) : 0,
+        y: 0,
+        width: viewW,
+        height: winH,
+      };
+    }
+    if (this.overlayRegion === 'find') {
+      const hasToast = this.toasts.length > 0 || Boolean(this.toastMessage);
+      return {
+        x: Math.max(0, winW - (hasToast ? 390 : 380)),
+        y: hasToast ? 0 : this.currentStageTop(),
+        width: Math.min(hasToast ? 390 : 380, winW),
+        height: Math.min(hasToast ? 260 : 58, winH),
+      };
+    }
+    if (this.overlayRegion === 'password') {
+      const hasToast = this.toasts.length > 0 || Boolean(this.toastMessage);
+      return {
+        x: Math.max(0, winW - (hasToast ? 390 : 360)),
+        y: hasToast ? 0 : this.currentStageTop(),
+        width: Math.min(hasToast ? 390 : 360, winW),
+        height: Math.min(hasToast ? 260 : 172, winH),
+      };
+    }
+    if (this.overlayRegion === 'toast') {
+      return {
+        x: Math.max(0, winW - 390),
+        y: 0,
+        width: Math.min(390, winW),
+        height: Math.min(260, winH),
+      };
+    }
+    if (this.overlayRegion === 'hiding') {
+      // Keep the page clickable above the banner, exactly where the picker
+      // needs it.
+      return {
+        x: 0,
+        y: Math.max(0, winH - 84),
+        width: winW,
+        height: Math.min(84, winH),
+      };
+    }
+    return { x: 0, y: 0, width: winW, height: winH };
+  }
+
+  setOverlayActive(
+    active: boolean,
+    focusOverlay = true,
+    region: 'modal' | 'floating' | 'find' | 'password' | 'toast' | 'hiding' = 'modal'
+  ): void {
+    if (!active && !this.overlayActive) return;
+    if (!active && (this.toasts.length > 0 || this.toastMessage) && this.overlayRegion !== 'toast') {
+      this.setOverlayActive(true, false, 'toast');
+      return;
+    }
+    if (active && this.overlayActive && this.overlayRegion === region && !focusOverlay) return;
     this.overlayActive = active;
     if (active) {
-      // Bring UI WebContentsView on top so omnibox/menus/popovers capture pointer & focus cleanly
-      this.win.contentView.addChildView(this.uiView);
-      this.uiView.webContents.focus();
+      this.overlayRegion = region;
+      const [winW, winH] = this.win.getContentSize();
+      if (this.peekView) this.win.contentView.addChildView(this.peekView);
+      this.win.contentView.addChildView(this.overlayView);
+      this.overlayView.setBounds(this.computeOverlayBounds(winW, winH));
+      this.overlayView.setVisible(true);
+      if (focusOverlay) this.overlayView.webContents.focus();
     } else {
+      this.overlayRegion = 'modal';
+      this.overlayView.setVisible(false);
+      this.overlayView.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+      try {
+        this.win.contentView.removeChildView(this.overlayView);
+      } catch {
+        // ignore if already detached
+      }
       this.layoutViews();
       if (this.activeTab?.view && !this.activeTab.snapshot.internalPage && this.activeTab.snapshot.url !== 'about:blank') {
         this.activeTab.view.webContents.focus();
+      } else {
+        this.win.webContents.focus();
       }
     }
   }
@@ -1146,6 +2074,7 @@ export class SearchWindow {
   findInPage(query: string, forward = true): void {
     const tab = this.activeTab;
     this.find = { ...this.find, active: true, query };
+    this.setOverlayActive(true, true, 'find');
     if (!tab?.view || !query) {
       tab?.view?.webContents.stopFindInPage('clearSelection');
       this.find = { ...this.find, matchOrdinal: 0, totalMatches: 0 };
@@ -1165,12 +2094,24 @@ export class SearchWindow {
   closeFind(): void {
     this.activeTab?.view?.webContents.stopFindInPage('clearSelection');
     this.find = { active: false, query: '', matchOrdinal: 0, totalMatches: 0 };
+    this.setOverlayActive(false);
     this.pushState();
+  }
+
+  toggleFullScreen(): void {
+    const next = !this.win.isFullScreen();
+    this.win.setFullScreen(next);
+    setTimeout(() => {
+      if (!this.win.isDestroyed()) {
+        this.layoutViews();
+        this.pushState();
+      }
+    }, 80);
   }
 
   async capturePagePng(tabId?: string, wholeWindow = false): Promise<Buffer | null> {
     if (wholeWindow) {
-      const img = await this.uiView.webContents.capturePage();
+      const img = await this.win.capturePage();
       return img.toPNG();
     }
     const tab = tabId ? this.tabs.find((t) => t.snapshot.id === tabId) : this.activeTab;
@@ -1180,7 +2121,7 @@ export class SearchWindow {
         const [w, h] = this.win.getContentSize();
         tab.view.setBounds({ x: 0, y: 0, width: w, height: h });
         tab.view.setVisible(true);
-        this.win.contentView.addChildView(tab.view, 0);
+        this.win.contentView.addChildView(tab.view);
         await new Promise((r) => setTimeout(r, 120));
       }
       const img = await tab.view.webContents.capturePage();
@@ -1189,7 +2130,7 @@ export class SearchWindow {
       }
       return img.toPNG();
     }
-    const img = await this.uiView.webContents.capturePage();
+    const img = await this.win.webContents.capturePage();
     return img.toPNG();
   }
 
@@ -1223,8 +2164,13 @@ export class SearchWindow {
   }
 
   private async sleepIdleTabs(): Promise<void> {
-    const cutoff = Date.now() - 30 * 60 * 1000;
+    const pace = this.services.prefs.current.sleepPace;
+    if (pace === 'never') return;
+    // SleepPace in Search: Later 2 hours, Normal 30 minutes, Sooner 10.
+    const minutes = pace === 'sooner' ? 10 : pace === 'later' ? 120 : 30;
+    const cutoff = Date.now() - minutes * 60 * 1000;
     const visibleIds = new Set(this.visibleTabIds());
+    let changed = false;
     for (const list of this.tabsBySpace.values()) {
       for (const tab of list) {
         if (!tab.view) continue;
@@ -1234,10 +2180,11 @@ export class SearchWindow {
           await this.captureThumbnail(tab);
           this.destroyTabView(tab);
           tab.snapshot.sleeping = true;
+          changed = true;
         }
       }
     }
-    this.pushState();
+    if (changed) this.pushState();
   }
 
   private closeExpiredTabs(): void {
@@ -1278,29 +2225,49 @@ export class SearchWindow {
   }
 
   layoutViews(): void {
+    if (this.win.isDestroyed()) return;
     const [winW, winH] = this.win.getContentSize();
-    this.uiView.setBounds({ x: 0, y: 0, width: winW, height: winH });
+    if (winW < 100 || winH < 100) {
+      logger.warn('window', `layoutViews skipped due to degenerate contentSize ${winW}x${winH}`);
+      return;
+    }
+    if (this.overlayActive) {
+      this.overlayView.setBounds(this.computeOverlayBounds(winW, winH));
+    }
 
     const prefs = this.services.prefs.current;
     const isFull = this.win.isFullScreen();
-    const sidebarActive = prefs.sidebar && !prefs.folded;
+    const sidebarActive = prefs.sidebar && !prefs.folded && !prefs.sidebarAutoHide;
     const colWidth = sidebarActive ? (prefs.iconColumn ? 54 : prefs.columnWidth) : 0;
     const stripHeight = !prefs.sidebar && !prefs.folded ? (prefs.compactStrip ? 36 : 52) : 0;
     const showBookmarksBar =
-      prefs.bookmarksBar && (!prefs.bookmarksBarNewTabOnly || this.activeTab?.snapshot.url === 'about:blank');
+      prefs.bookmarksBar &&
+      !(prefs.sidebar && prefs.bookmarksBarInSidebar) &&
+      (!prefs.bookmarksBarNewTabOnly || this.activeTab?.snapshot.url === 'about:blank');
     const bookmarksHeight = showBookmarksBar ? 30 : 0;
-    const gap = prefs.sidebar && prefs.cardEdge && !isFull ? 8 : 0;
-    const borderOffset = gap > 0 ? 1 : 0;
+    const addressTopHeight = prefs.sidebar && prefs.addressLine && prefs.addressPlace === 'top' ? 38 : 0;
+
+    const active = this.activeTabId;
+    const split = prefs.splitView && active ? this.splits.find((s) => s.tabs.includes(active)) : undefined;
+    const panes = split
+      ? split.tabs.map((id) => this.tabs.find((t) => t.snapshot.id === id)).filter((x): x is ManagedTab => Boolean(x))
+      : this.activeTab
+        ? [this.activeTab]
+        : [];
+    const splitBarHeight = prefs.splitView && split && panes.length > 1 && prefs.splitControls ? 30 : 0;
+
+    const useCard = prefs.cardEdge && (!isFull || prefs.keepCardInFullScreen) && (prefs.sidebar || isFull);
+    const gap = useCard ? 8 : 0;
+    const borderOffset = useCard ? 1 : 0;
     const sidePanelSpace = this.sidePanelUrl ? this.sidePanelWidth + gap : 0;
 
     const stageX = (prefs.sidePosition === 'left' ? colWidth : 0) + gap + borderOffset;
-    const stageY = stripHeight + bookmarksHeight + gap + borderOffset;
+    const stageY = stripHeight + bookmarksHeight + addressTopHeight + splitBarHeight + gap + borderOffset;
     const stageW = Math.max(100, winW - colWidth - (gap + borderOffset) * 2 - sidePanelSpace);
     const stageH = Math.max(100, winH - stageY - gap - borderOffset);
 
     const visibleIds = new Set(this.visibleTabIds());
 
-    // Hide all non-visible tab views
     for (const list of this.tabsBySpace.values()) {
       for (const tab of list) {
         if (!tab.view) continue;
@@ -1310,30 +2277,23 @@ export class SearchWindow {
       }
     }
 
-    const active = this.activeTabId;
-    const split = prefs.splitView && active ? this.splits.find((s) => s.tabs.includes(active)) : undefined;
-    const panes = split
-      ? split.tabs.map((id) => this.tabs.find((t) => t.snapshot.id === id)).filter((x): x is ManagedTab => Boolean(x))
-      : this.activeTab
-        ? [this.activeTab]
-        : [];
-
-    const radius = prefs.sidebar && prefs.cardEdge && !isFull ? 10 : 0;
+    const radius = useCard ? 12 : 0;
 
     let cursorX = stageX;
     panes.forEach((tab, idx) => {
-      if (!tab.view || tab.snapshot.internalPage || tab.snapshot.url === 'about:blank') {
-        if (tab.view) tab.view.setVisible(false);
-        return;
-      }
       const fraction = split ? (split.sizes[idx] ?? 1 / panes.length) : 1;
       const paneGap = panes.length > 1 && idx < panes.length - 1 ? 6 : 0;
-      const paneW = Math.max(80, Math.round(stageW * fraction) - paneGap);
-      tab.view.setVisible(true);
-      tab.view.setBorderRadius(radius);
-      tab.view.setBounds({ x: cursorX, y: stageY, width: paneW, height: stageH });
-      if (!this.overlayActive) {
+      const isLast = idx === panes.length - 1;
+      const paneW = isLast
+        ? Math.max(80, stageX + stageW - cursorX)
+        : Math.max(80, Math.round(stageW * fraction) - paneGap);
+      if (tab.view && !tab.snapshot.internalPage && tab.snapshot.url !== 'about:blank') {
+        tab.view.setVisible(true);
+        tab.view.setBorderRadius(radius);
+        tab.view.setBounds({ x: cursorX, y: stageY, width: paneW, height: stageH });
         this.win.contentView.addChildView(tab.view);
+      } else if (tab.view) {
+        tab.view.setVisible(false);
       }
       cursorX += paneW + paneGap;
     });
@@ -1347,7 +2307,11 @@ export class SearchWindow {
         width: this.sidePanelWidth,
         height: stageH,
       });
-      if (!this.overlayActive) this.win.contentView.addChildView(this.sidePanelView);
+      this.sidePanelView.webContents.setWindowOpenHandler((details) => {
+        this.openUrl(details.url, { foreground: true, shy: this.isPrivate });
+        return { action: 'deny' };
+      });
+      this.win.contentView.addChildView(this.sidePanelView);
     }
 
     if (this.peekView && this.peek) {
@@ -1359,140 +2323,289 @@ export class SearchWindow {
         width: pw,
         height: ph - 40,
       });
-      this.win.contentView.addChildView(this.peekView);
     }
 
     if (this.overlayActive) {
-      this.win.contentView.addChildView(this.uiView);
+      if (this.peekView) this.win.contentView.addChildView(this.peekView);
+      this.win.contentView.addChildView(this.overlayView);
+    }
+  }
+
+  private computeSwitcherTabIds(): string[] {
+    const prefs = this.services.prefs.current;
+    const unpinned = this.tabs.filter((t) => !t.snapshot.pin);
+    const pool = prefs.switcherLeavesOutPins && unpinned.length > 0 ? unpinned : this.tabs;
+    return pool.map((t) => t.snapshot.id);
+  }
+
+  openOrStepSwitcher(reverse = false): void {
+    const order = this.computeSwitcherTabIds();
+    if (order.length <= 1) return;
+    const activeIdx = this.activeTabId ? order.indexOf(this.activeTabId) : -1;
+    const startIdx = activeIdx >= 0 ? activeIdx : 0;
+    const nextIdx = (startIdx + (reverse ? -1 : 1) + order.length) % order.length;
+    this.selectTab(order[nextIdx]);
+  }
+
+  commitSwitcher(explicitId?: string): void {
+    if (!this.switcherOpen && !explicitId) return;
+    const targetId = explicitId ?? this.switcherTabIds[this.switcherIndex];
+    this.switcherOpen = false;
+    this.switcherTabIds = [];
+    this.switcherIndex = 0;
+    this.setOverlayActive(false);
+    if (targetId) {
+      this.selectTab(targetId);
+    } else {
+      this.pushState();
+    }
+  }
+
+  cancelSwitcher(): void {
+    if (!this.switcherOpen) return;
+    this.switcherOpen = false;
+    this.switcherTabIds = [];
+    this.switcherIndex = 0;
+    this.setOverlayActive(false);
+    this.pushState();
+  }
+
+  private handleKeyUp(input: Electron.Input): void {
+    if (!this.switcherOpen) return;
+    const key = normalizeKeyName(input.key, input.code);
+    if (key === 'control' || key === 'ctrl' || !input.control) {
+      this.commitSwitcher();
     }
   }
 
   private handleAccelerator(input: Electron.Input): boolean {
-    const ctrl = input.control && !input.meta;
-    const alt = input.alt;
-    const shift = input.shift;
-    const key = input.key.toLowerCase();
+    const prefs = this.services.prefs.current;
+    const key = normalizeKeyName(input.key, input.code);
+
+    if (this.switcherOpen) {
+      if (key === 'escape') {
+        this.cancelSwitcher();
+        return true;
+      }
+      if (key === 'enter') {
+        this.commitSwitcher();
+        return true;
+      }
+      if (key === 'tab' || key === 'right' || key === 'down') {
+        this.openOrStepSwitcher(Boolean(input.shift));
+        return true;
+      }
+      if (key === 'left' || key === 'up') {
+        this.openOrStepSwitcher(true);
+        return true;
+      }
+    }
 
     if (key === 'escape') {
       if (this.peek) { this.closePeek(); return true; }
       if (this.hidingMode) { this.stopHideElementPicker(); return true; }
+      if (this.siteCardOpen) { this.closeSiteCard(true); return true; }
       if (this.omniboxOpen) { this.omniboxOpen = false; this.setOverlayActive(false); this.pushState(); return true; }
       if (this.find.active) { this.closeFind(); return true; }
+      if (this.floatingSidebarOpen) { this.floatingSidebarOpen = false; this.setOverlayActive(false); this.pushState(); return true; }
+      if (this.win.isFullScreen()) {
+        if (prefs.fullscreenEscapeTwice) {
+          const now = Date.now();
+          if (now - this.lastEscapeInFullScreen > 1500) {
+            this.lastEscapeInFullScreen = now;
+            this.showToast('Press Esc again to exit full screen');
+            return true;
+          }
+        }
+        this.toggleFullScreen();
+        return true;
+      }
       return false;
     }
 
-    if (key === 'f12' || (ctrl && shift && key === 'i')) {
-      this.activeTab?.view?.webContents.toggleDevTools();
+    // Reverse switcher shortcut (Ctrl+Shift+Tab)
+    if (input.control && input.shift && !input.alt && !input.meta && key === 'tab') {
+      this.openOrStepSwitcher(true);
       return true;
     }
 
-    if (ctrl && !alt && !shift) {
-      if (key === 'l') {
-        const isBlank = !this.activeTab || this.activeTab.snapshot.url === 'about:blank';
-        this.omniboxOpen = !isBlank;
-        this.omniboxOverPage = !isBlank;
-        this.setOverlayActive(!isBlank);
-        this.uiView.webContents.focus();
-        this.pushState();
-        return true;
-      }
-      if (key === 't') { this.newTab(); return true; }
-      if (key === 'w') { if (this.activeTabId) this.closeTab(this.activeTabId); return true; }
-      if (key === 'r') { this.activeTab?.view?.webContents.reload(); return true; }
-      if (key === 'd') { this.duplicateActiveTab(); return true; }
-      if (key === 'f') { this.findInPage(this.find.query); this.setOverlayActive(true); return true; }
-      if (key === 'h') { this.openUrl('search://history', { foreground: true }); return true; }
-      if (key === ',') { this.openUrl('search://settings', { foreground: true }); return true; }
-      if (key === 's') {
-        const cur = this.services.prefs.current.folded;
-        this.services.prefs.update({ folded: !cur });
-        this.layoutViews();
-        this.pushState();
-        return true;
-      }
-      if (key === 'k') {
-        this.omniboxOpen = true;
-        this.omniboxOverPage = true;
-        this.setOverlayActive(true);
-        this.pushState();
-        return true;
-      }
-      if (key === 'tab') {
-        this.setOverlayActive(true);
-        this.uiView.webContents.send('browser:tabSwitcher', true);
-        return true;
-      }
-      if (key === '[' || key === 'arrowleft') {
-        this.activeTab?.view?.webContents.navigationHistory.goBack();
-        return true;
-      }
-      if (key === ']' || key === 'arrowright') {
-        this.activeTab?.view?.webContents.navigationHistory.goForward();
-        return true;
-      }
-      if (/^[1-9]$/.test(key)) {
-        const n = Number(key);
-        const target = n === 9 ? this.tabs[this.tabs.length - 1] : this.tabs[n - 1];
-        if (target) this.selectTab(target.snapshot.id);
+    // Match user-editable shortcuts from SHORTCUT_COMMANDS
+    for (const cmd of SHORTCUT_COMMANDS) {
+      const combo = effectiveCombo(cmd.id, prefs);
+      if (matchesCombo(input, combo)) {
+        void this.executeShortcutCommand(cmd.id);
         return true;
       }
     }
 
-    if (ctrl && shift && !alt) {
-      if (key === 'n') { this.newTab({ shy: true }); return true; }
-      if (key === 't') { this.reopenClosedTab(); return true; }
-      if (key === 's') {
-        const cur = this.services.prefs.current.sidebar;
-        this.services.prefs.update({ sidebar: !cur });
-        this.layoutViews();
-        this.pushState();
-        return true;
-      }
-      if (key === 'r') { void this.toggleReaderMode(); return true; }
-      if (key === 'h') { this.startHideElementPicker(); return true; }
-      if (key === 'u') { this.setOverlayActive(true); this.uiView.webContents.send('browser:unveil'); return true; }
-      if (key === 'p') { void this.togglePiP(); return true; }
-      if (key === 'd') { void this.toggleDuskSite(); return true; }
-      if (key === 'j') { this.openUrl('search://downloads', { foreground: true }); return true; }
-      if (key === 'o') { this.openUrl('search://bookmarks', { foreground: true }); return true; }
-      if (key === 'b') {
-        const tab = this.activeTab;
-        if (tab && tab.snapshot.url !== 'about:blank' && !tab.snapshot.internalPage) {
-          const bm = this.services.getBookmarks(this.currentProfileId);
-          if (bm.contains(tab.snapshot.url)) bm.removeByUrl(tab.snapshot.url);
-          else bm.addSite(tab.snapshot.title, tab.snapshot.url);
-          this.pushState();
+    // Numbered tab / space switching: Ctrl+1..9 and Alt+1..9
+    if (/^[1-9]$/.test(key) && !input.shift && !input.meta) {
+      const n = Number(key);
+      if (input.control && !input.alt) {
+        if (prefs.usesSpaces && prefs.spacesOnCommand) {
+          const spaces = this.services.spaces.allSpaces(this.currentProfileId);
+          const sp = spaces[n - 1];
+          if (sp) this.switchSpace(sp.id);
+        } else {
+          const target = n === 9 ? this.tabs[this.tabs.length - 1] : this.tabs[n - 1];
+          if (target) this.selectTab(target.snapshot.id);
         }
         return true;
       }
-      if (key === 'c') {
-        if (this.activeTab) clipboard.writeText(this.activeTab.snapshot.url);
-        return true;
-      }
-      if (key === 'v') {
-        const text = clipboard.readText();
-        if (text) this.submitAddress(text);
-        return true;
-      }
-      if (key === 'm') {
-        if (this.activeTabId) this.toggleMute(this.activeTabId);
-        return true;
-      }
-    }
-
-    if (ctrl && alt && !shift) {
-      if (key === 'n') { this.splitCurrentPage(); return true; }
-      if (key === 'l') { this.openUrl('search://passwords', { foreground: true }); return true; }
-      if (key === 'r') { this.activeTab?.view?.webContents.reloadIgnoringCache(); return true; }
-      if (/^[1-9]$/.test(key)) {
-        const spaces = this.services.spaces.allSpaces(this.currentProfileId);
-        const space = spaces[Number(key) - 1];
-        if (space) this.switchSpace(space.id);
+      if (input.alt && !input.control) {
+        if (prefs.usesSpaces && prefs.spacesOnCommand) {
+          const target = n === 9 ? this.tabs[this.tabs.length - 1] : this.tabs[n - 1];
+          if (target) this.selectTab(target.snapshot.id);
+        } else {
+          const spaces = this.services.spaces.allSpaces(this.currentProfileId);
+          const sp = spaces[n - 1];
+          if (sp) this.switchSpace(sp.id);
+        }
         return true;
       }
     }
 
     return false;
+  }
+
+  private async executeShortcutCommand(id: string): Promise<void> {
+    switch (id) {
+      case 'file.openAddress':
+      case 'tabs.search':
+      case 'file.editAddressFloating':
+        this.openAddressEditor();
+        return;
+      case 'file.newTab': this.newTab(); return;
+      case 'file.newPrivateTab': this.newTab({ shy: true }); return;
+      case 'file.closeTab': if (this.activeTabId) this.closeTab(this.activeTabId); return;
+      case 'file.reopen': this.reopenClosedTab(); return;
+      case 'file.newWindow': this.services.openWindow({ spaceId: this.currentSpaceId, isPrivate: this.isPrivate }); return;
+      case 'file.newPrivateWindow': this.services.openWindow({ isPrivate: true }); return;
+      case 'file.closeWindow': this.win.close(); return;
+      case 'app.settings': this.openUrl('search://settings', { foreground: true }); return;
+      case 'app.passwords': this.openUrl('search://passwords', { foreground: true }); return;
+      case 'file.import': this.openUrl('search://import', { foreground: true }); return;
+      case 'app.notes': this.openUrl('search://release-notes', { foreground: true }); return;
+      case 'spaces.new': {
+        await this.performAction('view:newSpace');
+        return;
+      }
+      case 'bookmarks.show': this.openUrl('search://bookmarks', { foreground: true }); return;
+      case 'bookmarks.bar':
+        this.services.prefs.update({ bookmarksBar: !this.services.prefs.current.bookmarksBar });
+        this.layoutViews();
+        this.services.broadcastAll();
+        return;
+      case 'bookmarks.add':
+        await this.performAction('bookmark:toggleActive');
+        return;
+      case 'history.show': this.openUrl('search://history', { foreground: true }); return;
+      case 'history.downloads': this.openUrl('search://downloads', { foreground: true }); return;
+      case 'tabs.copyAddress':
+        if (this.activeTab) {
+          if (this.services.prefs.current.copyCapturesOnly) {
+            await this.performAction('page:copyCleanLink');
+          } else {
+            const url = this.activeTab.view?.webContents.getURL() || this.activeTab.snapshot.url;
+            if (!url || url === 'about:blank') {
+              this.showToast({ title: 'Nothing to copy', description: 'This tab has no page URL yet.', variant: 'info' });
+            } else {
+              clipboard.writeText(url);
+              this.showToast({ title: 'URL copied to clipboard', description: url, variant: 'success' });
+            }
+          }
+        }
+        return;
+      case 'edit.copyCleanLink':
+        await this.performAction('page:copyCleanLink');
+        return;
+      case 'tabs.duplicate': this.duplicateActiveTab(); return;
+      case 'tabs.pin': if (this.activeTabId) this.togglePin(this.activeTabId); return;
+      case 'tabs.mute': if (this.activeTabId) this.toggleMute(this.activeTabId); return;
+      case 'tabs.next': {
+        const idx = this.tabs.findIndex((t) => t.snapshot.id === this.activeTabId);
+        if (idx >= 0 && this.tabs.length > 1) this.selectTab(this.tabs[(idx + 1) % this.tabs.length].snapshot.id);
+        return;
+      }
+      case 'tabs.previous': {
+        const idx = this.tabs.findIndex((t) => t.snapshot.id === this.activeTabId);
+        if (idx >= 0 && this.tabs.length > 1) this.selectTab(this.tabs[(idx - 1 + this.tabs.length) % this.tabs.length].snapshot.id);
+        return;
+      }
+      case 'tabs.recentSwitcher':
+        this.openOrStepSwitcher(false);
+        return;
+      case 'tabs.split': this.splitCurrentPage(); return;
+      case 'tabs.separateSplit': this.separateSplit(); return;
+      case 'view.fold': {
+        const prefs = this.services.prefs.current;
+        if (prefs.sidebar && prefs.sidebarAutoHide) {
+          if (this.floatingSidebarOpen) this.closeFloatingSidebar();
+          else this.openFloatingSidebar(false);
+          return;
+        }
+        if (prefs.sidebar && prefs.foldMakesIcons && !prefs.folded) {
+          this.services.prefs.update({ iconColumn: !prefs.iconColumn });
+        } else {
+          this.services.prefs.update({ folded: !prefs.folded });
+        }
+        this.closeSiteCard(false);
+        this.floatingSidebarOpen = false;
+        this.setOverlayActive(false);
+        this.layoutViews();
+        this.services.broadcastAll();
+        return;
+      }
+      case 'view.sidebar':
+        this.closeSiteCard(false);
+        this.services.prefs.update({ sidebar: !this.services.prefs.current.sidebar, folded: false });
+        this.layoutViews();
+        this.services.broadcastAll();
+        return;
+      case 'view.floatingSidebar': {
+        const nextAutoHide = !this.services.prefs.current.sidebarAutoHide;
+        this.services.prefs.update({
+          sidebarAutoHide: nextAutoHide,
+          sidebar: true,
+          folded: false,
+          ...(nextAutoHide ? { iconColumn: false } : {}),
+        });
+        this.closeFloatingSidebar();
+        this.syncFloatingMonitor();
+        this.layoutViews();
+        this.services.broadcastAll();
+        return;
+      }
+      case 'view.fullscreen': this.toggleFullScreen(); return;
+      case 'view.reader': await this.toggleReaderMode(); return;
+      case 'view.dusk': await this.toggleDuskSite(); return;
+      case 'view.float': await this.togglePiP(); return;
+      case 'view.hide': this.startHideElementPicker(); return;
+      case 'view.unveil':
+        this.setOverlayActive(true);
+        this.overlayView.webContents.send('browser:unveil');
+        return;
+      case 'view.zoomIn': await this.performAction('tab:zoom', { delta: 0.1 }); return;
+      case 'view.zoomOut': await this.performAction('tab:zoom', { delta: -0.1 }); return;
+      case 'view.actualSize': await this.performAction('tab:zoom', { reset: true }); return;
+      case 'tabs.back': this.goBackActiveTab(); return;
+      case 'tabs.forward': this.goForwardActiveTab(); return;
+      case 'view.reload': this.activeTab?.view?.webContents.reload(); return;
+      case 'view.reloadOrigin': this.activeTab?.view?.webContents.reloadIgnoringCache(); return;
+      case 'edit.find': this.findInPage(this.find.query); return;
+      case 'view.devtools':
+      case 'view.devtoolsAlt':
+        this.activeTab?.view?.webContents.toggleDevTools();
+        return;
+      case 'spaces.next':
+      case 'spaces.nextAlt':
+        this.stepSpace(1);
+        return;
+      case 'spaces.previous':
+      case 'spaces.previousAlt':
+        this.stepSpace(-1);
+        return;
+    }
   }
 
   private toSessionEntry(tab: ManagedTab): SessionEntry {
@@ -1513,6 +2626,7 @@ export class SearchWindow {
   }
 
   persistSession(spaceId: string): void {
+    if (this.isPrivate || !this.isPrimary) return;
     const list = (this.tabsBySpace.get(spaceId) ?? []).filter((t) => !t.snapshot.shy && !t.snapshot.bench);
     const activeId = this.activeTabBySpace.get(spaceId);
     const activeIdx = list.findIndex((t) => t.snapshot.id === activeId);
@@ -1561,15 +2675,24 @@ export class SearchWindow {
     }
     this.closePeek();
     this.openSidePanel(null);
-    this.pipWin?.close();
+    if (this.isPrivate && this.privatePartition) {
+      const ses = session.fromPartition(this.privatePartition);
+      void ses.clearStorageData().catch(() => {});
+      void ses.clearCache().catch(() => {});
+    }
   }
 
   buildState(): BrowserStatePayload {
     const profileId = this.currentProfileId;
+    const effectiveDark = this.isEffectiveDark();
+    const theme = getThemeDefinition(this.services.prefs.current.uiTheme);
+    const themeTokens = effectiveDark ? theme.dark : theme.light;
     return {
       windowId: this.id,
+      isPrivate: this.isPrivate,
       isFullscreen: this.win.isFullScreen(),
-      effectiveDark: this.isEffectiveDark(),
+      isMaximized: this.win.isMaximized(),
+      effectiveDark,
       prefs: this.services.prefs.current,
       spaces: this.services.spaces.allSpaces(),
       currentSpaceId: this.currentSpaceId,
@@ -1590,6 +2713,11 @@ export class SearchWindow {
       vaultLogins: this.services.vault.all(),
       omniboxOpen: this.omniboxOpen,
       omniboxOverPage: this.omniboxOverPage,
+      floatingSidebarOpen: this.floatingSidebarOpen,
+      siteCardOpen: this.siteCardOpen,
+      switcherOpen: this.switcherOpen,
+      switcherTabIds: this.switcherTabIds,
+      switcherIndex: this.switcherIndex,
       find: this.find,
       peek: this.peek,
       sidePanelUrl: this.sidePanelUrl,
@@ -1597,6 +2725,11 @@ export class SearchWindow {
       hidingMode: this.hidingMode,
       canReopenCount: this.closedTabs.length,
       archivedTabs: this.services.sessionStore.readArchived(),
+      pendingPasswordSave: this.pendingPasswordSave,
+      toastMessage: this.toastMessage,
+      toasts: [...this.toasts],
+      themeTokens,
+      logFilePath: logger.logPath,
       platformInfo: {
         os: process.platform,
         distro: 'Ubuntu 26.04 LTS',
@@ -1609,8 +2742,14 @@ export class SearchWindow {
   }
 
   pushState(): void {
-    if (this.win.isDestroyed() || this.uiView.webContents.isDestroyed()) return;
-    this.uiView.webContents.send('browser:state', this.buildState());
+    if (this.win.isDestroyed()) return;
+    const payload = this.buildState();
+    if (!this.win.webContents.isDestroyed()) {
+      this.win.webContents.send('browser:state', payload);
+    }
+    if (!this.overlayView.webContents.isDestroyed()) {
+      this.overlayView.webContents.send('browser:state', payload);
+    }
   }
 
   get editableActiveAddress(): string {
@@ -1621,71 +2760,95 @@ export class SearchWindow {
     switch (name) {
       case 'window:minimize': this.win.minimize(); return true;
       case 'window:maximize':
-        if (this.win.isMaximized()) this.win.unmaximize();
-        else this.win.maximize();
-        return true;
-      case 'window:close': this.win.close(); return true;
-      case 'window:moveBy': {
-        const [x, y] = this.win.getPosition();
-        this.win.setPosition(x + Math.round(Number(payload.dx ?? 0)), y + Math.round(Number(payload.dy ?? 0)));
-        return true;
-      }
-      case 'window:new': return null; // handled by top-level controller
-
-      case 'tab:contextMenu': {
-        const id = String(payload.id ?? '');
-        const tab = this.tabs.find((t) => t.snapshot.id === id);
-        if (!tab) return false;
-        const spaces = this.services.spaces.allSpaces(this.currentProfileId);
-        const menuItems: Electron.MenuItemConstructorOptions[] = [
-          { label: tab.snapshot.pin ? 'Unpin Tab' : 'Pin Tab', click: () => void this.performAction('tab:pin', { id }) },
-          { label: 'Duplicate Tab', click: () => this.openUrl(tab.snapshot.url, { foreground: true, shy: tab.snapshot.shy }) },
-          {
-            label: tab.snapshot.muted ? 'Unmute Tab' : 'Mute Tab',
-            click: () => void this.performAction('tab:mute', { id }),
-          },
-          {
-            label: 'Split with Active Tab',
-            enabled: Boolean(this.activeTabId && this.activeTabId !== id),
-            click: () => {
-              if (this.activeTabId) this.splitTabs(this.activeTabId, id);
-            },
-          },
-        ];
-        if (spaces.length > 1) {
-          menuItems.push({
-            label: 'Move to Space',
-            submenu: spaces
-              .filter((s) => s.id !== this.currentSpaceId)
-              .map((s) => ({
-                label: s.name,
-                click: () => {
-                  const idx = this.tabs.findIndex((t) => t.snapshot.id === id);
-                  if (idx < 0) return;
-                  const [moved] = this.tabs.splice(idx, 1);
-                  moved.spaceId = s.id;
-                  this.ensureSpaceInitialized(s.id);
-                  this.tabsBySpace.get(s.id)!.push(moved);
-                  if (this.tabs.length === 0) this.ensureSpaceInitialized(this.currentSpaceId);
-                  else if (this.activeTabId === id) this.selectTab(this.tabs[0].snapshot.id);
-                  this.persistSession(this.currentSpaceId);
-                  this.persistSession(s.id);
-                  this.layoutViews();
-                  this.pushState();
-                },
-              })),
-          });
+        if (this.win.isFullScreen()) {
+          this.toggleFullScreen();
+        } else if (this.win.isMaximized()) {
+          this.win.unmaximize();
+        } else {
+          this.win.maximize();
         }
-        menuItems.push({ type: 'separator' }, { label: 'Close Tab', click: () => this.closeTab(id) });
-        Menu.buildFromTemplate(menuItems).popup({ window: this.win });
+        return true;
+      case 'window:fullscreen': this.toggleFullScreen(); return true;
+      case 'window:close': this.win.close(); return true;
+      case 'window:new': return this.services.openWindow({ spaceId: this.currentSpaceId, isPrivate: this.isPrivate }).id;
+      case 'window:newPrivate': return this.services.openWindow({ isPrivate: true }).id;
+
+      case 'switcher:select':
+        this.commitSwitcher(payload.id ? String(payload.id) : undefined);
+        return true;
+      case 'switcher:cancel':
+        this.cancelSwitcher();
+        return true;
+
+      case 'log:copyPath':
+        clipboard.writeText(logger.logPath);
+        this.showToast(`Copied ${logger.logPath}`);
+        return true;
+      case 'log:open':
+        void shell.openPath(logger.logPath);
+        return true;
+
+      case 'floatingSidebar:open':
+        this.openFloatingSidebar(Boolean(payload.byHover));
+        return true;
+      case 'floatingSidebar:keepAlive':
+        if (this.floatingSidebarOpen) {
+          this.floatingInteractUntil = Date.now() + 500;
+          this.floatingLeavePendingAt = 0;
+        }
+        return true;
+      case 'floatingSidebar:close':
+        this.closeFloatingSidebar();
+        return true;
+
+      case 'tab:new':
+        return this.newTab({
+          shy: Boolean(payload.shy),
+          fromSidebar: Boolean(payload.fromSidebar),
+        }).snapshot.id;
+      case 'tab:select': {
+        const targetId = String(payload.id);
+        const wasActive = this.activeTabId === targetId;
+        const tab = this.tabs.find((t) => t.snapshot.id === targetId);
+        if (this.floatingSidebarOpen) {
+          this.floatingInteractUntil = Date.now() + 450;
+        }
+        if (
+          payload.fromClick &&
+          wasActive &&
+          tab?.snapshot.pin &&
+          tab.snapshot.home &&
+          this.services.prefs.current.pinsGoHome &&
+          tab.snapshot.url !== tab.snapshot.home
+        ) {
+          this.openUrl(tab.snapshot.home, { foreground: true, inActiveTab: true });
+          return true;
+        }
+        this.selectTab(targetId);
         return true;
       }
-
-      case 'tab:new': return this.newTab({ shy: Boolean(payload.shy) }).snapshot.id;
-      case 'tab:select': this.selectTab(String(payload.id)); return true;
-      case 'tab:close': this.closeTab(String(payload.id)); return true;
+      case 'tab:reorder':
+        if (this.floatingSidebarOpen) this.floatingInteractUntil = Date.now() + 500;
+        this.reorderTab(
+          String(payload.id),
+          payload.beforeId ? String(payload.beforeId) : null,
+          payload.afterId ? String(payload.afterId) : null,
+          payload.targetKind as 'essential' | 'pin' | 'regular' | undefined
+        );
+        return true;
+      case 'tab:close':
+        if (this.floatingSidebarOpen) this.floatingInteractUntil = Date.now() + 500;
+        this.closeTab(String(payload.id));
+        return true;
       case 'tab:reopen': this.reopenClosedTab(); return true;
-      case 'tab:pin': this.togglePin(String(payload.id)); return true;
+      case 'tab:pin':
+        if (this.floatingSidebarOpen) this.floatingInteractUntil = Date.now() + 450;
+        this.togglePin(String(payload.id));
+        return true;
+      case 'tab:essential':
+        if (this.floatingSidebarOpen) this.floatingInteractUntil = Date.now() + 450;
+        this.toggleEssential(String(payload.id));
+        return true;
       case 'tab:mute': this.toggleMute(String(payload.id)); return true;
       case 'tab:rename': {
         const tab = this.tabs.find((t) => t.snapshot.id === String(payload.id));
@@ -1696,8 +2859,79 @@ export class SearchWindow {
         }
         return true;
       }
-      case 'tab:back': this.activeTab?.view?.webContents.navigationHistory.goBack(); return true;
-      case 'tab:forward': this.activeTab?.view?.webContents.navigationHistory.goForward(); return true;
+      case 'tab:contextMenu': {
+        if (this.floatingSidebarOpen) this.floatingInteractUntil = Date.now() + 2500;
+        const id = String(payload.id ?? '');
+        const tab = this.tabs.find((t) => t.snapshot.id === id);
+        if (!tab) return false;
+        const spaces = this.services.spaces.allSpaces(this.currentProfileId);
+        const groups = this.services.prefs.current.usesTabGroups ? this.tabGroups : [];
+        const menuItems: Electron.MenuItemConstructorOptions[] = [
+          {
+            label: tab.snapshot.everywhere ? 'Remove from Essentials' : 'Add to Essentials',
+            click: () => void this.performAction('tab:essential', { id }),
+          },
+          { label: tab.snapshot.pin && !tab.snapshot.everywhere ? 'Unpin Tab' : 'Pin Tab', click: () => void this.performAction('tab:pin', { id }) },
+          {
+            label: 'Duplicate Tab',
+            click: () => {
+              if (tab.snapshot.url === 'about:blank') this.newTab({ openOmnibox: false });
+              else this.openUrl(tab.snapshot.url, { foreground: true, shy: tab.snapshot.shy, forceNew: true });
+            },
+          },
+          {
+            label: 'Rename Tab…',
+            click: () => void this.performAction('view:renameTab', { id }),
+          },
+          { label: 'Copy Link', click: () => { const u = tab.view?.webContents.getURL() || tab.snapshot.url; clipboard.writeText(u); this.showToast({ title: 'URL copied to clipboard', description: u, variant: 'success' }); } },
+          { label: tab.snapshot.muted ? 'Unmute Tab' : 'Mute Tab', click: () => void this.performAction('tab:mute', { id }) },
+          {
+            label: 'Split with Active Tab',
+            enabled: Boolean(this.activeTabId && this.activeTabId !== id),
+            click: () => { if (this.activeTabId) this.splitTabs(this.activeTabId, id); },
+          },
+          {
+            label: 'Add to New Group',
+            click: () => void this.performAction('group:create', { name: tab.snapshot.title.slice(0, 20) || 'Group', tabIds: [id] }),
+          },
+        ];
+        if (groups.length > 0) {
+          menuItems.push({
+            label: 'Move to Group',
+            submenu: [
+              ...groups.map((g) => ({
+                label: g.name,
+                type: 'radio' as const,
+                checked: tab.snapshot.groupID === g.id,
+                click: () => void this.performAction('group:assign', { tabId: id, groupId: g.id }),
+              })),
+              ...(tab.snapshot.groupID
+                ? [
+                    { type: 'separator' as const },
+                    { label: 'Remove from Group', click: () => void this.performAction('group:assign', { tabId: id, groupId: null }) },
+                  ]
+                : []),
+            ],
+          });
+        }
+        if (spaces.length > 1) {
+          menuItems.push({
+            label: 'Move to Space',
+            submenu: spaces
+              .filter((s) => s.id !== this.currentSpaceId)
+              .map((s) => ({
+                label: s.name,
+                click: () => this.moveTabToSpace(id, s.id),
+              })),
+          });
+        }
+        menuItems.push({ type: 'separator' }, { label: 'Close Tab', click: () => this.closeTab(id) });
+        Menu.buildFromTemplate(menuItems).popup({ window: this.win });
+        return true;
+      }
+      case 'tab:back': this.goBackActiveTab(); return true;
+      case 'tab:forward': this.goForwardActiveTab(); return true;
+      case 'tab:stop': this.activeTab?.view?.webContents.stop(); return true;
       case 'tab:reload':
         if (payload.ignoreCache) this.activeTab?.view?.webContents.reloadIgnoringCache();
         else this.activeTab?.view?.webContents.reload();
@@ -1738,10 +2972,7 @@ export class SearchWindow {
         }).snapshot.id;
 
       case 'omnibox:open':
-        this.omniboxOpen = true;
-        this.omniboxOverPage = Boolean(payload.overPage);
-        this.setOverlayActive(true);
-        this.pushState();
+        this.openAddressEditor();
         return true;
       case 'omnibox:close':
         this.omniboxOpen = false;
@@ -1749,58 +2980,200 @@ export class SearchWindow {
         this.pushState();
         return true;
       case 'omnibox:submit':
-        return this.submitAddress(String(payload.text ?? ''));
+        return this.submitAddress(String(payload.text ?? ''), Boolean(payload.shift));
 
-      case 'command:run': {
-        const id = String(payload.id ?? '');
-        this.omniboxOpen = false;
-        this.setOverlayActive(false);
-        if (id === 'app.settings') this.openUrl('search://settings', { foreground: true });
-        else if (id === 'file.newTab') this.newTab();
-        else if (id === 'file.newPrivateTab') this.newTab({ shy: true });
-        else if (id === 'bookmarks.show') this.openUrl('search://bookmarks', { foreground: true });
-        else if (id === 'history.show') this.openUrl('search://history', { foreground: true });
-        else if (id === 'history.downloads') this.openUrl('search://downloads', { foreground: true });
-        else if (id === 'app.passwords') this.openUrl('search://passwords', { foreground: true });
-        else if (id === 'file.import') this.openUrl('search://import', { foreground: true });
-        else if (id === 'app.notes') this.openUrl('search://release-notes', { foreground: true });
-        else if (id === 'view.sidebar') {
-          this.services.prefs.update({ sidebar: !this.services.prefs.current.sidebar });
-          this.layoutViews();
-        } else if (id === 'view.fold') {
-          this.services.prefs.update({ folded: !this.services.prefs.current.folded });
-          this.layoutViews();
-        } else if (id === 'view.reader') await this.toggleReaderMode();
-        else if (id === 'view.hide') this.startHideElementPicker();
-        else if (id === 'view.unveil') { this.setOverlayActive(true); this.uiView.webContents.send('browser:unveil'); }
-        else if (id === 'view.float') await this.togglePiP();
-        else if (id === 'view.dusk') await this.toggleDuskSite();
-        else if (id === 'view.devtools') this.activeTab?.view?.webContents.toggleDevTools();
-        else if (id === 'tabs.split') this.splitCurrentPage();
-        this.pushState();
+      case 'command:run':
+        await this.executeShortcutCommand(String(payload.id ?? ''));
+        return true;
+
+      case 'view:siteCard':
+        if (this.siteCardOpen) {
+          this.closeSiteCard(true);
+        } else {
+          this.siteCardOpen = true;
+          this.setOverlayActive(true, true, 'modal');
+          this.pushState();
+        }
+        return true;
+      case 'siteCard:close':
+        this.closeSiteCard(true);
+        return true;
+      case 'view:downloadsPopover':
+        this.setOverlayActive(true, true, 'modal');
+        this.overlayView.webContents.send('browser:downloadsPopover');
+        return true;
+      case 'view:newSpace':
+        this.setOverlayActive(true, true, 'modal');
+        this.overlayView.webContents.send('browser:newSpace');
+        return true;
+      case 'view:renameTab': {
+        const id = String(payload.id ?? this.activeTabId ?? '');
+        const tab = this.tabs.find((t) => t.snapshot.id === id);
+        if (!tab) return false;
+        this.setOverlayActive(true, true, 'modal');
+        this.overlayView.webContents.send('browser:renameTab', {
+          id: tab.snapshot.id,
+          name: tab.snapshot.name ?? tab.snapshot.title ?? '',
+        });
         return true;
       }
 
       case 'prefs:update': {
-        const patch = payload as Partial<Prefs>;
+        const prev = this.services.prefs.current;
+        const patch = { ...(payload as Partial<Prefs>) };
+        if (patch.sidebarAutoHide === true && !prev.sidebarAutoHide) {
+          patch.iconColumn = false;
+          patch.folded = false;
+        } else if (patch.iconColumn === true && !prev.iconColumn) {
+          patch.sidebarAutoHide = false;
+          patch.folded = false;
+        } else if (patch.sidebarAutoHide === true && patch.iconColumn === true) {
+          patch.iconColumn = false;
+          patch.folded = false;
+        }
+        if (patch.folded === true || patch.sidebar === false || patch.sidebarAutoHide === false) {
+          this.closeFloatingSidebar();
+        }
+        if (patch.folded === true || patch.sidebar === false || patch.iconColumn === true) {
+          this.closeSiteCard(false);
+        }
         this.services.prefs.update(patch);
-        if (patch.look) {
-          nativeTheme.themeSource = patch.look;
+        if (patch.look) nativeTheme.themeSource = patch.look;
+        if (patch.uiTheme !== undefined || patch.look !== undefined) {
+          const theme = getThemeDefinition(this.services.prefs.current.uiTheme);
+          const bg = this.isEffectiveDark() ? theme.dark.ground : theme.light.ground;
+          if (!this.win.isDestroyed()) this.win.setBackgroundColor(bg);
         }
-        if (patch.shieldEnabled !== undefined) {
-          this.services.shield.enabled = patch.shieldEnabled;
+        if (patch.shieldEnabled !== undefined) this.services.shield.enabled = patch.shieldEnabled;
+        if (patch.stripClickIds !== undefined) this.services.shield.stripClickIds = patch.stripClickIds;
+        if (patch.sendGpc !== undefined) this.services.shield.sendGpc = patch.sendGpc;
+        if (patch.keepsSignIns !== undefined) this.services.shield.keepsSignIns = patch.keepsSignIns;
+        if (patch.duskEnabled !== undefined) this.services.dusk.enabled = patch.duskEnabled;
+        if (patch.sidebarAutoHide !== undefined || patch.sidebar !== undefined || patch.iconColumn !== undefined) {
+          this.syncFloatingMonitor();
         }
-        if (patch.duskEnabled !== undefined) {
-          this.services.dusk.enabled = patch.duskEnabled;
+        if (patch.defaultZoom !== undefined) {
+          for (const t of this.tabs) {
+            t.snapshot.zoom = patch.defaultZoom;
+            t.view?.webContents.setZoomFactor(patch.defaultZoom);
+          }
+        }
+        if (patch.duskEnabled !== undefined || patch.duskMode !== undefined || patch.look !== undefined) {
+          for (const t of this.tabs) {
+            if (t.view) {
+              void this.services.dusk
+                .applyToPage(t.view.webContents, t.snapshot.url, this.isEffectiveDark(), this.services.prefs.current.duskMode)
+                .then((active) => {
+                  t.snapshot.duskActive = active;
+                });
+            }
+          }
         }
         this.layoutViews();
         this.services.broadcastAll();
         return true;
       }
 
+      case 'perf:metrics': {
+        return perfTracker.collect(app, {
+          total: this.tabs.length,
+          awake: this.tabs.filter((t) => Boolean(t.view)).length,
+          sleeping: this.tabs.filter((t) => t.snapshot.sleeping).length,
+        });
+      }
+
+      case 'perf:runSuite': {
+        const count = Math.max(2, Math.min(20, Number(payload.count ?? 6)));
+        const before = perfTracker.collect(app, {
+          total: this.tabs.length,
+          awake: this.tabs.filter((t) => Boolean(t.view)).length,
+          sleeping: this.tabs.filter((t) => t.snapshot.sleeping).length,
+        });
+        const tStart = performance.now();
+        const prevActive = this.activeTabId;
+        const createdIds: string[] = [];
+        for (let i = 0; i < count; i++) {
+          const url = `data:text/html,${encodeURIComponent(`<!doctype html><title>Bench ${i}</title><h1>Bench ${i}</h1>`)}`;
+          const t = this.openUrl(url, { foreground: i === 0, bench: true });
+          createdIds.push(t.snapshot.id);
+        }
+        const avgTabOpenMs = Math.round(((performance.now() - tStart) / count) * 100) / 100;
+
+        const tSw = performance.now();
+        for (const id of createdIds) this.selectTab(id);
+        const tabSwitchMs = Math.round(((performance.now() - tSw) / count) * 100) / 100;
+
+        const tRel = performance.now();
+        for (let i = 0; i < 10; i++) this.layoutViews();
+        const relayoutPassMs = Math.round(((performance.now() - tRel) / 10) * 100) / 100;
+
+        const tSwStep = performance.now();
+        this.openOrStepSwitcher(false);
+        this.openOrStepSwitcher(false);
+        this.cancelSwitcher();
+        const switcherStepMs = Math.round((performance.now() - tSwStep) * 100) / 100;
+
+        await new Promise((r) => setTimeout(r, 150));
+        const after = perfTracker.collect(app, {
+          total: this.tabs.length,
+          awake: this.tabs.filter((t) => Boolean(t.view)).length,
+          sleeping: this.tabs.filter((t) => t.snapshot.sleeping).length,
+        });
+
+        for (const id of createdIds) this.closeTab(id);
+        if (prevActive) this.selectTab(prevActive);
+
+        const result = {
+          startedAt: new Date().toISOString(),
+          durationMs: Math.round(performance.now() - tStart),
+          tabsCreated: count,
+          avgTabOpenMs,
+          tabSwitchMs,
+          relayoutPassMs,
+          switcherStepMs,
+          beforeMemoryMB: before.totalWorkingSetMB,
+          afterMemoryMB: after.totalWorkingSetMB,
+          memoryDeltaMB: Math.round((after.totalWorkingSetMB - before.totalWorkingSetMB) * 10) / 10,
+          reportPath: perfTracker.reportPath,
+        };
+        perfTracker.saveReport({ summary: result, snapshot: after });
+        return result;
+      }
+
+      case 'prefs:chooseDownloadsDir': {
+        const pick = await dialog.showOpenDialog(this.win, {
+          title: 'Choose Downloads Folder',
+          defaultPath: this.services.prefs.current.downloadsDir,
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        if (pick.canceled || !pick.filePaths[0]) return null;
+        this.services.prefs.update({ downloadsDir: pick.filePaths[0] });
+        this.services.broadcastAll();
+        return pick.filePaths[0];
+      }
+
+      case 'toast:dismiss':
+        this.dismissToast(String(payload.id ?? ''));
+        return true;
+
       case 'space:switch':
+        if (this.floatingSidebarOpen && payload.fromSidebar) {
+          this.floatingInteractUntil = Date.now() + 500;
+        } else if (this.floatingSidebarOpen) {
+          this.floatingSidebarOpen = false;
+          this.setOverlayActive(false);
+        }
         this.switchSpace(String(payload.id));
         return true;
+      case 'space:update': {
+        const updated = this.services.spaces.updateSpace(String(payload.id), {
+          ...(payload.name !== undefined ? { name: String(payload.name) } : {}),
+          ...(payload.icon !== undefined ? { icon: String(payload.icon) } : {}),
+          ...(payload.colour !== undefined ? { colour: Number(payload.colour) } : {}),
+        });
+        if (updated) this.pushState();
+        return updated;
+      }
       case 'space:create': {
         const space = this.services.spaces.createSpace({
           name: String(payload.name ?? 'Space'),
@@ -1809,19 +3182,41 @@ export class SearchWindow {
           sharesSignIns: Boolean(payload.sharesSignIns),
           profileId: payload.profileId ? String(payload.profileId) : this.currentProfileId,
         });
+        if (!this.services.prefs.current.usesSpaces) {
+          this.services.prefs.update({ usesSpaces: true });
+        }
         this.ensureSpaceInitialized(space.id);
         this.switchSpace(space.id);
+        this.showToast({ title: `Space “${space.name}” created`, variant: 'success' });
         return space;
       }
       case 'space:delete': {
         const targetId = String(payload.id);
+        const spaceName = this.services.spaces.getSpace(targetId)?.name ?? 'Space';
         if (this.services.spaces.deleteSpace(targetId)) {
           this.tabsBySpace.delete(targetId);
           if (this.currentSpaceId === targetId) this.switchSpace(FIRST_SPACE_ID);
           else this.services.broadcastAll();
+          this.showToast({ title: `Space “${spaceName}” deleted`, variant: 'info' });
           return true;
         }
         return false;
+      }
+
+      case 'spaces:export': {
+        const save = await dialog.showSaveDialog(this.win, {
+          defaultPath: 'search-spaces.json',
+          filters: [{ name: 'Search Spaces JSON', extensions: ['json'] }],
+        });
+        if (save.canceled || !save.filePath) return false;
+        const spaces = this.services.spaces.allSpaces();
+        const exportData = spaces.map((s) => ({
+          space: s,
+          session: this.services.sessionStore.read(s.id),
+        }));
+        fs.writeFileSync(save.filePath, JSON.stringify(exportData, null, 2));
+        this.showToast('Spaces exported');
+        return true;
       }
 
       case 'profile:create': {
@@ -1858,23 +3253,37 @@ export class SearchWindow {
         }
         return true;
       }
+      case 'group:assign': {
+        const tab = this.tabs.find((t) => t.snapshot.id === String(payload.tabId));
+        if (tab) {
+          tab.snapshot.groupID = payload.groupId ? String(payload.groupId) : null;
+          this.persistSession(this.currentSpaceId);
+          this.pushState();
+        }
+        return true;
+      }
 
-      case 'split:create':
-        this.splitTabs(String(payload.leftId), String(payload.rightId));
+      case 'split:create': this.splitTabs(String(payload.leftId), String(payload.rightId)); return true;
+      case 'split:resize': this.setSplitSizes(String(payload.id), (payload.sizes as number[]) ?? []); return true;
+      case 'split:movePane':
+        this.moveSplitPane(String(payload.id), String(payload.tabId), Number(payload.delta) < 0 ? -1 : 1);
         return true;
-      case 'split:resize':
-        this.setSplitSizes(String(payload.id), (payload.sizes as number[]) ?? []);
+      case 'split:leave':
+        this.leaveSplit(String(payload.tabId ?? this.activeTabId ?? ''));
         return true;
-      case 'split:separate':
-        this.separateSplit();
-        return true;
+      case 'split:separate': this.separateSplit(); return true;
 
       case 'bookmark:toggleActive': {
         const tab = this.activeTab;
         if (tab && tab.snapshot.url !== 'about:blank' && !tab.snapshot.internalPage) {
           const bm = this.services.getBookmarks(this.currentProfileId);
-          if (bm.contains(tab.snapshot.url)) bm.removeByUrl(tab.snapshot.url);
-          else bm.addSite(tab.snapshot.title, tab.snapshot.url);
+          if (bm.contains(tab.snapshot.url)) {
+            bm.removeByUrl(tab.snapshot.url);
+            this.showToast('Bookmark removed');
+          } else {
+            bm.addSite(tab.snapshot.title, tab.snapshot.url);
+            this.showToast('Bookmarked');
+          }
           this.pushState();
         }
         return true;
@@ -1897,10 +3306,23 @@ export class SearchWindow {
         this.services.getHistory(this.currentProfileId).remove(String(payload.url));
         this.pushState();
         return true;
+      case 'privacy:clearCookies': {
+        const ses = session.fromPartition(this.activeTab?.partition ?? `persist:profile-${this.currentProfileId}`);
+        await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb'] });
+        this.showToast('Cookies and site data cleared');
+        return true;
+      }
+      case 'privacy:clearCache': {
+        const ses = session.fromPartition(this.activeTab?.partition ?? `persist:profile-${this.currentProfileId}`);
+        await ses.clearCache();
+        this.showToast('Cache cleared');
+        return true;
+      }
 
       case 'download:pause': this.services.downloads.pause(String(payload.id)); return true;
       case 'download:resume': this.services.downloads.resume(String(payload.id)); return true;
       case 'download:cancel': this.services.downloads.cancel(String(payload.id)); return true;
+      case 'download:dismiss': this.services.downloads.dismiss(String(payload.id)); return true;
       case 'download:reveal': this.services.downloads.reveal(String(payload.path)); return true;
       case 'download:open': this.services.downloads.open(String(payload.path)); return true;
       case 'download:forget': this.services.downloads.forgetKept(String(payload.path)); return true;
@@ -1932,13 +3354,32 @@ export class SearchWindow {
       case 'dusk:toggleSite': await this.toggleDuskSite(); return true;
       case 'pip:toggle': await this.togglePiP(); return true;
 
+      case 'vault:acceptPending':
+        if (this.pendingPasswordSave) {
+          const p = this.pendingPasswordSave;
+          this.services.vault.save(p.host, p.user, p.password, p.clear);
+          this.pendingPasswordSave = null;
+          this.setOverlayActive(false);
+          this.showToast(`Saved password for ${p.host}`);
+        }
+        return true;
+      case 'vault:neverPending':
+        if (this.pendingPasswordSave) {
+          const host = this.pendingPasswordSave.host;
+          const never = Array.from(new Set([...this.services.prefs.current.neverSaveHosts, host]));
+          this.services.prefs.update({ neverSaveHosts: never });
+          this.pendingPasswordSave = null;
+          this.setOverlayActive(false);
+          this.pushState();
+        }
+        return true;
+      case 'vault:dismissPending':
+        this.pendingPasswordSave = null;
+        this.setOverlayActive(false);
+        this.pushState();
+        return true;
       case 'vault:save':
-        this.services.vault.save(
-          String(payload.host),
-          String(payload.user ?? ''),
-          String(payload.password ?? ''),
-          Boolean(payload.clear)
-        );
+        this.services.vault.save(String(payload.host), String(payload.user ?? ''), String(payload.password ?? ''), Boolean(payload.clear));
         this.pushState();
         return true;
       case 'vault:secret':
@@ -1955,6 +3396,7 @@ export class SearchWindow {
         });
         if (pick.canceled || !pick.filePaths[0]) return 0;
         const count = this.services.vault.importCsv(fs.readFileSync(pick.filePaths[0], 'utf8'));
+        this.showToast(`Imported ${count} passwords`);
         this.pushState();
         return count;
       }
@@ -1976,34 +3418,56 @@ export class SearchWindow {
         const count = target.endsWith('.json')
           ? bm.importChromiumFile(target)
           : bm.importHtml(fs.readFileSync(target, 'utf8'));
+        this.showToast(`Imported ${count} bookmarks`);
         this.pushState();
         return count;
       }
 
       case 'ext:installStore': {
-        const ext = await this.services.extensions.installFromStore(String(payload.input));
-        await this.services.extensions.attachToSession(session.fromPartition(this.activeTab?.partition ?? `persist:profile-${this.currentProfileId}`));
-        this.pushState();
-        return ext;
+        try {
+          const ext = await this.services.extensions.installFromStore(String(payload.input));
+          for (const ses of this.allActiveSessions()) {
+            await this.services.extensions.attachToSession(ses);
+          }
+          this.showToast(`Installed ${ext.name}`);
+          this.pushState();
+          return ext;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.showToast(msg);
+          return { error: msg };
+        }
       }
       case 'ext:installUnpacked': {
-        let folder = payload.path ? String(payload.path) : '';
-        if (!folder) {
-          const pick = await dialog.showOpenDialog(this.win, {
-            title: 'Load Unpacked Extension Folder',
-            properties: ['openDirectory'],
-          });
-          if (pick.canceled || !pick.filePaths[0]) return null;
-          folder = pick.filePaths[0];
+        try {
+          let folder = payload.path ? String(payload.path) : '';
+          if (!folder) {
+            const pick = await dialog.showOpenDialog(this.win, {
+              title: 'Load Unpacked Extension Folder',
+              properties: ['openDirectory'],
+            });
+            if (pick.canceled || !pick.filePaths[0]) return null;
+            folder = pick.filePaths[0];
+          }
+          const ext = this.services.extensions.installUnpacked(folder);
+          for (const ses of this.allActiveSessions()) {
+            await this.services.extensions.attachToSession(ses);
+          }
+          this.showToast(`Loaded ${ext.name}`);
+          this.pushState();
+          return ext;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.showToast(msg);
+          return { error: msg };
         }
-        const ext = this.services.extensions.installUnpacked(folder);
-        await this.services.extensions.attachToSession(session.fromPartition(this.activeTab?.partition ?? `persist:profile-${this.currentProfileId}`));
-        this.pushState();
-        return ext;
       }
       case 'ext:toggle': {
-        const activeSessions = [session.defaultSession];
-        await this.services.extensions.setEnabled(String(payload.id), Boolean(payload.enabled), activeSessions);
+        await this.services.extensions.setEnabled(
+          String(payload.id),
+          Boolean(payload.enabled),
+          this.allActiveSessions()
+        );
         this.pushState();
         return true;
       }
@@ -2011,8 +3475,28 @@ export class SearchWindow {
         this.services.extensions.setPinned(String(payload.id), Boolean(payload.pinned));
         this.pushState();
         return true;
+      case 'ext:open': {
+        const extId = String(payload.id ?? '');
+        const extInfo = this.services.extensions.list().find((e) => e.id === extId);
+        if (!extInfo) return false;
+        const ses = session.fromPartition(this.activeTab?.partition ?? `persist:profile-${this.currentProfileId}`);
+        const api = (ses as unknown as { extensions?: { getAllExtensions: () => Array<{ name: string; path: string; url?: string; manifest?: Record<string, unknown> }> } }).extensions;
+        const loaded = api?.getAllExtensions?.().find((e) => e.path === extInfo.path || e.name === extInfo.name);
+        const manifest = loaded?.manifest ?? {};
+        const action = (manifest.action ?? manifest.browser_action) as { default_popup?: string } | undefined;
+        const options = (manifest.options_ui as { page?: string } | undefined)?.page ?? (manifest.options_page as string | undefined);
+        const rel = action?.default_popup || options;
+        if (loaded?.url && rel) {
+          const targetUrl = new URL(rel, loaded.url).toString();
+          this.openUrl(targetUrl, { foreground: true });
+        } else {
+          this.openUrl('search://settings', { foreground: true });
+        }
+        return true;
+      }
       case 'ext:remove':
-        await this.services.extensions.remove(String(payload.id), [session.defaultSession]);
+        await this.services.extensions.remove(String(payload.id), this.allActiveSessions());
+        this.showToast({ title: 'Extension removed', variant: 'info' });
         this.pushState();
         return true;
 
@@ -2049,14 +3533,22 @@ export class SearchWindow {
         return true;
       case 'page:copyCleanLink':
         if (this.activeTab) {
+          const rawUrl = this.activeTab.view?.webContents.getURL() || this.activeTab.snapshot.url;
+          if (!rawUrl || rawUrl === 'about:blank') {
+            this.showToast({ title: 'Nothing to copy', description: 'This tab has no page URL yet.', variant: 'info' });
+            return true;
+          }
           try {
-            const u = new URL(this.activeTab.snapshot.url);
+            const u = new URL(rawUrl);
             for (const k of Array.from(u.searchParams.keys())) {
-              if (/^(utm_|fbclid|gclid|mc_|igshid|_hs|ref$)/i.test(k)) u.searchParams.delete(k);
+              if (/^(utm_|fbclid|gclid|dclid|mc_|igshid|_hs|ref$)/i.test(k)) u.searchParams.delete(k);
             }
-            clipboard.writeText(u.toString());
+            const cleaned = u.toString();
+            clipboard.writeText(cleaned);
+            this.showToast({ title: 'Clean link copied', description: cleaned, variant: 'success' });
           } catch {
-            clipboard.writeText(this.activeTab.snapshot.url);
+            clipboard.writeText(rawUrl);
+            this.showToast({ title: 'URL copied to clipboard', description: rawUrl, variant: 'success' });
           }
         }
         return true;

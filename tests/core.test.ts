@@ -4,23 +4,33 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  DDG_BANGS,
   editableAddress,
   matchExactCommand,
   parseInternalPage,
   prettyHost,
+  registrableDomain,
+  resolveSiteShortcut,
   resolveUrlInput,
   securityKind,
 } from '../src/main/address';
+import { normalizeSplitSizes } from '../src/shared/splits';
 import { BookmarksStore } from '../src/main/bookmarks';
 import { Curtain } from '../src/main/curtain';
+import { Dusk } from '../src/main/dusk';
 import { buildSearchUrl, isValidEngineTemplate, normalizeTemplate } from '../src/main/engine';
 import { ExtensionsManager } from '../src/main/extensions';
 import { HistoryStore } from '../src/main/history';
+import { BrowserLogger } from '../src/main/logger';
+import { PerfTracker } from '../src/main/perf';
 import { SessionStore } from '../src/main/session';
 import { Shield } from '../src/main/shield';
 import { FIRST_SPACE_ID, SpacesAndProfiles } from '../src/main/spaces';
 import { Store } from '../src/main/store';
 import { SecretBackend, Vault } from '../src/main/vault';
+import { defaultPrefs } from '../src/main/prefs';
+import { DEFAULT_UI_THEME_ID, UI_THEMES, getThemeDefinition } from '../src/shared/themes';
+import { effectiveCombo, formatCombo, matchesCombo, SHORTCUT_COMMANDS } from '../src/shared/shortcuts';
 
 function tempStore(): Store {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-linux-test-'));
@@ -143,4 +153,236 @@ test('Extensions ID parsing and CRX3 container parsing', () => {
   const crx = Buffer.concat([header, fakeZip]);
   const parsed = ExtensionsManager.extractZipFromCrx3(crx);
   assert.equal(parsed.zip.toString('utf8'), fakeZip.toString('utf8'));
+});
+
+test('Shortcuts catalog uses Zen defaults, overrides, and parses combos accurately', () => {
+  assert.ok(SHORTCUT_COMMANDS.length >= 30);
+  const prefs = { ...defaultPrefs(true), shortcuts: {} as Record<string, string | null> };
+  assert.equal(effectiveCombo('view.fold', prefs), 'Ctrl+B');
+  assert.equal(effectiveCombo('tabs.copyAddress', prefs), 'Ctrl+Shift+C');
+  assert.equal(effectiveCombo('view.floatingSidebar', prefs), 'Ctrl+Shift+E');
+  assert.equal(effectiveCombo('file.editAddressFloating', prefs), 'Alt+E');
+  assert.equal(effectiveCombo('spaces.previousAlt', prefs), 'Alt+A');
+  assert.equal(effectiveCombo('spaces.nextAlt', prefs), 'Alt+S');
+  assert.equal(effectiveCombo('view.fullscreen', prefs), 'F11');
+
+  assert.equal(
+    matchesCombo({ key: 'e', code: 'KeyE', control: false, shift: false, alt: true, meta: false }, 'Alt+E'),
+    true
+  );
+  assert.equal(
+    matchesCombo({ key: 'a', code: 'KeyA', control: false, shift: false, alt: true, meta: false }, 'Alt+A'),
+    true
+  );
+  assert.equal(
+    matchesCombo({ key: 's', code: 'KeyS', control: false, shift: false, alt: true, meta: false }, 'Alt+S'),
+    true
+  );
+  assert.equal(effectiveCombo('tabs.back', prefs), 'Alt+Left');
+  assert.equal(effectiveCombo('tabs.forward', prefs), 'Alt+Right');
+  assert.equal(
+    matchesCombo({ key: 'ArrowLeft', code: 'ArrowLeft', control: false, shift: false, alt: true, meta: false }, 'Alt+Left'),
+    true
+  );
+  assert.equal(
+    matchesCombo({ key: 'ArrowRight', code: 'ArrowRight', control: false, shift: false, alt: true, meta: false }, 'Alt+Right'),
+    true
+  );
+
+  assert.equal(
+    matchesCombo({ key: 'c', code: 'KeyC', control: true, shift: true, alt: false, meta: false }, 'Ctrl+Shift+C'),
+    true
+  );
+  assert.equal(
+    matchesCombo({ key: 'c', code: 'KeyC', control: true, shift: false, alt: false, meta: false }, 'Ctrl+Shift+C'),
+    false
+  );
+  assert.equal(
+    formatCombo({ key: 'b', code: 'KeyB', control: true, shift: false, alt: false, meta: false }),
+    'Ctrl+B'
+  );
+
+  const customPrefs = { ...defaultPrefs(true), shortcuts: { 'view.fold': 'Ctrl+Alt+B', 'view.reader': null } };
+  assert.equal(effectiveCombo('view.fold', customPrefs), 'Ctrl+Alt+B');
+  assert.equal(effectiveCombo('view.reader', customPrefs), null);
+});
+
+test('UI theme catalog has 5+ themes defaulting to github with complete light/dark tokens', () => {
+  assert.equal(DEFAULT_UI_THEME_ID, 'github');
+  assert.equal(defaultPrefs(false).uiTheme, 'github');
+  assert.ok(UI_THEMES.length >= 5);
+  assert.equal(UI_THEMES[0].id, 'github');
+  for (const t of UI_THEMES) {
+    assert.ok(t.light.sidebarBg && t.light.ground && t.light.accent && t.light.newTabGradient);
+    assert.ok(t.dark.sidebarBg && t.dark.ground && t.dark.accent && t.dark.newTabGradient);
+  }
+  assert.equal(getThemeDefinition('nonexistent').id, 'github');
+  assert.equal(getThemeDefinition('ocean-slate').id, 'ocean-slate');
+});
+
+test('Shield strips tracking click IDs and protects YouTube from ads while keeping ad_status', () => {
+  assert.equal(
+    Shield.stripClickTrackingParams('https://example.com/post?id=42&fbclid=abc123&msclkid=xyz'),
+    'https://example.com/post?id=42'
+  );
+  assert.equal(Shield.stripClickTrackingParams('https://example.com/clean?page=2'), null);
+
+  const store = tempStore();
+  const shield = new Shield(store);
+  assert.equal(shield.shouldBlockRequest('https://www.youtube.com/pagead/viewthroughconversion', 'https://www.youtube.com/'), true);
+  assert.equal(shield.shouldBlockRequest('https://imasdk.googleapis.com/js/sdkloader/ima3.js', 'https://www.youtube.com/'), true);
+  assert.equal(shield.shouldBlockRequest('https://static.doubleclick.net/instream/ad_status.js', 'https://www.youtube.com/'), false);
+  assert.equal(shield.shouldBlockRequest('https://bat.bing.com/bat.js', 'https://example.org/'), true);
+  assert.equal(shield.shouldBlockRequest('https://px.ads.linkedin.com/collect/', 'https://example.org/'), true);
+  assert.equal(shield.shouldBlockRequest('https://popads.net/pop.js', 'https://example.org/'), true);
+  assert.equal(
+    Shield.stripClickTrackingParams('https://example.org/?a=1&ttclid=x&mkt_tok=y'),
+    'https://example.org/?a=1'
+  );
+  assert.match(Shield.youtubeScrubberScript(), /adPlacements/);
+  assert.match(Shield.youtubeSkipperScript(), /playbackRate\s*=\s*16/);
+});
+
+test('BrowserLogger writes session banner, errors, and crash entries to tmp file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-log-test-'));
+  const logFile = path.join(dir, 'search-browser.log');
+  const log = new BrowserLogger(logFile);
+  log.info('window', 'created test window');
+  log.error('ipc', 'boom', new Error('test error'));
+  log.crash('renderer', 'render-process-gone', { reason: 'crashed' });
+  const text = fs.readFileSync(logFile, 'utf8');
+  assert.match(text, /Search session start/);
+  assert.match(text, /\[INFO\] \[window\] created test window/);
+  assert.match(text, /\[ERROR\] \[ipc\] boom Error: test error/);
+  assert.match(text, /\[CRASH\] \[renderer\] render-process-gone/);
+});
+
+test('Site @shortcuts and Dusk mode styles work as expected', () => {
+  assert.equal(resolveSiteShortcut('@gh electron')?.url, 'https://github.com/search?q=electron');
+  assert.equal(resolveSiteShortcut('@mdn flex')?.url, 'https://developer.mozilla.org/en-US/search?q=flex');
+  assert.equal(resolveSiteShortcut('plain words'), null);
+  assert.match(Dusk.script(true, 'colours'), /contrast\(0\.92\)/);
+  assert.match(Dusk.script(true, 'filter'), /invert\(0\.92\)/);
+});
+
+test('PerfTracker records startup marks and collects resource metrics', () => {
+  const perf = new PerfTracker();
+  perf.mark('boot');
+  const snap = perf.collect(undefined, { total: 4, awake: 2, sleeping: 2 });
+  assert.ok(snap.marksMs.boot >= 0);
+  assert.ok(snap.totalWorkingSetMB > 0);
+  assert.equal(snap.tabs?.total, 4);
+  assert.equal(snap.tabs?.sleeping, 2);
+});
+
+test('Registrable domain handles public suffixes, IPs, and subdomain matching', () => {
+  assert.equal(registrableDomain('app.example.co.uk'), 'example.co.uk');
+  assert.equal(registrableDomain('auth.bbc.co.uk'), 'bbc.co.uk');
+  assert.equal(registrableDomain('user.github.io'), 'user.github.io');
+  assert.equal(registrableDomain('192.168.1.10'), '192.168.1.10');
+  assert.equal(registrableDomain('localhost'), 'localhost');
+
+  const store = tempStore();
+  const vault = new Vault(store, {
+    isEncryptionAvailable: () => false,
+    encryptString: (s) => Buffer.from(s),
+    decryptString: (b) => b.toString('utf8'),
+  });
+  vault.save('login.foo.co.uk', 'alice', 'pw1');
+  vault.save('login.bar.co.uk', 'bob', 'pw2');
+  const matches = vault.matching('app.foo.co.uk');
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].user, 'alice');
+});
+
+test('Split normalization clamps to min and sums to 1.0, and Zoom Ctrl+Shift+= matches Ctrl+=', () => {
+  const s1 = normalizeSplitSizes([0.02, 0.98], 0.15);
+  assert.ok(Math.abs(s1[0] - 0.15) < 1e-9);
+  assert.ok(Math.abs(s1[1] - 0.85) < 1e-9);
+  assert.ok(Math.abs(s1.reduce((a, b) => a + b, 0) - 1) < 1e-9);
+
+  const s2 = normalizeSplitSizes([0.05, 0.05, 0.9], 0.15);
+  assert.ok(s2.every((v) => v >= 0.15 - 1e-9));
+  assert.ok(Math.abs(s2.reduce((a, b) => a + b, 0) - 1) < 1e-9);
+
+  assert.equal(
+    matchesCombo({ key: '+', code: 'Equal', control: true, shift: true, alt: false, meta: false }, 'Ctrl+='),
+    true
+  );
+  assert.equal(normalizeTemplate('example.com/search?q={search}'), 'https://example.com/search?q=%s');
+});
+
+test('Shield respects keepsSignIns for cross-site third-party cookie stripping', () => {
+  const store = tempStore();
+  const shield = new Shield(store);
+  // Default keepsSignIns = true -> does not strip
+  assert.equal(
+    shield.shouldStripThirdPartyCookies('https://cdn.other.com/embed.js', 'https://app.example.co.uk/'),
+    false
+  );
+  shield.keepsSignIns = false;
+  assert.equal(
+    shield.shouldStripThirdPartyCookies('https://cdn.other.com/embed.js', 'https://app.example.co.uk/'),
+    true
+  );
+  // Same registrable site allowed even when keepsSignIns is false
+  assert.equal(
+    shield.shouldStripThirdPartyCookies('https://api.example.co.uk/auth', 'https://app.example.co.uk/'),
+    false
+  );
+  shield.setPaused('app.example.co.uk', true);
+  assert.equal(
+    shield.shouldStripThirdPartyCookies('https://cdn.other.com/embed.js', 'https://app.example.co.uk/'),
+    false
+  );
+});
+
+test('DDG_BANGS includes 50+ bangs and resolves !bang, trailing !bang, standalone !bang, and @shortcut', () => {
+  assert.ok(Object.keys(DDG_BANGS).length >= 50);
+
+  const g = resolveSiteShortcut('!g electron linux');
+  assert.ok(g);
+  assert.equal(g.bang, '!g');
+  assert.equal(g.url, 'https://www.google.com/search?q=electron%20linux');
+
+  const yt = resolveSiteShortcut('!yt rust async tutorial');
+  assert.ok(yt);
+  assert.equal(yt.url, 'https://www.youtube.com/results?search_query=rust%20async%20tutorial');
+
+  const w = resolveSiteShortcut('!w alan turing');
+  assert.ok(w);
+  assert.equal(w.url, 'https://en.wikipedia.org/w/index.php?search=alan%20turing');
+
+  const gh = resolveSiteShortcut('!gh playwright');
+  assert.ok(gh);
+  assert.equal(gh.url, 'https://github.com/search?q=playwright');
+
+  const so = resolveSiteShortcut('!so node test runner');
+  assert.ok(so);
+  assert.equal(so.url, 'https://stackoverflow.com/search?q=node%20test%20runner');
+
+  const amz = resolveSiteShortcut('!amz mechanical keyboard');
+  assert.ok(amz);
+  assert.equal(amz.url, 'https://www.amazon.com/s?k=mechanical%20keyboard');
+
+  const maps = resolveSiteShortcut('!maps berlin');
+  assert.ok(maps);
+  assert.equal(maps.url, 'https://www.google.com/maps/search/berlin');
+
+  // Trailing bang syntax
+  const trailing = resolveSiteShortcut('zen browser !yt');
+  assert.ok(trailing);
+  assert.equal(trailing.bang, '!yt');
+  assert.equal(trailing.url, 'https://www.youtube.com/results?search_query=zen%20browser');
+
+  // Standalone bang -> opens site home
+  const standalone = resolveSiteShortcut('!gh');
+  assert.ok(standalone);
+  assert.equal(standalone.bang, '!gh');
+  assert.equal(standalone.url, 'https://github.com/');
+
+  // Legacy @shortcut syntax
+  const legacy = resolveSiteShortcut('@gh electron');
+  assert.ok(legacy);
+  assert.equal(legacy.url, 'https://github.com/search?q=electron');
 });

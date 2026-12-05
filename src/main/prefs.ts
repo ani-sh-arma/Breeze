@@ -1,63 +1,137 @@
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_UI_THEME_ID } from '../shared/themes';
 import { Prefs } from '../shared/types';
 import { Store } from './store';
 
 export function defaultPrefs(testing: boolean): Prefs {
   const downloadsDir = path.join(os.homedir(), 'Downloads');
   return {
+    // General
+    webmail: 'none',
+    confirmQuit: false,
+    downloadsDir,
+    downloadsAsk: false,
+    downloadsAlwaysButton: false,
+    downloadsOpening: 'popover',
+
+    // Appearance & Window
     look: 'system',
-    sidebar: !testing,
-    sidePosition: 'left',
-    columnWidth: 236,
-    compactStrip: false,
-    folded: false,
-    narrowStrip: false,
-    iconColumn: false,
-    doorsUp: false,
-    toolbar: false,
-    addressLine: false,
-    glyph: 'icons',
-    roomyTabs: false,
-    usesSpaces: false,
-    showsSpaceButtons: false,
-    usesTabGroups: false,
-    splitView: true,
-    splitControls: false,
-    bookmarksBar: false,
-    bookmarksBarNewTabOnly: false,
-    bookmarksBarIconsOnly: false,
-    engine: 'google',
-    customEngine: '',
-    customSuggest: '',
-    engineSuggest: false,
-    searchOnType: true,
-    addressCommands: true,
-    fieldHidesPage: false,
-    fieldHigh: false,
-    returnTakesTopSuggestion: false,
-    newTabPlace: 'next',
-    tabLife: 0,
-    freshWindow: false,
-    keepWindowOnLastClose: false,
-    switchToPreviousOnClose: false,
-    shieldEnabled: true,
-    httpsFirst: true,
-    keepsSignIns: false,
+    uiTheme: DEFAULT_UI_THEME_ID,
     duskEnabled: false,
     duskMode: 'colours',
-    videosWaitForClick: false,
-    backspaceGoesBack: false,
+    sidebar: !testing,
+    sidePosition: 'left',
+    columnWidth: 248,
+    iconColumn: false,
+    sidebarAutoHide: false,
+    sidebarFloatingAnimate: true,
+    folded: false,
+    foldMakesIcons: false,
+    foldLoadingLine: true,
+    showWindowControls: true,
+    useSystemTitlebar: false,
+    cardEdge: true,
+    keepCardInFullScreen: false,
+    compactStrip: false,
+    navigationLeft: false,
+    doorsUp: false,
+    addressLine: true,
+    addressPlace: 'sidebar',
+    fadeScrollbars: false,
+    roomyTabs: false,
+    highContrastTabs: false,
+    glyph: 'icons',
+    bookmarksBar: false,
+    bookmarksBarInSidebar: false,
+    bookmarksBarIconsOnly: false,
+    bookmarksBarNewTabOnly: false,
+    reduceAnimations: false,
+    animateDownloads: false,
+
+    // Themes
     homeTheme: 'off',
     homeColor: '#f5f5f4',
     homeGradient: ['#e0ecff', '#f3e8ff'],
     homeImagePath: null,
     homeTiles: false,
-    downloadsDir,
-    downloadsOpening: 'popover',
-    cardEdge: true,
+
+    // Tabs
+    newTabPlace: 'next',
+    keepWindowOnLastClose: false,
+    switchToPreviousOnClose: false,
+    lazyBackgroundTabs: true,
+    sleepPace: 'normal',
+    dimSleepingTabs: false,
+    tabLife: 0,
+    showTabNumbers: true,
+    showAddressOnActiveTab: true,
+    clickTabKeepsName: false,
+    clickTabRenames: false,
+    splitView: true,
+    splitControls: true,
+    switcherLeavesOutPins: false,
+    switcherBehindFirst: false,
+
+    // Browsing
+    engine: 'google',
+    customEngine: '',
+    customSuggest: '',
+    shiftEngine: 'none',
+    searchOnType: true,
+    engineSuggest: false,
+    returnTakesTopSuggestion: false,
+    siteShortcuts: true,
+    peekChoice: 'shift',
+    peekStaysWithTab: false,
+    altClickSplits: false,
+    videosWaitForClick: false,
+    videoKeys: true,
+    readerFollowsLook: true,
+    defaultZoom: 1,
+    fullscreenEscapeTwice: false,
+    copyCapturesOnly: false,
+
+    // Spaces & Pins
+    usesSpaces: false,
+    showsSpaceButtons: false,
+    spacesOnCommand: false,
+    usesTabGroups: true,
+    pinsGoHome: true,
+    pinsPeek: false,
+    pinLinksOpenTabs: false,
+    addressCommands: true,
+    fieldHidesPage: false,
+    fieldHigh: false,
+    freshWindow: false,
     keepAwakeHosts: [],
+
+    // Passwords
+    passwordsSave: true,
+    passwordsFill: true,
+    neverSaveHosts: [],
+
+    // Privacy
+    shieldEnabled: true,
+    // Search's "Prevent cross-site tracking" is off by default (keepsSignIns
+    // true): sign-ins must survive redirects. Turning it on opts into the
+    // stricter third-party cookie handling.
+    keepsSignIns: true,
+    stripClickIds: true,
+    sendGpc: true,
+    httpsFirst: true,
+    notificationsAsk: true,
+
+    // Keyboard & Mouse
+    backspaceGoesBack: false,
+    autoscroll: false,
+    smoothWheel: true,
     shortcuts: {},
+
+    // Developer / About
+    developerModeLocal: false,
+    benchEnabled: false,
+    showUpdateNotice: true,
   };
 }
 
@@ -67,7 +141,11 @@ export class PrefsStore {
   constructor(private readonly store: Store) {
     const defaults = defaultPrefs(store.testing);
     const saved = store.readJson<Partial<Prefs>>('prefs.json', {});
-    this.prefs = { ...defaults, ...saved };
+    this.prefs = {
+      ...defaults,
+      ...saved,
+      shortcuts: { ...defaults.shortcuts, ...(saved.shortcuts ?? {}) },
+    };
   }
 
   get current(): Prefs {

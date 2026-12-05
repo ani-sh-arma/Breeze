@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { KeptLogin } from '../shared/types';
+import { registrableDomain } from './address';
 import { Store } from './store';
 
 interface StoredLoginRecord {
@@ -50,10 +51,7 @@ export class Vault {
   }
 
   static registrable(host: string): string {
-    const clean = host.toLowerCase().replace(/^www\./, '');
-    const parts = clean.split('.');
-    if (parts.length <= 2) return clean;
-    return parts.slice(-2).join('.');
+    return registrableDomain(host);
   }
 
   matching(host: string, wide = true): KeptLogin[] {

@@ -1,10 +1,17 @@
+import type { ThemeTokens } from './themes';
+
 export type Look = 'light' | 'dark' | 'system';
 export type Glyph = 'letters' | 'icons';
 export type SidebarPosition = 'left' | 'right';
+export type TabsLayout = 'top' | 'left' | 'right' | 'icons';
+export type SleepPace = 'never' | 'later' | 'normal' | 'sooner';
 export type TabLifeHours = 0 | 12 | 24 | 168 | 720;
 export type NewTabPlace = 'next' | 'top' | 'end';
 export type DownloadsOpening = 'tab' | 'popover' | 'panel';
 export type HomeThemeKind = 'off' | 'solid' | 'gradient' | 'custom';
+export type WebmailChoice = 'none' | 'gmail' | 'outlook' | 'fastmail' | 'proton';
+export type PeekChoice = 'off' | 'shift' | 'altShift';
+export type AddressPlace = 'sidebar' | 'top';
 
 export type SearchEngineId =
   | 'google'
@@ -33,73 +40,143 @@ export interface InternalPage {
 }
 
 export interface Prefs {
+  // General
+  webmail: WebmailChoice;
+  confirmQuit: boolean;
+  downloadsDir: string;
+  downloadsAsk: boolean;
+  downloadsAlwaysButton: boolean;
+  downloadsOpening: DownloadsOpening;
+
+  // Appearance & Window
   look: Look;
+  uiTheme: string;
+  duskEnabled: boolean;
+  duskMode: 'colours' | 'filter';
   sidebar: boolean;
   sidePosition: SidebarPosition;
   columnWidth: number;
-  compactStrip: boolean;
-  folded: boolean;
-  narrowStrip: boolean;
   iconColumn: boolean;
+  sidebarAutoHide: boolean; // Floating sidebar: hidden until pointer reaches edge
+  sidebarFloatingAnimate: boolean; // Animate floating sidebar slide vs snap instantly
+  folded: boolean; // Manually toggled hidden via Ctrl+B
+  foldMakesIcons: boolean;
+  foldLoadingLine: boolean;
+  showWindowControls: boolean; // Linux system min/max/close buttons
+  useSystemTitlebar: boolean; // Native OS window decorations (requires restart)
+  cardEdge: boolean;
+  keepCardInFullScreen: boolean;
+  compactStrip: boolean;
+  navigationLeft: boolean;
   doorsUp: boolean;
-  toolbar: boolean;
   addressLine: boolean;
-  glyph: Glyph;
+  addressPlace: AddressPlace;
+  fadeScrollbars: boolean;
   roomyTabs: boolean;
-  usesSpaces: boolean;
-  showsSpaceButtons: boolean;
-  usesTabGroups: boolean;
-  splitView: boolean;
-  splitControls: boolean;
+  highContrastTabs: boolean;
+  glyph: Glyph;
   bookmarksBar: boolean;
-  bookmarksBarNewTabOnly: boolean;
+  bookmarksBarInSidebar: boolean;
   bookmarksBarIconsOnly: boolean;
-  engine: SearchEngineId;
-  customEngine: string;
-  customSuggest: string;
-  engineSuggest: boolean;
-  searchOnType: boolean;
-  addressCommands: boolean;
-  fieldHidesPage: boolean;
-  fieldHigh: boolean;
-  returnTakesTopSuggestion: boolean;
-  newTabPlace: NewTabPlace;
-  tabLife: TabLifeHours;
-  freshWindow: boolean;
-  keepWindowOnLastClose: boolean;
-  switchToPreviousOnClose: boolean;
-  shieldEnabled: boolean;
-  httpsFirst: boolean;
-  keepsSignIns: boolean;
-  duskEnabled: boolean;
-  duskMode: 'colours' | 'filter';
-  videosWaitForClick: boolean;
-  backspaceGoesBack: boolean;
+  bookmarksBarNewTabOnly: boolean;
+  reduceAnimations: boolean;
+  animateDownloads: boolean;
+
+  // Themes
   homeTheme: HomeThemeKind;
   homeColor: string;
   homeGradient: [string, string];
   homeImagePath: string | null;
   homeTiles: boolean;
-  downloadsDir: string;
-  downloadsOpening: DownloadsOpening;
-  cardEdge: boolean;
+
+  // Tabs
+  newTabPlace: NewTabPlace;
+  keepWindowOnLastClose: boolean;
+  switchToPreviousOnClose: boolean;
+  lazyBackgroundTabs: boolean;
+  sleepPace: SleepPace;
+  dimSleepingTabs: boolean;
+  tabLife: TabLifeHours;
+  showTabNumbers: boolean;
+  showAddressOnActiveTab: boolean;
+  clickTabKeepsName: boolean;
+  clickTabRenames: boolean;
+  splitView: boolean;
+  splitControls: boolean;
+  switcherLeavesOutPins: boolean;
+  switcherBehindFirst: boolean;
+
+  // Browsing
+  engine: SearchEngineId;
+  customEngine: string;
+  customSuggest: string;
+  shiftEngine: SearchEngineId | 'none';
+  searchOnType: boolean;
+  engineSuggest: boolean;
+  returnTakesTopSuggestion: boolean;
+  siteShortcuts: boolean;
+  peekChoice: PeekChoice;
+  peekStaysWithTab: boolean;
+  altClickSplits: boolean;
+  videosWaitForClick: boolean;
+  videoKeys: boolean;
+  readerFollowsLook: boolean;
+  defaultZoom: number;
+  fullscreenEscapeTwice: boolean;
+  copyCapturesOnly: boolean;
+
+  // Spaces & Pins
+  usesSpaces: boolean;
+  showsSpaceButtons: boolean;
+  spacesOnCommand: boolean;
+  usesTabGroups: boolean;
+  pinsGoHome: boolean;
+  pinsPeek: boolean;
+  pinLinksOpenTabs: boolean;
+  addressCommands: boolean;
+  fieldHidesPage: boolean;
+  fieldHigh: boolean;
+  freshWindow: boolean;
   keepAwakeHosts: string[];
-  /** Custom shortcut overrides keyed by command id, e.g. 'file.newTab' -> 'Ctrl+T' */
-  shortcuts: Record<string, string>;
+
+  // Passwords
+  passwordsSave: boolean;
+  passwordsFill: boolean;
+  neverSaveHosts: string[];
+
+  // Privacy
+  shieldEnabled: boolean;
+  keepsSignIns: boolean;
+  stripClickIds: boolean;
+  sendGpc: boolean;
+  httpsFirst: boolean;
+  notificationsAsk: boolean;
+
+  // Keyboard & Mouse
+  backspaceGoesBack: boolean;
+  autoscroll: boolean;
+  smoothWheel: boolean;
+  /** Custom shortcut overrides keyed by command id, e.g. 'file.newTab' -> 'Ctrl+T', null = unbound */
+  shortcuts: Record<string, string | null>;
+
+  // Developer / About
+  developerModeLocal: boolean;
+  benchEnabled: boolean;
+  showUpdateNotice: boolean;
 }
 
 export interface TabGroup {
   id: string;
   name: string;
-  color: number; // 0..5
+  color: number;
   collapsed: boolean;
 }
 
 export interface TabSplit {
   id: string;
-  tabs: string[]; // 2..4 tab IDs
+  tabs: string[];
   axis: 'horizontal' | 'vertical';
-  sizes: number[]; // fractions summing to 1
+  sizes: number[];
   focused: string;
 }
 
@@ -166,7 +243,7 @@ export interface HistoryVisit {
   key: string;
   title: string;
   count: number;
-  last: number; // epoch ms
+  last: number;
 }
 
 export interface KeepDownload {
@@ -244,9 +321,25 @@ export interface PeekState {
   loading: boolean;
 }
 
+export interface PendingPasswordSave {
+  host: string;
+  user: string;
+  password: string;
+  clear: boolean;
+}
+
+export interface BrowserToast {
+  id: string;
+  title: string;
+  description?: string;
+  variant: 'default' | 'success' | 'info' | 'warning' | 'error';
+}
+
 export interface BrowserStatePayload {
   windowId: number;
+  isPrivate: boolean;
   isFullscreen: boolean;
+  isMaximized: boolean;
   effectiveDark: boolean;
   prefs: Prefs;
   spaces: Space[];
@@ -268,6 +361,11 @@ export interface BrowserStatePayload {
   vaultLogins: KeptLogin[];
   omniboxOpen: boolean;
   omniboxOverPage: boolean;
+  floatingSidebarOpen: boolean;
+  siteCardOpen: boolean;
+  switcherOpen: boolean;
+  switcherTabIds: string[];
+  switcherIndex: number;
   find: FindState;
   peek: PeekState | null;
   sidePanelUrl: string | null;
@@ -275,6 +373,11 @@ export interface BrowserStatePayload {
   hidingMode: boolean;
   canReopenCount: number;
   archivedTabs: Array<{ url: string; title: string; archivedAt: number }>;
+  pendingPasswordSave: PendingPasswordSave | null;
+  toastMessage: string | null;
+  toasts: BrowserToast[];
+  themeTokens: ThemeTokens;
+  logFilePath: string;
   platformInfo: {
     os: string;
     distro: string;
