@@ -271,6 +271,7 @@ function formatKeyEventCombo(e: KeyboardEvent): string | null {
 function syncOverlayPresence(): void {
   if (APP_MODE !== 'overlay' || !state) return;
   const s = state;
+  const hasToast = Boolean((s.toasts && s.toasts.length > 0) || s.toastMessage);
   const hasModal =
     (s.omniboxOpen && s.omniboxOverPage) ||
     s.siteCardOpen ||
@@ -280,12 +281,10 @@ function syncOverlayPresence(): void {
     Boolean(renameTabId) ||
     s.switcherOpen ||
     Boolean(s.peek) ||
+    Boolean(s.pendingPasskeyPrompt) ||
     s.hidingMode;
 
   let nextKey = 'none';
-  if (s.toasts && s.toasts.length > 0) {
-    nextKey = `${nextKey}+toast:${s.toasts.length}`;
-  }
   if (s.hidingMode) {
     nextKey = 'hiding';
     if (nextKey !== lastOverlayKey) {
@@ -300,24 +299,24 @@ function syncOverlayPresence(): void {
       void window.searchUI.setOverlayActive(true, focusOverlay, 'modal');
     }
   } else if (s.floatingSidebarOpen) {
-    nextKey = 'floating';
+    nextKey = `floating:${hasToast ? 1 : 0}`;
     if (nextKey !== lastOverlayKey) {
       lastOverlayKey = nextKey;
       void window.searchUI.setOverlayActive(true, false, 'floating');
     }
   } else if (s.find.active) {
-    nextKey = 'find';
+    nextKey = `find:${hasToast ? 1 : 0}`;
     if (nextKey !== lastOverlayKey) {
       lastOverlayKey = nextKey;
       void window.searchUI.setOverlayActive(true, true, 'find');
     }
   } else if (s.pendingPasswordSave) {
-    nextKey = 'password';
+    nextKey = `password:${hasToast ? 1 : 0}`;
     if (nextKey !== lastOverlayKey) {
       lastOverlayKey = nextKey;
       void window.searchUI.setOverlayActive(true, false, 'password');
     }
-  } else if ((s.toasts && s.toasts.length > 0) || s.toastMessage) {
+  } else if (hasToast) {
     nextKey = 'toast';
     if (nextKey !== lastOverlayKey) {
       lastOverlayKey = nextKey;
@@ -352,17 +351,23 @@ function linuxWindowControlsHtml(s: BrowserStatePayload): string {
   `;
 }
 
-function renderTabVisual(t: TabSnapshot, index: number, s: BrowserStatePayload, showTitle: boolean): string {
+function renderTabVisual(
+  t: TabSnapshot,
+  index: number,
+  s: BrowserStatePayload,
+  showTitle: boolean,
+  allowTabNumber = true
+): string {
   const badge = t.shy
     ? '<span class="tab-badge">Shy</span>'
     : t.audible
       ? '<span class="tab-badge">♪</span>'
       : t.muted
         ? '<span class="tab-badge">Muted</span>'
-        : !t.pin && s.prefs.showTabNumbers && index < 9
+        : allowTabNumber && !t.pin && s.prefs.showTabNumbers && index < 9
           ? `<span class="tab-badge">${index + 1}</span>`
           : '';
-  const letter = (t.name || t.title || t.url || 'S').replace(/^https?:\/\//, '').charAt(0).toUpperCase() || 'S';
+  const letter = (t.name || t.title || t.url || 'B').replace(/^https?:\/\//, '').charAt(0).toUpperCase() || 'B';
   const icon =
     t.favicon && s.prefs.glyph === 'icons'
       ? `<img class="tab-fav" src="${esc(t.favicon)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span class="tab-monogram" style="display:none">${esc(letter)}</span>`
@@ -435,7 +440,7 @@ function renderSidebarContent(s: BrowserStatePayload, cur: TabSnapshot | null, i
 
   const renderRow = (t: TabSnapshot, idx: number, inGroup = false, kind: 'pin' | 'regular' = 'regular') => `
     <div class="tab-row ${t.id === s.activeTabId ? 'active' : ''} ${t.shy ? 'shy' : ''} ${t.sleeping ? 'sleeping' : ''} ${inGroup ? 'in-group' : ''} ${kind === 'pin' ? 'pinned-row' : ''}" data-tab-id="${esc(t.id)}" data-list-kind="${kind}">
-      ${renderTabVisual(t, idx, s, !iconOnly)}
+      ${renderTabVisual(t, idx, s, !iconOnly, false)}
       ${!iconOnly && kind === 'pin' ? `<span class="tab-pin-badge" title="Pinned Tab">${SVG_ICONS.pin}</span>` : ''}
       ${!iconOnly ? `<button class="tab-close" data-close-tab="${esc(t.id)}" title="Close Tab">×</button>` : ''}
     </div>
@@ -479,7 +484,7 @@ function renderSidebarContent(s: BrowserStatePayload, cur: TabSnapshot | null, i
         ${s.isPrivate ? '<span class="private-badge">Private</span>' : ''}
         <button class="nav-btn ${s.siteCardOpen ? 'active' : ''}" data-action="view:siteCard" title="Site Controls">${SVG_ICONS.info}</button>
         ${!iconOnly ? `<button class="nav-btn" data-action="window:newPrivate" title="New Private Window (Ctrl+Shift+N)">${SVG_ICONS.privateWin}</button>` : ''}
-        ${!iconOnly ? `<button class="nav-btn" data-action="tab:openUrl" data-url="search://settings" title="Settings (Ctrl+,)">${SVG_ICONS.settings}</button>` : ''}
+        ${!iconOnly ? `<button class="nav-btn" data-action="tab:openUrl" data-url="breeze://settings" title="Settings (Ctrl+,)">${SVG_ICONS.settings}</button>` : ''}
         ${!isFloating && s.prefs.sidePosition === 'right' ? linuxWindowControlsHtml(s) : ''}
       </div>
     </div>
@@ -638,7 +643,7 @@ function renderChrome(s: BrowserStatePayload): void {
         ${!p.navigationLeft ? renderNavCluster(s, cur) : ''}
         <button class="nav-btn" data-action="window:newPrivate" title="New Private Window (Ctrl+Shift+N)">🕶</button>
         <button class="nav-btn" data-action="view:siteCard" title="Site Controls">ⓘ</button>
-        <button class="nav-btn" data-action="tab:openUrl" data-url="search://settings" title="Settings">⚙</button>
+        <button class="nav-btn" data-action="tab:openUrl" data-url="breeze://settings" title="Settings">⚙</button>
         ${linuxWindowControlsHtml(s)}
       </header>
     `
@@ -828,7 +833,10 @@ function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, ta
     }
     slot.innerHTML = `
       <div class="blank-stage" style="${bgStyle}">
-        <div class="blank-title">${esc(currentSpace(s)?.name ?? 'Search')}</div>
+        <div class="blank-brand">
+          <img class="blank-logo" src="../assets/breeze-icon.svg" alt="Breeze" />
+          <div class="blank-title">${esc(currentSpace(s)?.name && currentSpace(s)?.name !== 'Personal' ? currentSpace(s).name : 'Breeze')}</div>
+        </div>
         <div class="blank-omnibox">
           <div class="omnibox-shell">
             <span class="zen-url-icon muted">${SVG_ICONS.search}</span>
@@ -876,7 +884,7 @@ function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, ta
 
 function renderStageInto(slot: HTMLElement, s: BrowserStatePayload, cur: TabSnapshot | null): void {
   if (!cur) {
-    slot.innerHTML = `<div class="blank-stage"><div class="blank-title">Search</div></div>`;
+    slot.innerHTML = `<div class="blank-stage"><div class="blank-brand"><img class="blank-logo" src="../assets/breeze-icon.svg" alt="Breeze" /><div class="blank-title">Breeze</div></div></div>`;
     return;
   }
   const activeSplit = s.prefs.splitView ? s.splits.find((sp) => sp.tabs.includes(cur.id)) : undefined;
@@ -1000,9 +1008,9 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
       const overviewRows = [
         customRowHtml(
           'Version & Runtime',
-          `Search ${s.platformInfo.appVersion} · Chromium ${s.platformInfo.chromiumVersion} · Electron ${s.platformInfo.electronVersion} · ${s.platformInfo.distro}`,
-          '<button class="btn" data-open-internal="search://release-notes">Release Notes</button>',
-          { keywords: 'version build runtime linux' }
+          `Breeze ${s.platformInfo.appVersion} · Chromium ${s.platformInfo.chromiumVersion} · Electron ${s.platformInfo.electronVersion} · ${s.platformInfo.distro}`,
+          '<button class="btn" data-open-internal="breeze://release-notes">Release Notes</button>',
+          { keywords: 'version build runtime linux breeze' }
         ),
         customRowHtml(
           'Diagnostic & Crash Log (/tmp)',
@@ -1011,13 +1019,13 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
           { keywords: 'log tmp debug crash exception error file' }
         ),
         customRowHtml(
-          'Vault Keyring Status',
+          'Vault & Passkeys Keyring Status',
           s.platformInfo.safeStorageAvailable ? 'OS Keyring (libsecret) encryption active' : 'Keyring unavailable on headless session',
-          '<button class="btn" data-open-internal="search://passwords">Manage Vault</button>',
-          { keywords: 'keyring security vault' }
+          '<button class="btn" data-open-internal="breeze://passwords">Manage Vault & Passkeys</button>',
+          { keywords: 'keyring security vault passkey' }
         ),
       ];
-      mainBody += filterGroup('Search for Linux', overviewRows, q);
+      mainBody += filterGroup('Breeze for Linux', overviewRows, q);
 
       if (!q || 'performance benchmark resource cpu memory ram lag jank fps'.includes(q) || q.includes('perf') || q.includes('bench') || q.includes('ram') || q.includes('cpu')) {
         const m = livePerf;
@@ -1037,7 +1045,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             <div class="set-row">
               <div>
                 <div class="set-label">Live Resource Probe & Tab Benchmark</div>
-                <div class="set-desc">Measures tab open latency, tab switch speed, UI relayout cost, switcher cadence & memory scaling (${esc(lastBenchSuite?.reportPath ?? m?.reportPath ?? '/tmp/search-perf-report.json')})</div>
+                <div class="set-desc">Measures tab open latency, tab switch speed, UI relayout cost, switcher cadence & memory scaling (${esc(lastBenchSuite?.reportPath ?? m?.reportPath ?? '/tmp/breeze-perf-report.json')})</div>
               </div>
               <div style="display:flex;gap:8px;flex-shrink:0">
                 <button class="btn" id="btn-perf-refresh">Refresh</button>
@@ -1141,7 +1149,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             disabled: p.sidebar,
             reason: 'Applies only in Horizontal Top Strip layout',
           }),
-          toggleHtml('showWindowControls', 'Show Linux Window Controls', 'Minimize, Maximize, and Close buttons inside Search chrome', p.showWindowControls, {
+          toggleHtml('showWindowControls', 'Show Linux Window Controls', 'Minimize, Maximize, and Close buttons inside Breeze chrome', p.showWindowControls, {
             disabled: p.useSystemTitlebar,
             reason: 'System OS Titlebar already provides native buttons',
             keywords: 'minimize maximize close traffic lights linux buttons',
@@ -1245,7 +1253,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             ['icons', 'Website Icons (with monogram fallback)'],
             ['letters', 'Monogram Letters'],
           ]),
-          toggleHtml('showTabNumbers', 'Show Tab Shortcut Numbers (1–9)', '', p.showTabNumbers),
+          toggleHtml('showTabNumbers', 'Show Tab Shortcut Numbers in Top Strip (1–9)', '', p.showTabNumbers),
           toggleHtml('showAddressOnActiveTab', 'Show Domain on Active Tab Row', '', p.showAddressOnActiveTab),
           toggleHtml('roomyTabs', 'Roomy Tab Rows & Pills', 'Taller, easier-to-scan tab rows', p.roomyTabs),
           toggleHtml('highContrastTabs', 'High-Contrast Active Tab Outline', '', p.highContrastTabs),
@@ -1469,14 +1477,14 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
       );
 
       mainBody += filterGroup(
-        'Passwords & Vault',
+        'Passwords, Passkeys & Vault',
         [
           toggleHtml('passwordsSave', 'Offer to Save Passwords on Login Forms', '', p.passwordsSave),
           toggleHtml('passwordsFill', 'Autofill Saved Passwords on Login Focus', '', p.passwordsFill),
           customRowHtml(
-            `Saved Logins (${s.vaultLogins.length}) & Never-Save Hosts (${p.neverSaveHosts.length})`,
-            'View stored credentials, import Chrome CSV, or reset excluded domains',
-            `<div style="display:flex;gap:8px">${p.neverSaveHosts.length ? '<button class="btn" id="btn-clear-neversave">Reset Never-Save</button>' : ''}<button class="btn primary" data-open-internal="search://passwords">Manage Vault</button></div>`
+            `Saved Logins (${s.vaultLogins.length}) & Passkeys (${s.passkeys.length})`,
+            `View stored credentials & passkeys, import Chrome CSV, or reset excluded domains (${p.neverSaveHosts.length} excluded)`,
+            `<div style="display:flex;gap:8px">${p.neverSaveHosts.length ? '<button class="btn" id="btn-clear-neversave">Reset Never-Save</button>' : ''}<button class="btn primary" data-open-internal="breeze://passwords">Manage Vault</button></div>`
           ),
         ],
         q
@@ -1514,7 +1522,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
           customRowHtml(
             'Bookmarks & Browser Import',
             'Bring over bookmarks & CSV passwords from Chromium, Chrome, or Brave',
-            '<button class="btn" data-open-internal="search://import">Import Data…</button>'
+            '<button class="btn" data-open-internal="breeze://import">Import Data…</button>'
           ),
         ],
         q
@@ -1607,7 +1615,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
           customRowHtml(
             'Built-in Managers & Tools',
             '',
-            '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-open-internal="search://bookmarks">Bookmarks</button><button class="btn" data-open-internal="search://history">History</button><button class="btn" data-open-internal="search://archive">Tab Archive</button></div>'
+            '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-open-internal="breeze://bookmarks">Bookmarks</button><button class="btn" data-open-internal="breeze://history">History</button><button class="btn" data-open-internal="breeze://archive">Tab Archive</button></div>'
           ),
         ],
         q
@@ -1877,10 +1885,29 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
   }
 
   if (kind === 'passwords') {
-    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;justify-content:space-between;align-items:center"><h1 class="internal-h1">Passwords</h1><button class="btn" id="pw-import-csv">Import CSV…</button></div><p class="internal-sub">${s.vaultLogins.length} saved logins</p><div class="set-group">${s.vaultLogins
-      .map((v) => `<div class="set-row"><div><div class="set-label">${esc(v.host)}</div><div class="set-desc">${esc(v.user)}</div></div><div><button class="btn" data-copy-pw-host="${esc(v.host)}" data-copy-pw-user="${esc(v.user)}">Copy Password</button> <button class="btn danger" data-rm-pw-host="${esc(v.host)}" data-rm-pw-user="${esc(v.user)}">Remove</button></div></div>`)
-      .join('')}</div></div></div>`;
+    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;justify-content:space-between;align-items:center"><h1 class="internal-h1">Passwords & Passkeys</h1><button class="btn" id="pw-import-csv">Import CSV…</button></div><p class="internal-sub">${s.passkeys.length} saved passkeys · ${s.vaultLogins.length} saved logins</p><div class="section-title">Passkeys (${s.passkeys.length})</div><div class="set-group">${
+      s.passkeys.length
+        ? s.passkeys
+            .map(
+              (pk) => `<div class="set-row"><div><div class="set-label">${esc(pk.rpId)}</div><div class="set-desc">${esc(pk.userDisplayName || pk.userName)}${pk.userName && pk.userDisplayName && pk.userName !== pk.userDisplayName ? ` (${esc(pk.userName)})` : ''} · Created ${new Date(pk.createdAt).toLocaleDateString()}</div></div><button class="btn danger" data-rm-pk="${esc(pk.id)}">Remove</button></div>`
+            )
+            .join('')
+        : '<div class="set-row"><span class="set-desc">No passkeys saved yet. Websites using WebAuthn / Passkeys will prompt to save here.</span></div>'
+    }</div><div class="section-title">Passwords (${s.vaultLogins.length})</div><div class="set-group">${
+      s.vaultLogins.length
+        ? s.vaultLogins
+            .map(
+              (v) => `<div class="set-row"><div><div class="set-label">${esc(v.host)}</div><div class="set-desc">${esc(v.user)}</div></div><div><button class="btn" data-copy-pw-host="${esc(v.host)}" data-copy-pw-user="${esc(v.user)}">Copy Password</button> <button class="btn danger" data-rm-pw-host="${esc(v.host)}" data-rm-pw-user="${esc(v.user)}">Remove</button></div></div>`
+            )
+            .join('')
+        : '<div class="set-row"><span class="set-desc">No saved passwords yet.</span></div>'
+    }</div></div></div>`;
     slot.querySelector('#pw-import-csv')?.addEventListener('click', () => window.searchUI.action('vault:importCsv'));
+    slot.querySelectorAll('[data-rm-pk]').forEach((el) =>
+      el.addEventListener('click', () => {
+        void window.searchUI.action('passkey:remove', { id: (el as HTMLElement).dataset.rmPk });
+      })
+    );
     slot.querySelectorAll('[data-copy-pw-host]').forEach((el) =>
       el.addEventListener('click', async () => {
         const d = (el as HTMLElement).dataset;
@@ -1924,7 +1951,77 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
     return;
   }
 
-  slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><h1 class="internal-h1">Search for Linux</h1><p class="internal-sub">Version ${esc(s.platformInfo.appVersion)} · Ubuntu 26 LTS Chromium Edition</p><div class="set-group"><div class="set-row"><div><div class="set-label">Native Linux Framing & Tab Reorder</div><div class="set-desc">Drag empty chrome space to move windows, drag vertical or horizontal tabs to reorder, hover edge for floating sidebar, customize Zen shortcuts in Settings.</div></div></div></div></div></div>`;
+  slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;align-items:center;gap:14px;margin-bottom:6px"><img src="../assets/breeze-icon.svg" alt="Breeze" style="width:44px;height:44px;border-radius:10px" /><div><h1 class="internal-h1" style="margin:0">Breeze for Linux</h1><p class="internal-sub" style="margin:2px 0 0">Version ${esc(s.platformInfo.appVersion)} · Ubuntu 26 LTS Chromium Edition</p></div></div><div class="set-group"><div class="set-row"><div><div class="set-label">Spaces, Passkeys, OAuth Popups & Per-Tab Navigation Stack</div><div class="set-desc">Switch spaces seamlessly anywhere, manage built-in WebAuthn passkeys & passwords, sign in cleanly with OAuth popups, and navigate multi-step tab history.</div></div></div></div></div></div>`;
+}
+
+function reconcileToastLayer(toastLayer: HTMLElement, s: BrowserStatePayload): void {
+  const toastList = s.toasts?.length
+    ? s.toasts
+    : s.toastMessage
+      ? [{ id: 'legacy', title: s.toastMessage, variant: 'default' as const }]
+      : [];
+  if (toastList.length === 0) {
+    if (toastLayer.childElementCount > 0) toastLayer.innerHTML = '';
+    return;
+  }
+
+  let stack = toastLayer.querySelector('.toast-stack') as HTMLElement | null;
+  if (!stack) {
+    toastLayer.innerHTML = '<div class="toast-stack" role="region" aria-label="Notifications"></div>';
+    stack = toastLayer.querySelector('.toast-stack') as HTMLElement;
+  }
+
+  const wantedIds = new Set(toastList.map((t) => t.id));
+  for (const child of Array.from(stack.children)) {
+    const cid = (child as HTMLElement).dataset.toastId;
+    if (!cid || !wantedIds.has(cid)) child.remove();
+  }
+
+  const iconFor = (v: string) => (v === 'success' ? '✓' : v === 'warning' ? '!' : v === 'error' ? '✕' : '•');
+  for (const t of toastList) {
+    const existing = Array.from(stack.children).find(
+      (c) => (c as HTMLElement).dataset.toastId === t.id
+    ) as HTMLElement | undefined;
+    const variant = t.variant || 'default';
+    if (existing) {
+      existing.className = `toast-card variant-${variant}`;
+      const iconEl = existing.querySelector('.toast-icon');
+      if (iconEl) iconEl.textContent = iconFor(variant);
+      const titleEl = existing.querySelector('.toast-title');
+      if (titleEl && titleEl.textContent !== t.title) titleEl.textContent = t.title;
+      const bodyEl = existing.querySelector('.toast-body');
+      if (bodyEl) {
+        let descEl = bodyEl.querySelector('.toast-desc') as HTMLElement | null;
+        if (t.description) {
+          if (!descEl) {
+            descEl = document.createElement('div');
+            descEl.className = 'toast-desc';
+            bodyEl.appendChild(descEl);
+          }
+          if (descEl.textContent !== t.description) descEl.textContent = t.description;
+        } else if (descEl) {
+          descEl.remove();
+        }
+      }
+      continue;
+    }
+
+    const card = document.createElement('div');
+    card.className = `toast-card variant-${variant}`;
+    card.dataset.toastId = t.id;
+    card.innerHTML = `
+      <span class="toast-icon">${iconFor(variant)}</span>
+      <div class="toast-body">
+        <div class="toast-title">${esc(t.title)}</div>
+        ${t.description ? `<div class="toast-desc">${esc(t.description)}</div>` : ''}
+      </div>
+      <button class="toast-close" data-toast-dismiss="${esc(t.id)}" title="Dismiss" aria-label="Dismiss">×</button>
+    `;
+    card.querySelector('[data-toast-dismiss]')?.addEventListener('click', () => {
+      void window.searchUI.action('toast:dismiss', { id: t.id });
+    });
+    stack.appendChild(card);
+  }
 }
 
 function renderOverlays(s: BrowserStatePayload): void {
@@ -2026,6 +2123,56 @@ function renderOverlays(s: BrowserStatePayload): void {
     `);
   }
 
+  if (s.pendingPasskeyPrompt) {
+    const pk = s.pendingPasskeyPrompt;
+    parts.push(`
+      <div class="modal-backdrop" id="passkey-backdrop">
+        <div class="modal-card" style="max-width:440px">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <span class="passkey-badge-icon">${SVG_ICONS.lock}</span>
+            <div>
+              <div style="font-weight:600;font-size:15px">${pk.mode === 'create' ? 'Save Passkey' : 'Sign in with Passkey'}</div>
+              <div style="font-size:12px;color:var(--muted)">${esc(pk.rpName || pk.rpId)} · ${esc(pk.rpId)}</div>
+            </div>
+          </div>
+          ${
+            pk.mode === 'create'
+              ? pk.excluded
+                ? `<div class="set-group" style="margin:10px 0"><div class="set-row"><div><div class="set-label">Passkey already saved in Breeze</div><div class="set-desc">This site already has a Breeze passkey for this account, or you can use a hardware security key.</div></div></div></div>
+                   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                     <button class="btn" id="pk-cancel">Cancel</button>
+                     <button class="btn primary" id="pk-hardware">Use Security Key</button>
+                   </div>`
+                : `<div class="set-group" style="margin:10px 0">
+                     <div class="set-row"><div><div class="set-label">${esc(pk.userDisplayName || pk.userName || 'Passkey')}</div><div class="set-desc">${esc(pk.userName || pk.origin)}</div></div></div>
+                   </div>
+                   <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Stored encrypted in Breeze Passkey Vault (or use an external FIDO2 USB key).</div>
+                   <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+                     <button class="btn" id="pk-cancel">Cancel</button>
+                     <button class="btn" id="pk-hardware">Use Security Key</button>
+                     <button class="btn primary" id="pk-save">Save Passkey</button>
+                   </div>`
+              : `<div class="set-group" style="margin:10px 0">
+                   ${
+                     pk.candidates.length
+                       ? pk.candidates
+                           .map(
+                             (c) => `<div class="set-row" style="cursor:pointer" data-pk-select="${esc(c.id)}"><div><div class="set-label">${esc(c.userDisplayName || c.userName)}</div><div class="set-desc">${esc(c.userName)} · ${esc(c.rpId)}</div></div><button class="btn primary" data-pk-select="${esc(c.id)}">Continue</button></div>`
+                           )
+                           .join('')
+                       : `<div class="set-row"><span class="set-desc">No Breeze passkey saved for ${esc(pk.rpId)}. Use a hardware security key if registered.</span></div>`
+                   }
+                 </div>
+                 <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                   <button class="btn" id="pk-cancel">Cancel</button>
+                   <button class="btn" id="pk-hardware">Use Security Key</button>
+                 </div>`
+          }
+        </div>
+      </div>
+    `);
+  }
+
   if (newSpaceOpen) {
     parts.push(`
       <div class="modal-backdrop" id="newspace-backdrop">
@@ -2119,36 +2266,17 @@ function renderOverlays(s: BrowserStatePayload): void {
     parts.push(`<div class="hiding-banner"><span>Click any element to hide · Esc to cancel</span><button class="btn" id="hide-done">Done</button></div>`);
   }
 
-  const toastList = s.toasts?.length
-    ? s.toasts
-    : s.toastMessage
-      ? [{ id: 'legacy', title: s.toastMessage, variant: 'default' as const }]
-      : [];
-  if (toastList.length > 0) {
-    const iconFor = (v: string) =>
-      v === 'success' ? '✓' : v === 'warning' ? '!' : v === 'error' ? '✕' : '•';
-    parts.push(`
-      <div class="toast-stack" role="region" aria-label="Notifications">
-        ${toastList
-          .map(
-            (t) => `
-          <div class="toast-card variant-${esc(t.variant || 'default')}" data-toast-id="${esc(t.id)}">
-            <span class="toast-icon">${iconFor(t.variant || 'default')}</span>
-            <div class="toast-body">
-              <div class="toast-title">${esc(t.title)}</div>
-              ${t.description ? `<div class="toast-desc">${esc(t.description)}</div>` : ''}
-            </div>
-            <button class="toast-close" data-toast-dismiss="${esc(t.id)}" title="Dismiss" aria-label="Dismiss">×</button>
-          </div>
-        `
-          )
-          .join('')}
-      </div>
-    `);
+  let mainLayer = overlayRoot.querySelector('#overlay-main-layer') as HTMLElement | null;
+  let toastLayer = overlayRoot.querySelector('#overlay-toast-layer') as HTMLElement | null;
+  if (!mainLayer || !toastLayer) {
+    overlayRoot.innerHTML = '<div id="overlay-main-layer"></div><div id="overlay-toast-layer"></div>';
+    mainLayer = overlayRoot.querySelector('#overlay-main-layer') as HTMLElement;
+    toastLayer = overlayRoot.querySelector('#overlay-toast-layer') as HTMLElement;
   }
 
-  overlayRoot.innerHTML = parts.join('');
-  wireOverlayHandlers(s, host);
+  mainLayer.innerHTML = parts.join('');
+  reconcileToastLayer(toastLayer, s);
+  wireOverlayHandlers(mainLayer, s, host);
   syncOverlayPresence();
 }
 
@@ -2386,7 +2514,7 @@ function wireChromeHandlers(s: BrowserStatePayload): void {
 
   chromeRoot.querySelector('#btn-downloads-pop')?.addEventListener('click', () => {
     if (s.prefs.downloadsOpening === 'tab') {
-      void window.searchUI.action('tab:openUrl', { url: 'search://downloads' });
+      void window.searchUI.action('tab:openUrl', { url: 'breeze://downloads' });
     } else {
       void window.searchUI.action('view:downloadsPopover');
     }
@@ -2428,8 +2556,8 @@ function wireChromeHandlers(s: BrowserStatePayload): void {
   });
 }
 
-function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
-  const fl = overlayRoot.querySelector('#floating-sidebar-wrap') as HTMLElement | null;
+function wireOverlayHandlers(container: HTMLElement, s: BrowserStatePayload, host: string): void {
+  const fl = container.querySelector('#floating-sidebar-wrap') as HTMLElement | null;
   if (fl) {
     let lastKeepAliveAt = 0;
     const bumpFloatingKeepAlive = () => {
@@ -2449,7 +2577,7 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
     });
     fl.querySelector('#btn-downloads-pop')?.addEventListener('click', () => {
       if (s.prefs.downloadsOpening === 'tab') {
-        void window.searchUI.action('tab:openUrl', { url: 'search://downloads' });
+        void window.searchUI.action('tab:openUrl', { url: 'breeze://downloads' });
       } else {
         void window.searchUI.action('view:downloadsPopover');
       }
@@ -2476,24 +2604,24 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
     });
   }
 
-  overlayRoot.querySelector('#downloads-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#downloads-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'downloads-backdrop') {
       downloadsPopoverOpen = false;
       renderOverlays(s);
     }
   });
-  overlayRoot.querySelector('#dl-open-tab')?.addEventListener('click', () => {
+  container.querySelector('#dl-open-tab')?.addEventListener('click', () => {
     downloadsPopoverOpen = false;
     renderOverlays(s);
-    void window.searchUI.action('tab:openUrl', { url: 'search://downloads' });
+    void window.searchUI.action('tab:openUrl', { url: 'breeze://downloads' });
   });
-  overlayRoot.querySelectorAll('[data-dl-cancel]').forEach((el) =>
+  container.querySelectorAll('[data-dl-cancel]').forEach((el) =>
     el.addEventListener('click', () => void window.searchUI.action('download:cancel', { id: (el as HTMLElement).dataset.dlCancel }))
   );
-  overlayRoot.querySelectorAll('[data-dl-dismiss]').forEach((el) =>
+  container.querySelectorAll('[data-dl-dismiss]').forEach((el) =>
     el.addEventListener('click', () => void window.searchUI.action('download:dismiss', { id: (el as HTMLElement).dataset.dlDismiss }))
   );
-  overlayRoot.querySelectorAll('[data-dl-open]').forEach((el) =>
+  container.querySelectorAll('[data-dl-open]').forEach((el) =>
     el.addEventListener('click', () => {
       downloadsPopoverOpen = false;
       renderOverlays(s);
@@ -2501,12 +2629,12 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
     })
   );
 
-  overlayRoot.querySelector('#omnibox-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#omnibox-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'omnibox-backdrop') void window.searchUI.action('omnibox:close');
   });
-  wireOmniboxInputs(overlayRoot);
+  wireOmniboxInputs(container);
 
-  const scBackdrop = overlayRoot.querySelector('#sitecard-backdrop');
+  const scBackdrop = container.querySelector('#sitecard-backdrop');
   const closeSiteCardNow = () => {
     scBackdrop?.remove();
     void window.searchUI.action('siteCard:close');
@@ -2517,19 +2645,39 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
       closeSiteCardNow();
     }
   });
-  overlayRoot.querySelector('#sc-shield')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('shield:toggleHost', { host }); });
-  overlayRoot.querySelector('#sc-bm')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('bookmark:toggleActive'); });
-  overlayRoot.querySelector('#sc-reader')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('reader:toggle'); });
-  overlayRoot.querySelector('#sc-dusk')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('dusk:toggleSite'); });
-  overlayRoot.querySelector('#sc-hide')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('curtain:startPicker'); });
-  overlayRoot.querySelector('#sc-unveil')?.addEventListener('click', () => { unveilOpen = true; closeSiteCardNow(); renderOverlays(s); });
-  overlayRoot.querySelector('#sc-z-out')?.addEventListener('click', () => void window.searchUI.action('tab:zoom', { delta: -0.1 }));
-  overlayRoot.querySelector('#sc-z-in')?.addEventListener('click', () => void window.searchUI.action('tab:zoom', { delta: 0.1 }));
-  overlayRoot.querySelector('#sc-split')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('command:run', { id: 'tabs.split' }); });
-  overlayRoot.querySelector('#sc-copy-clean')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:copyCleanLink'); });
-  overlayRoot.querySelector('#sc-devtools')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:devtools'); });
+  container.querySelector('#sc-shield')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('shield:toggleHost', { host }); });
+  container.querySelector('#sc-bm')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('bookmark:toggleActive'); });
+  container.querySelector('#sc-reader')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('reader:toggle'); });
+  container.querySelector('#sc-dusk')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('dusk:toggleSite'); });
+  container.querySelector('#sc-hide')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('curtain:startPicker'); });
+  container.querySelector('#sc-unveil')?.addEventListener('click', () => { unveilOpen = true; closeSiteCardNow(); renderOverlays(s); });
+  container.querySelector('#sc-z-out')?.addEventListener('click', () => void window.searchUI.action('tab:zoom', { delta: -0.1 }));
+  container.querySelector('#sc-z-in')?.addEventListener('click', () => void window.searchUI.action('tab:zoom', { delta: 0.1 }));
+  container.querySelector('#sc-split')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('command:run', { id: 'tabs.split' }); });
+  container.querySelector('#sc-copy-clean')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:copyCleanLink'); });
+  container.querySelector('#sc-devtools')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:devtools'); });
 
-  const newSpaceInp = overlayRoot.querySelector('#newspace-input') as HTMLInputElement | null;
+  container.querySelector('#passkey-backdrop')?.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).id === 'passkey-backdrop') void window.searchUI.action('passkey:cancel');
+  });
+  container.querySelector('#pk-cancel')?.addEventListener('click', () => void window.searchUI.action('passkey:cancel'));
+  container.querySelector('#pk-hardware')?.addEventListener('click', () => {
+    void window.searchUI.action('passkey:useHardwareKey', { requestId: s.pendingPasskeyPrompt?.requestId });
+  });
+  container.querySelector('#pk-save')?.addEventListener('click', () => {
+    void window.searchUI.action('passkey:confirmCreate', { requestId: s.pendingPasskeyPrompt?.requestId });
+  });
+  container.querySelectorAll('[data-pk-select]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void window.searchUI.action('passkey:select', {
+        requestId: s.pendingPasskeyPrompt?.requestId,
+        credentialId: (el as HTMLElement).dataset.pkSelect,
+      });
+    });
+  });
+
+  const newSpaceInp = container.querySelector('#newspace-input') as HTMLInputElement | null;
   if (newSpaceInp) {
     newSpaceInp.focus();
     newSpaceInp.addEventListener('input', () => { newSpaceName = newSpaceInp.value; });
@@ -2542,30 +2690,30 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
       }
     });
   }
-  overlayRoot.querySelectorAll('[data-space-icon]').forEach((el) => {
+  container.querySelectorAll('[data-space-icon]').forEach((el) => {
     el.addEventListener('click', () => {
       newSpaceIcon = (el as HTMLElement).dataset.spaceIcon || 'briefcase';
       renderOverlays(s);
     });
   });
-  overlayRoot.querySelectorAll('[data-space-colour]').forEach((el) => {
+  container.querySelectorAll('[data-space-colour]').forEach((el) => {
     el.addEventListener('click', () => {
       newSpaceColour = Number((el as HTMLElement).dataset.spaceColour) || 1;
       renderOverlays(s);
     });
   });
-  overlayRoot.querySelector('#newspace-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#newspace-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'newspace-backdrop') { newSpaceOpen = false; renderOverlays(s); }
   });
-  overlayRoot.querySelector('#newspace-cancel')?.addEventListener('click', () => { newSpaceOpen = false; renderOverlays(s); });
-  overlayRoot.querySelector('#newspace-create')?.addEventListener('click', () => {
+  container.querySelector('#newspace-cancel')?.addEventListener('click', () => { newSpaceOpen = false; renderOverlays(s); });
+  container.querySelector('#newspace-create')?.addEventListener('click', () => {
     const name = newSpaceName.trim() || `Space ${s.spaces.length + 1}`;
     newSpaceOpen = false;
     renderOverlays(s);
     void window.searchUI.action('space:create', { name, colour: newSpaceColour, icon: newSpaceIcon });
   });
 
-  const renameInp = overlayRoot.querySelector('#renametab-input') as HTMLInputElement | null;
+  const renameInp = container.querySelector('#renametab-input') as HTMLInputElement | null;
   if (renameInp) {
     renameInp.focus();
     renameInp.select();
@@ -2580,17 +2728,17 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
       }
     });
   }
-  overlayRoot.querySelector('#renametab-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#renametab-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'renametab-backdrop') { renameTabId = null; renderOverlays(s); }
   });
-  overlayRoot.querySelector('#renametab-cancel')?.addEventListener('click', () => { renameTabId = null; renderOverlays(s); });
-  overlayRoot.querySelector('#renametab-reset')?.addEventListener('click', () => {
+  container.querySelector('#renametab-cancel')?.addEventListener('click', () => { renameTabId = null; renderOverlays(s); });
+  container.querySelector('#renametab-reset')?.addEventListener('click', () => {
     const id = renameTabId;
     renameTabId = null;
     renderOverlays(s);
     if (id) void window.searchUI.action('tab:rename', { id, name: null });
   });
-  overlayRoot.querySelector('#renametab-save')?.addEventListener('click', () => {
+  container.querySelector('#renametab-save')?.addEventListener('click', () => {
     const id = renameTabId;
     const name = renameTabValue.trim() || null;
     renameTabId = null;
@@ -2598,15 +2746,15 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
     if (id) void window.searchUI.action('tab:rename', { id, name });
   });
 
-  overlayRoot.querySelector('#unveil-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#unveil-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'unveil-backdrop') { unveilOpen = false; renderOverlays(s); }
   });
-  overlayRoot.querySelector('#unveil-clear')?.addEventListener('click', () => { unveilOpen = false; renderOverlays(s); void window.searchUI.action('curtain:clearHost', { host }); });
-  overlayRoot.querySelectorAll('[data-unhide]').forEach((el) => {
+  container.querySelector('#unveil-clear')?.addEventListener('click', () => { unveilOpen = false; renderOverlays(s); void window.searchUI.action('curtain:clearHost', { host }); });
+  container.querySelectorAll('[data-unhide]').forEach((el) => {
     el.addEventListener('click', () => void window.searchUI.action('curtain:unhide', { host, selector: (el as HTMLElement).dataset.unhide }));
   });
 
-  const findInput = overlayRoot.querySelector('#find-input') as HTMLInputElement | null;
+  const findInput = container.querySelector('#find-input') as HTMLInputElement | null;
   if (findInput) {
     findInput.focus();
     findInput.addEventListener('input', () => void window.searchUI.action('find:query', { query: findInput.value }));
@@ -2615,31 +2763,28 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
       if (e.key === 'Escape') void window.searchUI.action('find:close');
     });
   }
-  overlayRoot.querySelector('#find-prev')?.addEventListener('click', () => void window.searchUI.action('find:step', { forward: false }));
-  overlayRoot.querySelector('#find-next')?.addEventListener('click', () => void window.searchUI.action('find:step', { forward: true }));
-  overlayRoot.querySelector('#find-close')?.addEventListener('click', () => void window.searchUI.action('find:close'));
+  container.querySelector('#find-prev')?.addEventListener('click', () => void window.searchUI.action('find:step', { forward: false }));
+  container.querySelector('#find-next')?.addEventListener('click', () => void window.searchUI.action('find:step', { forward: true }));
+  container.querySelector('#find-close')?.addEventListener('click', () => void window.searchUI.action('find:close'));
 
-  overlayRoot.querySelector('#pw-save')?.addEventListener('click', () => void window.searchUI.action('vault:acceptPending'));
-  overlayRoot.querySelector('#pw-never')?.addEventListener('click', () => void window.searchUI.action('vault:neverPending'));
-  overlayRoot.querySelector('#pw-dismiss')?.addEventListener('click', () => void window.searchUI.action('vault:dismissPending'));
+  container.querySelector('#pw-save')?.addEventListener('click', () => void window.searchUI.action('vault:acceptPending'));
+  container.querySelector('#pw-never')?.addEventListener('click', () => void window.searchUI.action('vault:neverPending'));
+  container.querySelector('#pw-dismiss')?.addEventListener('click', () => void window.searchUI.action('vault:dismissPending'));
 
-  overlayRoot.querySelector('#switcher-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#switcher-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'switcher-backdrop') {
       void window.searchUI.action('switcher:cancel');
     }
   });
-  overlayRoot.querySelectorAll('[data-switch-tab]').forEach((el) => {
+  container.querySelectorAll('[data-switch-tab]').forEach((el) => {
     el.addEventListener('click', () => {
       void window.searchUI.action('switcher:select', { id: (el as HTMLElement).dataset.switchTab });
     });
   });
 
-  overlayRoot.querySelector('#peek-promote')?.addEventListener('click', () => void window.searchUI.action('peek:promote'));
-  overlayRoot.querySelector('#peek-close')?.addEventListener('click', () => void window.searchUI.action('peek:close'));
-  overlayRoot.querySelector('#hide-done')?.addEventListener('click', () => void window.searchUI.action('curtain:stopPicker'));
-  overlayRoot.querySelectorAll('[data-toast-dismiss]').forEach((el) => {
-    el.addEventListener('click', () => void window.searchUI.action('toast:dismiss', { id: (el as HTMLElement).dataset.toastDismiss }));
-  });
+  container.querySelector('#peek-promote')?.addEventListener('click', () => void window.searchUI.action('peek:promote'));
+  container.querySelector('#peek-close')?.addEventListener('click', () => void window.searchUI.action('peek:close'));
+  container.querySelector('#hide-done')?.addEventListener('click', () => void window.searchUI.action('curtain:stopPicker'));
 }
 
 function wireOmniboxInputs(container: Element): void {
@@ -2808,7 +2953,24 @@ if (APP_MODE === 'chrome') {
 }
 
 if (APP_MODE === 'overlay') {
+  overlayRoot.addEventListener('pointerdown', (e) => {
+    const t = e.target as HTMLElement;
+    if (
+      state?.floatingSidebarOpen &&
+      !t.closest('#floating-sidebar-wrap') &&
+      !t.closest('.toast-stack') &&
+      !t.closest('.modal-card') &&
+      !t.closest('.popover')
+    ) {
+      void window.searchUI.action('floatingSidebar:close');
+    }
+  });
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state?.pendingPasskeyPrompt) {
+      e.preventDefault();
+      void window.searchUI.action('passkey:cancel');
+      return;
+    }
     if (e.key === 'Escape' && (state?.siteCardOpen || unveilOpen || downloadsPopoverOpen || newSpaceOpen || renameTabId)) {
       e.preventDefault();
       unveilOpen = false;

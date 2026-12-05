@@ -64,7 +64,7 @@ export function defaultPrefs(testing: boolean): Prefs {
     sleepPace: 'normal',
     dimSleepingTabs: false,
     tabLife: 0,
-    showTabNumbers: true,
+    showTabNumbers: false,
     showAddressOnActiveTab: true,
     clickTabKeepsName: false,
     clickTabRenames: false,

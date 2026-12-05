@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { InternalPage, InternalPageKind } from '../shared/types';
 
-const OUR_SCHEMES = new Set(['http', 'https', 'file', 'about', 'data', 'search', 'chrome-extension']);
+const OUR_SCHEMES = new Set(['http', 'https', 'file', 'about', 'data', 'breeze', 'search', 'chrome-extension']);
 const LAN_SUFFIXES = ['local', 'lan', 'home', 'home.arpa', 'localdomain', 'internal'];
 const INTERNAL_KINDS = new Set<InternalPageKind>([
   'settings',
@@ -19,7 +19,8 @@ const INTERNAL_KINDS = new Set<InternalPageKind>([
 export function parseInternalPage(rawUrl: string): InternalPage | null {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol.toLowerCase() !== 'search:') return null;
+    const proto = u.protocol.toLowerCase();
+    if (proto !== 'breeze:' && proto !== 'search:') return null;
     const kind = u.hostname.toLowerCase() as InternalPageKind;
     if (!INTERNAL_KINDS.has(kind)) return null;
     const detail = decodeURIComponent(u.pathname.replace(/^\/+/, ''));
@@ -30,7 +31,7 @@ export function parseInternalPage(rawUrl: string): InternalPage | null {
 }
 
 export function internalPageUrl(page: InternalPage): string {
-  const base = `search://${page.kind}`;
+  const base = `breeze://${page.kind}`;
   return page.detail ? `${base}/${encodeURIComponent(page.detail)}` : base;
 }
 
@@ -305,7 +306,7 @@ export function isExternalAppScheme(typed: string): string | null {
 export function editableAddress(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol === 'search:') return rawUrl;
+    if (u.protocol === 'breeze:' || u.protocol === 'search:') return rawUrl;
     const scheme = u.protocol.slice(0, -1).toLowerCase();
     const prefix = `${scheme}://`;
     if (!rawUrl.toLowerCase().startsWith(prefix)) return rawUrl;
@@ -380,7 +381,7 @@ export function prettyHost(rawUrl: string): string {
 }
 
 export function securityKind(rawUrl: string): 'https' | 'http' | 'local' | 'internal' | 'insecure' {
-  if (!rawUrl || rawUrl === 'about:blank' || rawUrl.startsWith('search://')) return 'internal';
+  if (!rawUrl || rawUrl === 'about:blank' || rawUrl.startsWith('breeze://') || rawUrl.startsWith('search://')) return 'internal';
   try {
     const u = new URL(rawUrl);
     const proto = u.protocol.toLowerCase();

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { app, ipcMain, nativeTheme, safeStorage } from 'electron';
+import { Menu, app, ipcMain, nativeTheme, safeStorage } from 'electron';
 import { SHORTCUT_COMMANDS } from '../shared/shortcuts';
 import { UI_THEMES } from '../shared/themes';
 import { BenchHandler, BenchServer } from './bench';
@@ -11,19 +11,27 @@ import { Dusk } from './dusk';
 import { ExtensionsManager } from './extensions';
 import { HistoryStore } from './history';
 import { logger } from './logger';
+import { PasskeyVault } from './passkeys';
 import { perfTracker } from './perf';
 import { PrefsStore } from './prefs';
 import { SessionStore } from './session';
-import { Shield } from './shield';
+import { Shield, cleanUserAgent } from './shield';
 import { PERSONAL_PROFILE_ID, SpacesAndProfiles } from './spaces';
 import { Store } from './store';
 import { buildSuggestions } from './suggestions';
 import { Vault } from './vault';
 
+app.setName('Breeze');
 if (process.platform === 'linux') {
-  app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform');
+  const appAny = app as unknown as { setDesktopName?: (name: string) => void };
+  appAny.setDesktopName?.('breeze-browser.desktop');
+  app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform,WebAuthenticationPermitEnterpriseAttestation');
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
-  if (process.env.SEARCH_NO_SANDBOX === '1' || process.argv.includes('--no-sandbox')) {
+  if (
+    process.env.BREEZE_NO_SANDBOX === '1' ||
+    process.env.SEARCH_NO_SANDBOX === '1' ||
+    process.argv.includes('--no-sandbox')
+  ) {
     app.commandLine.appendSwitch('no-sandbox');
   }
 }
@@ -41,6 +49,7 @@ const curtain = new Curtain(store);
 const dusk = new Dusk(store);
 dusk.enabled = prefs.current.duskEnabled;
 const vault = new Vault(store, safeStorage);
+const passkeys = new PasskeyVault(store, safeStorage);
 const spaces = new SpacesAndProfiles(store);
 const sessionStore = new SessionStore(store);
 const extensions = new ExtensionsManager(store);
@@ -85,6 +94,7 @@ const services: SharedServices = {
   curtain,
   dusk,
   vault,
+  passkeys,
   spaces,
   sessionStore,
   extensions,
@@ -216,6 +226,8 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     perfTracker.mark('app_ready');
+    Menu.setApplicationMenu(null);
+    app.userAgentFallback = cleanUserAgent(app.userAgentFallback);
     nativeTheme.themeSource = prefs.current.look;
     nativeTheme.on('updated', () => broadcastAll());
 
@@ -367,7 +379,16 @@ if (!gotLock) {
       }
     });
 
-    if (store.testing || process.env.SEARCH_BENCH === '1' || prefs.current.benchEnabled) {
+    ipcMain.handle('passkey:request', async (e, payload: Record<string, unknown>) => {
+      const w = windowForPageSender(e.sender) ?? windowForSender(e.sender);
+      if (!w) {
+        throw new Error('NotAllowedError: No active browser window');
+      }
+      const senderUrl = e.senderFrame?.url || e.sender.getURL();
+      return w.handlePasskeyRequest(e.sender, senderUrl, payload ?? {});
+    });
+
+    if (store.testing || process.env.BREEZE_BENCH === '1' || process.env.SEARCH_BENCH === '1' || prefs.current.benchEnabled) {
       benchServer.start();
     }
 

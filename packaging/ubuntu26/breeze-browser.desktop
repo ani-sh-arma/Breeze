@@ -1,21 +1,21 @@
 [Desktop Entry]
-Name=Search
+Name=Breeze
 GenericName=Web Browser
-Comment=A small, fast, quiet web browser
-Exec=/opt/search-browser/search-browser %U
+Comment=A minimal, fast, modern web browser
+Exec=/opt/breeze-browser/breeze-browser %U
 Terminal=false
 Type=Application
-Icon=search-browser
+Icon=breeze-browser
 Categories=Network;WebBrowser;
 MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
-StartupWMClass=Search
+StartupWMClass=Breeze
 StartupNotify=true
 Actions=new-window;new-private-tab;
 
 [Desktop Action new-window]
 Name=New Window
-Exec=/opt/search-browser/search-browser
+Exec=/opt/breeze-browser/breeze-browser
 
 [Desktop Action new-private-tab]
-Name=New Private Tab
-Exec=/opt/search-browser/search-browser --private
+Name=New Private Window
+Exec=/opt/breeze-browser/breeze-browser --private

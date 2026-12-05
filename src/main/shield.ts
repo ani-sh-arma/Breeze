@@ -9,6 +9,22 @@ import { Store } from './store';
  * - Click-ID query parameter stripping (gclid, fbclid, etc.) & Sec-GPC: 1 header
  * - Cosmetic CSS slot hiding + YouTube player JSON/fetch/XHR scrubber + 16x muted ad skipper
  */
+export function cleanUserAgent(ua: string, chromeVersion = process.versions.chrome || '134.0.0.0'): string {
+  const cleaned = ua
+    .replace(/\s+Electron\/[^\s)]+/gi, '')
+    .replace(/\s+(?:search-linux|breeze-browser|Breeze|Search)\/[^\s)]+/gi, '');
+  if (/Chrome\/[^\s]+/i.test(cleaned)) {
+    return cleaned.replace(/\s{2,}/g, ' ').trim();
+  }
+  return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
+}
+
+export function cleanSecChUa(headerVal: string, chromeMajor = (process.versions.chrome || '134').split('.')[0]): string {
+  return headerVal
+    .replace(/"Electron";v="[^"]*"/gi, `"Google Chrome";v="${chromeMajor}"`)
+    .replace(/"(?:search-linux|breeze-browser|Breeze|Search)";v="[^"]*"/gi, `"Google Chrome";v="${chromeMajor}"`);
+}
+
 export class Shield {
   static readonly UNWANTED_DOMAINS = [
     'doubleclick.net', 'googlesyndication.com', 'googleadservices.com',
@@ -251,7 +267,7 @@ export class Shield {
             // ignore
           }
         }
-        if (this.stripClickIds) {
+        if (this.stripClickIds && details.method === 'GET') {
           const cleaned = Shield.stripClickTrackingParams(details.url);
           if (cleaned && cleaned !== details.url) {
             callback({ redirectURL: cleaned });
@@ -270,6 +286,21 @@ export class Shield {
     ses.webRequest.onBeforeSendHeaders((details, callback) => {
       if (this.sendGpc) {
         details.requestHeaders['Sec-GPC'] = '1';
+      }
+      // Strip Electron / app brand hints so OAuth & WebAuthn providers (Google, Microsoft, etc.)
+      // recognize Breeze as standard Chromium and do not block sign-in or hide passkeys.
+      const chromeVer = process.versions.chrome || '134.0.0.0';
+      const chromeMajor = chromeVer.split('.')[0] || '134';
+      for (const k of Object.keys(details.requestHeaders)) {
+        const lower = k.toLowerCase();
+        if (lower === 'user-agent' && typeof details.requestHeaders[k] === 'string') {
+          details.requestHeaders[k] = cleanUserAgent(details.requestHeaders[k] as string, chromeVer);
+        } else if (
+          (lower === 'sec-ch-ua' || lower === 'sec-ch-ua-full-version-list') &&
+          typeof details.requestHeaders[k] === 'string'
+        ) {
+          details.requestHeaders[k] = cleanSecChUa(details.requestHeaders[k] as string, chromeMajor);
+        }
       }
       if (!this.keepsSignIns && details.resourceType !== 'mainFrame') {
         const det = details as Electron.OnBeforeSendHeadersListenerDetails & { initiator?: string };

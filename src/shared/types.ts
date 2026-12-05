@@ -328,6 +328,29 @@ export interface PendingPasswordSave {
   clear: boolean;
 }
 
+export interface PasskeySummary {
+  id: string;
+  rpId: string;
+  rpName: string;
+  userName: string;
+  userDisplayName: string;
+  alg: number;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface PendingPasskeyPrompt {
+  requestId: string;
+  mode: 'create' | 'get';
+  rpId: string;
+  rpName: string;
+  origin: string;
+  userName?: string;
+  userDisplayName?: string;
+  candidates: PasskeySummary[];
+  excluded?: boolean;
+}
+
 export interface BrowserToast {
   id: string;
   title: string;
@@ -359,6 +382,8 @@ export interface BrowserStatePayload {
   shieldPausedHosts: string[];
   duskSites: Record<string, boolean>;
   vaultLogins: KeptLogin[];
+  passkeys: PasskeySummary[];
+  pendingPasskeyPrompt: PendingPasskeyPrompt | null;
   omniboxOpen: boolean;
   omniboxOverPage: boolean;
   floatingSidebarOpen: boolean;

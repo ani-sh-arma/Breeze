@@ -9,6 +9,7 @@ import {
   app,
   clipboard,
   dialog,
+  nativeImage,
   nativeTheme,
   screen,
   session,
@@ -27,6 +28,7 @@ import {
   BrowserToast,
   FindState,
   PeekState,
+  PendingPasskeyPrompt,
   PendingPasswordSave,
   Prefs,
   TabGroup,
@@ -56,11 +58,13 @@ import { buildSearchUrl } from './engine';
 import { ExtensionsManager } from './extensions';
 import { HistoryStore } from './history';
 import { logger } from './logger';
+import { TabNavigationStack } from './nav-stack';
+import { PasskeyVault, validateWebAuthnRpId } from './passkeys';
 import { perfTracker } from './perf';
 import { PrefsStore } from './prefs';
 import { toggleReaderScript } from './reader';
 import { SessionEntry, SessionStore } from './session';
-import { Shield } from './shield';
+import { Shield, cleanUserAgent } from './shield';
 import { FIRST_SPACE_ID, SpacesAndProfiles } from './spaces';
 import { Store } from './store';
 import { Vault } from './vault';
@@ -70,6 +74,11 @@ interface ManagedTab {
   view: WebContentsView | null;
   spaceId: string;
   partition: string;
+  navStack: TabNavigationStack;
+  pendingNavCommit: boolean;
+  historyStepActive: boolean;
+  lastWcNavIndex: number;
+  lastWcNavLength: number;
 }
 
 interface ClosedTabRecord {
@@ -85,6 +94,7 @@ export interface SharedServices {
   curtain: Curtain;
   dusk: Dusk;
   vault: Vault;
+  passkeys: PasskeyVault;
   spaces: SpacesAndProfiles;
   sessionStore: SessionStore;
   extensions: ExtensionsManager;
@@ -135,6 +145,27 @@ export class SearchWindow {
   private peekView: WebContentsView | null = null;
 
   pendingPasswordSave: PendingPasswordSave | null = null;
+  pendingPasskeyPrompt: PendingPasskeyPrompt | null = null;
+  private pendingPasskeyResolvers = new Map<
+    string,
+    {
+      resolve: (val: unknown) => void;
+      reject: (err: Error) => void;
+      op: 'create' | 'get';
+      callerOrigin: string;
+      rpId: string;
+      rpName: string;
+      userIdB64?: string;
+      userName?: string;
+      userDisplayName?: string;
+      challengeB64: string;
+      pubKeyCredParams?: Array<{ type?: string; alg?: number }>;
+      excludeCredentialIds?: string[];
+      ephemeral?: boolean;
+    }
+  >();
+  private popupWindows = new Set<BrowserWindow>();
+  private spaceToastId: string | null = null;
   toastMessage: string | null = null;
   toasts: BrowserToast[] = [];
   private toastTimers = new Map<string, NodeJS.Timeout>();
@@ -163,6 +194,9 @@ export class SearchWindow {
     const initH = opts?.height ?? 780;
     this.lastNormalBounds = { x: 80, y: 80, width: initW, height: initH };
 
+    const iconPath = path.join(__dirname, '..', 'assets', 'breeze-icon.png');
+    const appIcon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+
     this.win = new BrowserWindow({
       width: initW,
       height: initH,
@@ -170,9 +204,10 @@ export class SearchWindow {
       minHeight: 420,
       frame: useNativeFrame,
       ...(useNativeFrame ? { titleBarStyle: 'default' as const } : {}),
+      ...(appIcon && !appIcon.isEmpty() ? { icon: appIcon } : {}),
       backgroundColor: themeGround,
       show: !this.services.store.testing || process.argv.includes('--ozone-platform=headless'),
-      title: this.isPrivate ? 'Search — Private Window' : 'Search',
+      title: this.isPrivate ? 'Breeze — Private Window' : 'Breeze',
       webPreferences: {
         preload: path.join(__dirname, '..', 'preload', 'chrome.js'),
         contextIsolation: true,
@@ -324,6 +359,10 @@ export class SearchWindow {
       ensureVisibleFloatingBounds('leave-full-screen');
       this.pushState();
     });
+    this.win.on('app-command', (_e, cmd) => {
+      if (cmd === 'browser-backward') this.goBackActiveTab();
+      else if (cmd === 'browser-forward') this.goForwardActiveTab();
+    });
     this.win.on('close', (e) => {
       logger.info('window', `close requested id=${this.id}`);
       this.closeCanceled = false;
@@ -335,7 +374,7 @@ export class SearchWindow {
         buttons: ['Close Window', 'Cancel'],
         defaultId: 1,
         cancelId: 1,
-        title: 'Close Search?',
+        title: 'Close Breeze?',
         message: `This window has ${totalTabs} open tabs.`,
       });
       if (choice === 1) {
@@ -374,7 +413,8 @@ export class SearchWindow {
       Boolean(this.peek) ||
       this.hidingMode ||
       this.find.active ||
-      Boolean(this.pendingPasswordSave)
+      Boolean(this.pendingPasswordSave) ||
+      Boolean(this.pendingPasskeyPrompt)
     );
   }
 
@@ -417,17 +457,108 @@ export class SearchWindow {
     if (push) this.pushState();
   }
 
+  private static configuredSessions = new WeakSet<Session>();
+
+  private focusActiveSurface(focusBlankInput = false): void {
+    if (this.win.isDestroyed()) return;
+    if (this.floatingSidebarOpen || (this.overlayActive && this.overlayRegion === 'modal')) return;
+    const tab = this.activeTab;
+    if (!tab || tab.snapshot.url === 'about:blank' || tab.snapshot.internalPage) {
+      this.win.webContents.focus();
+      if (focusBlankInput && tab && tab.snapshot.url === 'about:blank' && !tab.snapshot.internalPage) {
+        this.win.webContents.send('browser:focusBlankOmnibox');
+      }
+    } else if (tab.view && !tab.view.webContents.isDestroyed()) {
+      tab.view.webContents.focus();
+    } else {
+      this.win.webContents.focus();
+    }
+  }
+
+  private sameHistoryUrl(a: string, b: string): boolean {
+    if (a === b) return true;
+    try {
+      return new URL(a).toString() === new URL(b).toString();
+    } catch {
+      return false;
+    }
+  }
+
+  private stepTabHistory(tab: ManagedTab, delta: -1 | 1): void {
+    tab.navStack.updateCurrentMeta({ scrollY: tab.snapshot.scrollY });
+    const target = delta < 0 ? tab.navStack.goBack() : tab.navStack.goForward();
+    if (!target) return;
+
+    const internal = parseInternalPage(target.url);
+    tab.snapshot.url = target.url;
+    tab.snapshot.internalPage = internal;
+    tab.snapshot.title =
+      target.title ||
+      (internal ? internalPageTitle(internal.kind) : target.url === 'about:blank' ? 'New Tab' : prettyHost(target.url));
+    tab.snapshot.security = securityKind(target.url);
+    tab.snapshot.keepAwake = this.isHostKeepAwake(target.url);
+    tab.snapshot.scrollY = target.scrollY || 0;
+    tab.snapshot.readerActive = false;
+    tab.snapshot.blockedPopups = [];
+    tab.snapshot.canGoBack = tab.navStack.canGoBack();
+    tab.snapshot.canGoForward = tab.navStack.canGoForward();
+
+    if (internal || target.url === 'about:blank') {
+      if (tab.view) this.destroyTabView(tab);
+      tab.pendingNavCommit = false;
+      tab.historyStepActive = false;
+      tab.lastWcNavIndex = -1;
+      tab.lastWcNavLength = 0;
+      tab.snapshot.loading = false;
+      tab.snapshot.sleeping = false;
+    } else if (tab.view && !tab.view.webContents.isDestroyed()) {
+      const wc = tab.view.webContents;
+      const curWcIdx = wc.navigationHistory.getActiveIndex();
+      const targetWcIdx = curWcIdx + delta;
+      const wcLen = wc.navigationHistory.length();
+      const wcEntry =
+        targetWcIdx >= 0 && targetWcIdx < wcLen ? wc.navigationHistory.getEntryAtIndex(targetWcIdx) : null;
+      if (
+        !tab.historyStepActive &&
+        !tab.pendingNavCommit &&
+        wcEntry &&
+        this.sameHistoryUrl(wcEntry.url, target.url)
+      ) {
+        tab.historyStepActive = true;
+        if (delta < 0) wc.navigationHistory.goBack();
+        else wc.navigationHistory.goForward();
+      } else {
+        tab.historyStepActive = false;
+        tab.pendingNavCommit = true;
+        tab.snapshot.loading = true;
+        tab.snapshot.progress = 0.2;
+        void this.loadUrlIntoWebContents(wc, target.url);
+      }
+    } else {
+      tab.historyStepActive = false;
+      tab.pendingNavCommit = true;
+      void this.wakeTab(tab);
+    }
+
+    this.layoutViews();
+    if (tab.snapshot.id === this.activeTabId) {
+      this.focusActiveSurface(false);
+    }
+    this.persistSession(tab.spaceId);
+    this.pushState();
+  }
+
   private goBackActiveTab(): void {
-    const wc = this.activeTab?.view?.webContents;
-    if (wc && !wc.isDestroyed() && wc.navigationHistory.canGoBack()) {
-      wc.navigationHistory.goBack();
+    const tab = this.activeTab;
+    if (tab && tab.navStack.canGoBack()) {
+      this.stepTabHistory(tab, -1);
     }
   }
 
   private goForwardActiveTab(): void {
-    const wc = this.activeTab?.view?.webContents;
-    if (wc && !wc.isDestroyed() && wc.navigationHistory.canGoForward()) {
-      wc.navigationHistory.goForward();
+    const tab = this.activeTab;
+    if (tab && tab.navStack.canGoForward()) {
+      this.stepTabHistory(tab, 1);
     }
   }
 
@@ -554,21 +685,28 @@ export class SearchWindow {
     input:
       | string
       | {
+          id?: string;
           title: string;
           description?: string;
           variant?: BrowserToast['variant'];
           durationMs?: number;
         }
-  ): void {
+  ): string {
     const spec = typeof input === 'string' ? { title: input } : input;
-    const id = crypto.randomUUID();
+    const id = spec.id ?? crypto.randomUUID();
+    const existingTimer = this.toastTimers.get(id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.toastTimers.delete(id);
+    }
     const toast: BrowserToast = {
       id,
       title: spec.title,
       description: spec.description,
       variant: spec.variant ?? 'default',
     };
-    this.toasts = [...this.toasts.slice(-3), toast];
+    const withoutSame = this.toasts.filter((t) => t.id !== id);
+    this.toasts = [...withoutSame.slice(-3), toast];
     this.toastMessage = toast.title;
     const timer = setTimeout(() => {
       this.dismissToast(id);
@@ -584,6 +722,7 @@ export class SearchWindow {
       this.win.contentView.addChildView(this.overlayView);
     }
     this.pushState();
+    return id;
   }
 
   dismissToast(id: string): void {
@@ -594,8 +733,13 @@ export class SearchWindow {
     }
     this.toasts = this.toasts.filter((t) => t.id !== id);
     this.toastMessage = this.toasts.length > 0 ? this.toasts[this.toasts.length - 1].title : null;
-    if (this.toasts.length === 0 && this.overlayActive && this.overlayRegion === 'toast') {
-      this.setOverlayActive(false);
+    if (this.toasts.length === 0 && this.overlayActive) {
+      if (this.overlayRegion === 'toast') {
+        this.setOverlayActive(false);
+      } else {
+        const [winW, winH] = this.win.getContentSize();
+        this.overlayView.setBounds(this.computeOverlayBounds(winW, winH));
+      }
     }
     this.pushState();
   }
@@ -639,11 +783,17 @@ export class SearchWindow {
         sharesSignIns: space.sharesSignIns,
         homeSpaceId: profile.home,
       });
+      const title = entry.title || (internal ? internalPageTitle(internal.kind) : prettyHost(entry.url));
+      const navEntries =
+        Array.isArray(entry.navStack) && entry.navStack.length > 0
+          ? entry.navStack
+          : [{ url: entry.url, title, scrollY: entry.scrollY || 0 }];
+      const navStack = new TabNavigationStack(navEntries, entry.navIndex);
       return {
         snapshot: {
           id,
           url: entry.url,
-          title: entry.title || (internal ? internalPageTitle(internal.kind) : prettyHost(entry.url)),
+          title,
           favicon: null,
           pin: entry.pin,
           pinID: entry.pinID,
@@ -658,8 +808,8 @@ export class SearchWindow {
           audible: false,
           loading: false,
           progress: 0,
-          canGoBack: false,
-          canGoForward: false,
+          canGoBack: navStack.canGoBack(),
+          canGoForward: navStack.canGoForward(),
           sleeping: Boolean(entry.url && entry.url !== 'about:blank' && !internal),
           keepAwake: this.isHostKeepAwake(entry.url),
           readerActive: false,
@@ -675,6 +825,11 @@ export class SearchWindow {
         view: null,
         spaceId,
         partition,
+        navStack,
+        pendingNavCommit: false,
+        historyStepActive: false,
+        lastWcNavIndex: -1,
+        lastWcNavLength: 0,
       };
     });
 
@@ -743,11 +898,14 @@ export class SearchWindow {
             sharesSignIns: space.sharesSignIns,
             homeSpaceId: profile.home,
           });
+    const title =
+      opts.title ?? (internal ? internalPageTitle(internal.kind) : url === 'about:blank' ? 'New Tab' : prettyHost(url));
+    const navStack = new TabNavigationStack([{ url, title, scrollY: 0 }], 0);
     return {
       snapshot: {
         id: crypto.randomUUID(),
         url,
-        title: opts.title ?? (internal ? internalPageTitle(internal.kind) : url === 'about:blank' ? 'New Tab' : prettyHost(url)),
+        title,
         favicon: null,
         pin: opts.pin ?? null,
         pinID: opts.pin ? crypto.randomUUID() : null,
@@ -779,6 +937,11 @@ export class SearchWindow {
       view: null,
       spaceId: opts.spaceId,
       partition,
+      navStack,
+      pendingNavCommit: false,
+      historyStepActive: false,
+      lastWcNavIndex: -1,
+      lastWcNavLength: 0,
     };
   }
 
@@ -794,13 +957,40 @@ export class SearchWindow {
   private configureSession(ses: Session, isShy: boolean): void {
     this.services.shield.attachSession(ses);
     this.services.downloads.attachSession(ses, isShy);
-    ses.setPermissionRequestHandler((_wc, permission, callback) => {
-      if (permission === 'notifications') {
-        callback(this.services.prefs.current.notificationsAsk);
-        return;
-      }
-      callback(true);
-    });
+    ses.setUserAgent(cleanUserAgent(ses.getUserAgent()));
+    if (!SearchWindow.configuredSessions.has(ses)) {
+      SearchWindow.configuredSessions.add(ses);
+      ses.setPermissionRequestHandler((_wc, permission, callback) => {
+        if (permission === 'notifications') {
+          callback(this.services.prefs.current.notificationsAsk);
+          return;
+        }
+        callback(true);
+      });
+      ses.setPermissionCheckHandler((_wc, permission) => {
+        if (permission === 'notifications') {
+          return this.services.prefs.current.notificationsAsk;
+        }
+        return true;
+      });
+      ses.setDevicePermissionHandler((details) => details.deviceType === 'hid' || details.deviceType === 'usb');
+      ses.on('select-hid-device', (event, details, callback) => {
+        event.preventDefault();
+        if (details.deviceList && details.deviceList.length > 0) {
+          callback(details.deviceList[0].deviceId);
+        } else {
+          callback();
+        }
+      });
+      ses.on('select-usb-device', (event, details, callback) => {
+        event.preventDefault();
+        if (details.deviceList && details.deviceList.length > 0) {
+          callback(details.deviceList[0].deviceId);
+        } else {
+          callback();
+        }
+      });
+    }
     if (!isShy) {
       void this.services.extensions.attachToSession(ses);
     }
@@ -831,6 +1021,103 @@ export class SearchWindow {
     return null;
   }
 
+  private parsePopupDimensions(features?: string): { width: number; height: number } {
+    let width = 540;
+    let height = 680;
+    if (features) {
+      const wMatch = features.match(/(?:^|,|\s)width=(\d+)/i);
+      const hMatch = features.match(/(?:^|,|\s)height=(\d+)/i);
+      if (wMatch) width = Math.max(400, Math.min(1100, Number(wMatch[1]) || 540));
+      if (hMatch) height = Math.max(460, Math.min(920, Number(hMatch[1]) || 680));
+    }
+    return { width, height };
+  }
+
+  private setupPopupWindow(childWin: BrowserWindow, ses: Session, shy: boolean): void {
+    this.popupWindows.add(childWin);
+    childWin.on('closed', () => {
+      this.popupWindows.delete(childWin);
+    });
+    childWin.setMenuBarVisibility(false);
+    const childWc = childWin.webContents;
+    childWc.setUserAgent(cleanUserAgent(childWc.getUserAgent()));
+    childWc.on('update-target-url', (_e, targetUrl) => {
+      if (!childWc.isDestroyed()) childWc.send('page:targetUrl', targetUrl || '');
+    });
+    childWc.on('before-input-event', (_e, input) => {
+      if (input.type === 'keyDown') {
+        const key = normalizeKeyName(input.key, input.code);
+        if (key === 'f12' || (input.control && input.shift && key === 'i')) {
+          childWc.toggleDevTools();
+        }
+      }
+    });
+    childWc.setWindowOpenHandler((details) => this.handleWindowOpen(details, ses, shy));
+    childWc.on('did-create-window', (nestedWin) => {
+      this.setupPopupWindow(nestedWin, ses, shy);
+    });
+  }
+
+  private handleWindowOpen(
+    details: Electron.HandlerDetails,
+    ses: Session,
+    shy: boolean,
+    ownerTab?: ManagedTab
+  ): Electron.WindowOpenHandlerResponse {
+    if (this.services.shield.enabled && details.url && details.url !== 'about:blank') {
+      try {
+        const h = new URL(details.url).hostname.toLowerCase();
+        if (Shield.POPUNDER_DOMAINS.some((d) => Shield.matchesDomain(h, d))) {
+          if (ownerTab) {
+            ownerTab.snapshot.blockedPopups = [...ownerTab.snapshot.blockedPopups.slice(-4), details.url];
+            this.pushState();
+          }
+          return { action: 'deny' };
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (details.disposition === 'foreground-tab' || details.disposition === 'background-tab') {
+      this.openUrl(details.url, {
+        foreground: details.disposition === 'foreground-tab',
+        shy,
+      });
+      this.showToast({
+        title: 'Opened in new tab',
+        description: prettyHost(details.url),
+        variant: 'info',
+      });
+      return { action: 'deny' };
+    }
+
+    // Allow new-window / OAuth popups natively so window.opener, postMessage,
+    // shared session cookies, and window.close() all work seamlessly.
+    const { width, height } = this.parsePopupDimensions(details.features);
+    const iconPath = path.join(__dirname, '..', 'assets', 'breeze-icon.png');
+    const appIcon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        width,
+        height,
+        parent: this.win,
+        autoHideMenuBar: true,
+        ...(appIcon && !appIcon.isEmpty() ? { icon: appIcon } : {}),
+        backgroundColor: this.isEffectiveDark() ? '#0d1117' : '#ffffff',
+        title: 'Sign In — Breeze',
+        webPreferences: {
+          session: ses,
+          preload: path.join(__dirname, '..', 'preload', 'page.js'),
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      },
+    };
+  }
+
   private async wakeTab(tab: ManagedTab): Promise<WebContentsView | null> {
     if (tab.snapshot.internalPage || tab.snapshot.url === 'about:blank') return null;
     if (tab.view) {
@@ -857,6 +1144,7 @@ export class SearchWindow {
     tab.snapshot.sleeping = false;
 
     const wc = view.webContents;
+    wc.setUserAgent(cleanUserAgent(wc.getUserAgent()));
     wc.setAudioMuted(tab.snapshot.muted);
     wc.setZoomFactor(tab.snapshot.zoom);
 
@@ -870,8 +1158,10 @@ export class SearchWindow {
     wc.on('did-stop-loading', () => {
       tab.snapshot.loading = false;
       tab.snapshot.progress = 1;
-      tab.snapshot.canGoBack = wc.navigationHistory.canGoBack();
-      tab.snapshot.canGoForward = wc.navigationHistory.canGoForward();
+      tab.pendingNavCommit = false;
+      tab.historyStepActive = false;
+      tab.snapshot.canGoBack = tab.navStack.canGoBack();
+      tab.snapshot.canGoForward = tab.navStack.canGoForward();
       if (tab.snapshot.scrollY > 0) {
         void wc.executeJavaScript(`window.scrollTo(0, ${Math.floor(tab.snapshot.scrollY)})`).catch(() => {});
       }
@@ -891,11 +1181,20 @@ export class SearchWindow {
       }
     });
 
-    wc.on('did-navigate', (_e, navUrl) => this.onTabNavigated(tab, navUrl));
-    wc.on('did-navigate-in-page', (_e, navUrl) => this.onTabNavigated(tab, navUrl));
+    wc.on('did-navigate', (_e, navUrl) => this.onTabNavigated(tab, navUrl, false));
+    wc.on('did-navigate-in-page', (_e, navUrl, isMainFrame) => {
+      if (isMainFrame) this.onTabNavigated(tab, navUrl, true);
+    });
+
+    wc.on('update-target-url', (_e, targetUrl) => {
+      if (!wc.isDestroyed()) {
+        wc.send('page:targetUrl', targetUrl || '');
+      }
+    });
 
     wc.on('page-title-updated', (_e, title) => {
       tab.snapshot.title = title || prettyHost(tab.snapshot.url);
+      tab.navStack.updateCurrentMeta({ title: tab.snapshot.title });
       if (!tab.snapshot.shy && !tab.snapshot.bench) {
         const profileId = this.services.spaces.getSpace(tab.spaceId).profile;
         this.services.getHistory(profileId).record(tab.snapshot.url, tab.snapshot.title);
@@ -954,30 +1253,11 @@ export class SearchWindow {
       this.showPageContextMenu(tab, params);
     });
 
-    wc.setWindowOpenHandler((details) => {
-      if (this.services.shield.enabled) {
-        try {
-          const h = new URL(details.url).hostname.toLowerCase();
-          if (Shield.POPUNDER_DOMAINS.some((d) => Shield.matchesDomain(h, d))) {
-            tab.snapshot.blockedPopups = [...tab.snapshot.blockedPopups.slice(-4), details.url];
-            this.pushState();
-            return { action: 'deny' };
-          }
-        } catch {
-          // ignore
-        }
-      }
-      if (details.disposition === 'foreground-tab' || details.disposition === 'background-tab') {
-        this.openUrl(details.url, { foreground: details.disposition === 'foreground-tab', shy: tab.snapshot.shy || this.isPrivate });
-        return { action: 'deny' };
-      }
-      if (details.disposition === 'new-window') {
-        this.openUrl(details.url, { foreground: true, shy: tab.snapshot.shy || this.isPrivate });
-        return { action: 'deny' };
-      }
-      tab.snapshot.blockedPopups = [...tab.snapshot.blockedPopups.slice(-4), details.url];
-      this.pushState();
-      return { action: 'deny' };
+    wc.setWindowOpenHandler((details) =>
+      this.handleWindowOpen(details, ses, tab.snapshot.shy || this.isPrivate, tab)
+    );
+    wc.on('did-create-window', (childWin) => {
+      this.setupPopupWindow(childWin, ses, tab.snapshot.shy || this.isPrivate);
     });
 
     wc.on('devtools-opened', () => {
@@ -1011,7 +1291,7 @@ export class SearchWindow {
               `(() => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable); })()`
             )
             .then((inField) => {
-              if (!inField && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+              if (!inField && tab.navStack.canGoBack()) this.stepTabHistory(tab, -1);
             })
             .catch(() => {});
         }
@@ -1028,12 +1308,15 @@ export class SearchWindow {
     });
     wc.on('did-fail-load', (_e, code, desc, url) => {
       if (code !== -3) {
+        tab.pendingNavCommit = false;
+        tab.historyStepActive = false;
         logger.warn('tab', `tab ${tab.snapshot.id} did-fail-load`, { code, desc, url });
       }
     });
 
     this.win.contentView.addChildView(view);
     if (tab.snapshot.url && tab.snapshot.url !== 'about:blank') {
+      tab.pendingNavCommit = true;
       void this.loadUrlIntoWebContents(wc, tab.snapshot.url);
     }
     this.layoutViews();
@@ -1063,12 +1346,41 @@ export class SearchWindow {
     await wc.loadURL(target).catch(() => {});
   }
 
-  private onTabNavigated(tab: ManagedTab, navUrl: string): void {
+  private onTabNavigated(tab: ManagedTab, navUrl: string, isInPage = false): void {
+    const wc = tab.view?.webContents;
+    const wcIdx = wc && !wc.isDestroyed() ? wc.navigationHistory.getActiveIndex() : -1;
+    const wcLen = wc && !wc.isDestroyed() ? wc.navigationHistory.length() : 0;
+
+    if (tab.historyStepActive) {
+      tab.historyStepActive = false;
+      tab.navStack.replaceCurrent(navUrl);
+    } else if (tab.pendingNavCommit) {
+      tab.pendingNavCommit = false;
+      tab.navStack.replaceCurrent(navUrl);
+    } else if (wcIdx >= 0 && wcIdx === tab.lastWcNavIndex && wcLen === tab.lastWcNavLength) {
+      tab.navStack.replaceCurrent(navUrl);
+    } else if (wcIdx >= 0 && tab.lastWcNavIndex >= 0 && wcIdx < tab.lastWcNavIndex) {
+      tab.navStack.stepBy(wcIdx - tab.lastWcNavIndex);
+      tab.navStack.replaceCurrent(navUrl);
+    } else {
+      if (!isInPage) {
+        tab.navStack.updateCurrentMeta({ scrollY: tab.snapshot.scrollY });
+        tab.snapshot.scrollY = 0;
+      }
+      tab.navStack.push(navUrl, prettyHost(navUrl));
+    }
+
+    if (wcIdx >= 0) {
+      tab.lastWcNavIndex = wcIdx;
+      tab.lastWcNavLength = wcLen;
+    }
+
     tab.snapshot.url = navUrl;
+    tab.snapshot.internalPage = parseInternalPage(navUrl);
     tab.snapshot.security = securityKind(navUrl);
     tab.snapshot.keepAwake = this.isHostKeepAwake(navUrl);
-    tab.snapshot.canGoBack = tab.view?.webContents.navigationHistory.canGoBack() ?? false;
-    tab.snapshot.canGoForward = tab.view?.webContents.navigationHistory.canGoForward() ?? false;
+    tab.snapshot.canGoBack = tab.navStack.canGoBack();
+    tab.snapshot.canGoForward = tab.navStack.canGoForward();
     tab.snapshot.blockedPopups = [];
     if (!tab.snapshot.shy && !tab.snapshot.bench) {
       const profileId = this.services.spaces.getSpace(tab.spaceId).profile;
@@ -1084,11 +1396,25 @@ export class SearchWindow {
       items.push(
         {
           label: 'Open Link in New Tab',
-          click: () => this.openUrl(params.linkURL, { foreground: false, shy: tab.snapshot.shy }),
+          click: () => {
+            this.openUrl(params.linkURL, { foreground: false, shy: tab.snapshot.shy });
+            this.showToast({
+              title: 'Opened in new tab',
+              description: prettyHost(params.linkURL),
+              variant: 'info',
+            });
+          },
         },
         {
           label: 'Open Link in Private Tab',
-          click: () => this.openUrl(params.linkURL, { foreground: true, shy: true }),
+          click: () => {
+            this.openUrl(params.linkURL, { foreground: true, shy: true });
+            this.showToast({
+              title: 'Opened in private tab',
+              description: prettyHost(params.linkURL),
+              variant: 'info',
+            });
+          },
         },
         {
           label: 'Open Link in Split View',
@@ -1111,8 +1437,8 @@ export class SearchWindow {
       );
     }
     items.push(
-      { label: 'Back', enabled: tab.snapshot.canGoBack, click: () => tab.view?.webContents.navigationHistory.goBack() },
-      { label: 'Forward', enabled: tab.snapshot.canGoForward, click: () => tab.view?.webContents.navigationHistory.goForward() },
+      { label: 'Back', enabled: tab.snapshot.canGoBack, click: () => this.stepTabHistory(tab, -1) },
+      { label: 'Forward', enabled: tab.snapshot.canGoForward, click: () => this.stepTabHistory(tab, 1) },
       { label: 'Reload', click: () => tab.view?.webContents.reload() },
       { type: 'separator' },
       { label: 'Hide Element…', click: () => this.startHideElementPicker() },
@@ -1185,18 +1511,34 @@ export class SearchWindow {
     if (useActive && this.activeTab) {
       tab = this.activeTab;
       const wasExistingWebView = Boolean(tab.view);
+      const nextTitle = internal
+        ? internalPageTitle(internal.kind)
+        : rawUrl === 'about:blank'
+          ? 'New Tab'
+          : prettyHost(rawUrl);
+      tab.navStack.updateCurrentMeta({ scrollY: tab.snapshot.scrollY });
+      tab.navStack.push(rawUrl, nextTitle);
       tab.snapshot.url = rawUrl;
       tab.snapshot.internalPage = internal;
-      tab.snapshot.title = internal ? internalPageTitle(internal.kind) : rawUrl === 'about:blank' ? 'New Tab' : prettyHost(rawUrl);
+      tab.snapshot.title = nextTitle;
       tab.snapshot.security = securityKind(rawUrl);
       tab.snapshot.scrollY = 0;
       tab.snapshot.readerActive = false;
+      tab.snapshot.canGoBack = tab.navStack.canGoBack();
+      tab.snapshot.canGoForward = tab.navStack.canGoForward();
+      tab.historyStepActive = false;
       if ((internal || rawUrl === 'about:blank') && tab.view) {
+        tab.pendingNavCommit = false;
+        tab.lastWcNavIndex = -1;
+        tab.lastWcNavLength = 0;
         this.destroyTabView(tab);
       } else if (!internal && rawUrl !== 'about:blank' && wasExistingWebView && tab.view) {
+        tab.pendingNavCommit = true;
         tab.snapshot.loading = true;
         tab.snapshot.progress = 0.2;
         void this.loadUrlIntoWebContents(tab.view.webContents, rawUrl);
+      } else {
+        tab.pendingNavCommit = !internal && rawUrl !== 'about:blank';
       }
     } else {
       tab = this.makeManagedTab({
@@ -1654,6 +1996,7 @@ export class SearchWindow {
       void this.wakeTab(active);
     }
     this.layoutViews();
+    this.focusActiveSurface(false);
     this.pushState();
   }
 
@@ -1662,7 +2005,19 @@ export class SearchWindow {
     if (spaces.length <= 1) return;
     const idx = spaces.findIndex((s) => s.id === this.currentSpaceId);
     const next = spaces[(idx + delta + spaces.length) % spaces.length];
-    if (next) this.switchSpace(next.id);
+    if (!next) return;
+    this.switchSpace(next.id);
+    const prefs = this.services.prefs.current;
+    const sidebarHidden = !prefs.sidebar || prefs.folded || (prefs.sidebarAutoHide && !this.floatingSidebarOpen);
+    if (sidebarHidden) {
+      this.spaceToastId = this.showToast({
+        id: this.spaceToastId ?? 'space-switch-toast',
+        title: next.name,
+        description: 'Space',
+        variant: 'info',
+        durationMs: 1400,
+      });
+    }
   }
 
   private isActiveTabBlank(): boolean {
@@ -1870,9 +2225,23 @@ export class SearchWindow {
         this.pushState();
       }
     });
-    this.peekView.webContents.setWindowOpenHandler((details) => {
-      this.openUrl(details.url, { foreground: true, shy: this.isPrivate });
-      return { action: 'deny' };
+    this.peekView.webContents.on('update-target-url', (_e, targetUrl) => {
+      if (this.peekView && !this.peekView.webContents.isDestroyed()) {
+        this.peekView.webContents.send('page:targetUrl', targetUrl || '');
+      }
+    });
+    this.peekView.webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && this.handleAccelerator(input)) {
+        event.preventDefault();
+      } else if (input.type === 'keyUp') {
+        this.handleKeyUp(input);
+      }
+    });
+    this.peekView.webContents.setWindowOpenHandler((details) =>
+      this.handleWindowOpen(details, ses, this.activeTab?.snapshot.shy || this.isPrivate)
+    );
+    this.peekView.webContents.on('did-create-window', (childWin) => {
+      this.setupPopupWindow(childWin, ses, this.activeTab?.snapshot.shy || this.isPrivate);
     });
     void this.peekView.webContents.loadURL(url).catch(() => {});
     this.layoutViews();
@@ -1917,9 +2286,23 @@ export class SearchWindow {
           sandbox: true,
         },
       });
-      this.sidePanelView.webContents.setWindowOpenHandler((details) => {
-        this.openUrl(details.url, { foreground: true, shy: this.isPrivate });
-        return { action: 'deny' };
+      this.sidePanelView.webContents.on('update-target-url', (_e, targetUrl) => {
+        if (this.sidePanelView && !this.sidePanelView.webContents.isDestroyed()) {
+          this.sidePanelView.webContents.send('page:targetUrl', targetUrl || '');
+        }
+      });
+      this.sidePanelView.webContents.on('before-input-event', (event, input) => {
+        if (input.type === 'keyDown' && this.handleAccelerator(input)) {
+          event.preventDefault();
+        } else if (input.type === 'keyUp') {
+          this.handleKeyUp(input);
+        }
+      });
+      this.sidePanelView.webContents.setWindowOpenHandler((details) =>
+        this.handleWindowOpen(details, ses, this.isPrivate)
+      );
+      this.sidePanelView.webContents.on('did-create-window', (childWin) => {
+        this.setupPopupWindow(childWin, ses, this.isPrivate);
       });
       this.win.contentView.addChildView(this.sidePanelView);
       void this.sidePanelView.webContents.loadURL(url).catch(() => {});
@@ -1940,6 +2323,9 @@ export class SearchWindow {
       this.sidePanelView.webContents.id === webContentsId
     ) {
       return true;
+    }
+    for (const pw of this.popupWindows) {
+      if (!pw.isDestroyed() && pw.webContents.id === webContentsId) return true;
     }
     for (const list of this.tabsBySpace.values()) {
       for (const tab of list) {
@@ -1982,11 +2368,20 @@ export class SearchWindow {
   }
 
   private computeOverlayBounds(winW: number, winH: number): Electron.Rectangle {
+    const hasToast = this.toasts.length > 0 || Boolean(this.toastMessage);
     if (this.overlayRegion === 'floating') {
       const prefs = this.services.prefs.current;
       const colW = prefs.iconColumn ? 54 : prefs.columnWidth;
       // Reserve horizontal inset + drop-shadow room so .floating-sidebar-wrap is never clipped
       const viewW = Math.min(winW, colW + 24);
+      if (hasToast) {
+        if (prefs.sidePosition === 'right') {
+          const combinedW = Math.min(winW, Math.max(viewW, 390));
+          return { x: Math.max(0, winW - combinedW), y: 0, width: combinedW, height: winH };
+        }
+        // When left floating sidebar and top-right toast are both visible, cover width cleanly
+        return { x: 0, y: 0, width: winW, height: winH };
+      }
       return {
         x: prefs.sidePosition === 'right' ? Math.max(0, winW - viewW) : 0,
         y: 0,
@@ -1995,7 +2390,6 @@ export class SearchWindow {
       };
     }
     if (this.overlayRegion === 'find') {
-      const hasToast = this.toasts.length > 0 || Boolean(this.toastMessage);
       return {
         x: Math.max(0, winW - (hasToast ? 390 : 380)),
         y: hasToast ? 0 : this.currentStageTop(),
@@ -2004,7 +2398,6 @@ export class SearchWindow {
       };
     }
     if (this.overlayRegion === 'password') {
-      const hasToast = this.toasts.length > 0 || Boolean(this.toastMessage);
       return {
         x: Math.max(0, winW - (hasToast ? 390 : 360)),
         y: hasToast ? 0 : this.currentStageTop(),
@@ -2043,15 +2436,17 @@ export class SearchWindow {
       this.setOverlayActive(true, false, 'toast');
       return;
     }
-    if (active && this.overlayActive && this.overlayRegion === region && !focusOverlay) return;
+    const alreadySame = active && this.overlayActive && this.overlayRegion === region;
     this.overlayActive = active;
     if (active) {
       this.overlayRegion = region;
       const [winW, winH] = this.win.getContentSize();
-      if (this.peekView) this.win.contentView.addChildView(this.peekView);
-      this.win.contentView.addChildView(this.overlayView);
+      if (!alreadySame) {
+        if (this.peekView) this.win.contentView.addChildView(this.peekView);
+        this.win.contentView.addChildView(this.overlayView);
+        this.overlayView.setVisible(true);
+      }
       this.overlayView.setBounds(this.computeOverlayBounds(winW, winH));
-      this.overlayView.setVisible(true);
       if (focusOverlay) this.overlayView.webContents.focus();
     } else {
       this.overlayRegion = 'modal';
@@ -2307,10 +2702,6 @@ export class SearchWindow {
         width: this.sidePanelWidth,
         height: stageH,
       });
-      this.sidePanelView.webContents.setWindowOpenHandler((details) => {
-        this.openUrl(details.url, { foreground: true, shy: this.isPrivate });
-        return { action: 'deny' };
-      });
       this.win.contentView.addChildView(this.sidePanelView);
     }
 
@@ -2402,6 +2793,7 @@ export class SearchWindow {
     }
 
     if (key === 'escape') {
+      if (this.pendingPasskeyPrompt) { this.cancelPendingPasskey(); return true; }
       if (this.peek) { this.closePeek(); return true; }
       if (this.hidingMode) { this.stopHideElementPicker(); return true; }
       if (this.siteCardOpen) { this.closeSiteCard(true); return true; }
@@ -2482,15 +2874,15 @@ export class SearchWindow {
       case 'file.newWindow': this.services.openWindow({ spaceId: this.currentSpaceId, isPrivate: this.isPrivate }); return;
       case 'file.newPrivateWindow': this.services.openWindow({ isPrivate: true }); return;
       case 'file.closeWindow': this.win.close(); return;
-      case 'app.settings': this.openUrl('search://settings', { foreground: true }); return;
-      case 'app.passwords': this.openUrl('search://passwords', { foreground: true }); return;
-      case 'file.import': this.openUrl('search://import', { foreground: true }); return;
-      case 'app.notes': this.openUrl('search://release-notes', { foreground: true }); return;
+      case 'app.settings': this.openUrl('breeze://settings', { foreground: true }); return;
+      case 'app.passwords': this.openUrl('breeze://passwords', { foreground: true }); return;
+      case 'file.import': this.openUrl('breeze://import', { foreground: true }); return;
+      case 'app.notes': this.openUrl('breeze://release-notes', { foreground: true }); return;
       case 'spaces.new': {
         await this.performAction('view:newSpace');
         return;
       }
-      case 'bookmarks.show': this.openUrl('search://bookmarks', { foreground: true }); return;
+      case 'bookmarks.show': this.openUrl('breeze://bookmarks', { foreground: true }); return;
       case 'bookmarks.bar':
         this.services.prefs.update({ bookmarksBar: !this.services.prefs.current.bookmarksBar });
         this.layoutViews();
@@ -2499,8 +2891,8 @@ export class SearchWindow {
       case 'bookmarks.add':
         await this.performAction('bookmark:toggleActive');
         return;
-      case 'history.show': this.openUrl('search://history', { foreground: true }); return;
-      case 'history.downloads': this.openUrl('search://downloads', { foreground: true }); return;
+      case 'history.show': this.openUrl('breeze://history', { foreground: true }); return;
+      case 'history.downloads': this.openUrl('breeze://downloads', { foreground: true }); return;
       case 'tabs.copyAddress':
         if (this.activeTab) {
           if (this.services.prefs.current.copyCapturesOnly) {
@@ -2553,6 +2945,7 @@ export class SearchWindow {
         this.floatingSidebarOpen = false;
         this.setOverlayActive(false);
         this.layoutViews();
+        this.focusActiveSurface(false);
         this.services.broadcastAll();
         return;
       }
@@ -2560,6 +2953,7 @@ export class SearchWindow {
         this.closeSiteCard(false);
         this.services.prefs.update({ sidebar: !this.services.prefs.current.sidebar, folded: false });
         this.layoutViews();
+        this.focusActiveSurface(false);
         this.services.broadcastAll();
         return;
       case 'view.floatingSidebar': {
@@ -2573,6 +2967,7 @@ export class SearchWindow {
         this.closeFloatingSidebar();
         this.syncFloatingMonitor();
         this.layoutViews();
+        this.focusActiveSurface(false);
         this.services.broadcastAll();
         return;
       }
@@ -2622,6 +3017,8 @@ export class SearchWindow {
       muted: tab.snapshot.muted,
       touched: tab.snapshot.lastActiveAt,
       scrollY: tab.snapshot.scrollY,
+      navStack: tab.navStack.allEntries(),
+      navIndex: tab.navStack.activeIndex,
     };
   }
 
@@ -2670,6 +3067,15 @@ export class SearchWindow {
   }
 
   private destroyAllViews(): void {
+    this.cancelPendingPasskey();
+    for (const pw of Array.from(this.popupWindows)) {
+      try {
+        if (!pw.isDestroyed()) pw.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.popupWindows.clear();
     for (const list of this.tabsBySpace.values()) {
       for (const tab of list) this.destroyTabView(tab);
     }
@@ -2711,6 +3117,8 @@ export class SearchWindow {
       shieldPausedHosts: this.services.shield.pausedHosts,
       duskSites: this.services.dusk.snapshotSites(),
       vaultLogins: this.services.vault.all(),
+      passkeys: this.services.passkeys.all(),
+      pendingPasskeyPrompt: this.pendingPasskeyPrompt,
       omniboxOpen: this.omniboxOpen,
       omniboxOverPage: this.omniboxOverPage,
       floatingSidebarOpen: this.floatingSidebarOpen,
@@ -3205,8 +3613,8 @@ export class SearchWindow {
 
       case 'spaces:export': {
         const save = await dialog.showSaveDialog(this.win, {
-          defaultPath: 'search-spaces.json',
-          filters: [{ name: 'Search Spaces JSON', extensions: ['json'] }],
+          defaultPath: 'breeze-spaces.json',
+          filters: [{ name: 'Breeze Spaces JSON', extensions: ['json'] }],
         });
         if (save.canceled || !save.filePath) return false;
         const spaces = this.services.spaces.allSpaces();
@@ -3490,7 +3898,7 @@ export class SearchWindow {
           const targetUrl = new URL(rel, loaded.url).toString();
           this.openUrl(targetUrl, { foreground: true });
         } else {
-          this.openUrl('search://settings', { foreground: true });
+          this.openUrl('breeze://settings', { foreground: true });
         }
         return true;
       }
@@ -3569,8 +3977,223 @@ export class SearchWindow {
         return dest;
       }
 
+      case 'passkey:confirmCreate': {
+        const reqId = String(payload.requestId ?? this.pendingPasskeyPrompt?.requestId ?? '');
+        const entry = this.pendingPasskeyResolvers.get(reqId);
+        if (!entry || entry.op !== 'create') return false;
+        this.pendingPasskeyResolvers.delete(reqId);
+        this.pendingPasskeyPrompt = null;
+        this.setOverlayActive(false);
+        try {
+          const created = this.services.passkeys.create({
+            callerOrigin: entry.callerOrigin,
+            rpId: entry.rpId,
+            rpName: entry.rpName,
+            userIdB64: entry.userIdB64 || '',
+            userName: entry.userName || 'Passkey user',
+            userDisplayName: entry.userDisplayName || entry.userName || 'Passkey user',
+            challengeB64: entry.challengeB64,
+            pubKeyCredParams: entry.pubKeyCredParams,
+            excludeCredentialIds: entry.excludeCredentialIds,
+            ephemeral: entry.ephemeral,
+          });
+          if (!entry.ephemeral) {
+            this.showToast({ title: `Passkey saved for ${entry.rpId}`, variant: 'success' });
+          }
+          entry.resolve(created);
+        } catch (err) {
+          entry.reject(err instanceof Error ? err : new Error(String(err)));
+        }
+        this.pushState();
+        return true;
+      }
+
+      case 'passkey:select': {
+        const reqId = String(payload.requestId ?? this.pendingPasskeyPrompt?.requestId ?? '');
+        const credId = String(payload.credentialId ?? '');
+        const entry = this.pendingPasskeyResolvers.get(reqId);
+        if (!entry || entry.op !== 'get') return false;
+        this.pendingPasskeyResolvers.delete(reqId);
+        this.pendingPasskeyPrompt = null;
+        this.setOverlayActive(false);
+        try {
+          const assertion = this.services.passkeys.get({
+            callerOrigin: entry.callerOrigin,
+            rpId: entry.rpId,
+            challengeB64: entry.challengeB64,
+            credentialId: credId,
+          });
+          entry.resolve(assertion);
+        } catch (err) {
+          entry.reject(err instanceof Error ? err : new Error(String(err)));
+        }
+        this.pushState();
+        return true;
+      }
+
+      case 'passkey:useHardwareKey': {
+        const reqId = String(payload.requestId ?? this.pendingPasskeyPrompt?.requestId ?? '');
+        const entry = this.pendingPasskeyResolvers.get(reqId);
+        if (!entry) return false;
+        this.pendingPasskeyResolvers.delete(reqId);
+        this.pendingPasskeyPrompt = null;
+        this.setOverlayActive(false);
+        entry.resolve({ fallbackNative: true });
+        this.pushState();
+        return true;
+      }
+
+      case 'passkey:cancel':
+        this.cancelPendingPasskey();
+        return true;
+
+      case 'passkey:remove':
+        this.services.passkeys.remove(String(payload.id ?? ''));
+        this.pushState();
+        return true;
+
       default:
         return null;
     }
+  }
+
+  private isSenderShy(sender: Electron.WebContents): boolean {
+    if (this.isPrivate) return true;
+    for (const list of this.tabsBySpace.values()) {
+      const tab = list.find((t) => t.view && !t.view.webContents.isDestroyed() && t.view.webContents.id === sender.id);
+      if (tab) return tab.snapshot.shy;
+    }
+    return false;
+  }
+
+  cancelPendingPasskey(): void {
+    const reqId = this.pendingPasskeyPrompt?.requestId;
+    if (reqId) {
+      const entry = this.pendingPasskeyResolvers.get(reqId);
+      if (entry) {
+        this.pendingPasskeyResolvers.delete(reqId);
+        entry.reject(new Error('NotAllowedError: Passkey request cancelled by user'));
+      }
+    }
+    if (this.pendingPasskeyPrompt) {
+      this.pendingPasskeyPrompt = null;
+      this.setOverlayActive(false);
+      this.pushState();
+    }
+  }
+
+  async handlePasskeyRequest(
+    sender: Electron.WebContents,
+    senderUrl: string,
+    payload: Record<string, unknown>
+  ): Promise<unknown> {
+    const op = String(payload.op ?? '');
+    if (op === 'abort') {
+      const abortId = String(payload.abortCallId ?? '');
+      if (abortId && this.pendingPasskeyResolvers.has(abortId)) {
+        const entry = this.pendingPasskeyResolvers.get(abortId)!;
+        this.pendingPasskeyResolvers.delete(abortId);
+        entry.reject(new Error('AbortError: The operation was aborted.'));
+        if (this.pendingPasskeyPrompt?.requestId === abortId) {
+          this.pendingPasskeyPrompt = null;
+          this.setOverlayActive(false);
+          this.pushState();
+        }
+      }
+      return { aborted: true };
+    }
+
+    const { rpId, origin } = validateWebAuthnRpId(
+      senderUrl,
+      payload.rpId ? String(payload.rpId) : undefined
+    );
+    const ephemeral = this.isSenderShy(sender);
+    const requestId = payload.callId ? String(payload.callId) : crypto.randomUUID();
+
+    if (op === 'create') {
+      const excludeIds = Array.isArray(payload.excludeCredentialIds)
+        ? payload.excludeCredentialIds.map((x) => String(x))
+        : [];
+      const attachment = payload.authenticatorAttachment ? String(payload.authenticatorAttachment) : undefined;
+      if (attachment === 'cross-platform') {
+        return { fallbackNative: true };
+      }
+      const excluded = this.services.passkeys.hasExcludedCredential(rpId, excludeIds);
+      const rpName = payload.rpName ? String(payload.rpName) : rpId;
+      const userName = payload.userName ? String(payload.userName) : 'Passkey user';
+      const userDisplayName = payload.userDisplayName ? String(payload.userDisplayName) : userName;
+
+      // Cancel any stale prior prompt before opening the new one
+      if (this.pendingPasskeyPrompt) this.cancelPendingPasskey();
+
+      return new Promise((resolve, reject) => {
+        this.pendingPasskeyResolvers.set(requestId, {
+          resolve,
+          reject,
+          op: 'create',
+          callerOrigin: origin,
+          rpId,
+          rpName,
+          userIdB64: String(payload.userIdB64 ?? ''),
+          userName,
+          userDisplayName,
+          challengeB64: String(payload.challengeB64 ?? ''),
+          pubKeyCredParams: Array.isArray(payload.pubKeyCredParams)
+            ? (payload.pubKeyCredParams as Array<{ type?: string; alg?: number }>)
+            : undefined,
+          excludeCredentialIds: excludeIds,
+          ephemeral,
+        });
+        this.pendingPasskeyPrompt = {
+          requestId,
+          mode: 'create',
+          rpId,
+          rpName,
+          origin,
+          userName,
+          userDisplayName,
+          candidates: [],
+          excluded,
+        };
+        this.setOverlayActive(true, true, 'modal');
+        this.pushState();
+      });
+    }
+
+    if (op === 'get') {
+      const allowIds = Array.isArray(payload.allowCredentialIds)
+        ? payload.allowCredentialIds.map((x) => String(x))
+        : [];
+      const candidates = this.services.passkeys.matchingForRp(rpId, allowIds, ephemeral);
+      if (allowIds.length > 0 && candidates.length === 0) {
+        return { fallbackNative: true };
+      }
+      if (this.pendingPasskeyPrompt) this.cancelPendingPasskey();
+
+      return new Promise((resolve, reject) => {
+        this.pendingPasskeyResolvers.set(requestId, {
+          resolve,
+          reject,
+          op: 'get',
+          callerOrigin: origin,
+          rpId,
+          rpName: candidates[0]?.rpName || rpId,
+          challengeB64: String(payload.challengeB64 ?? ''),
+          ephemeral,
+        });
+        this.pendingPasskeyPrompt = {
+          requestId,
+          mode: 'get',
+          rpId,
+          rpName: candidates[0]?.rpName || rpId,
+          origin,
+          candidates,
+        };
+        this.setOverlayActive(true, true, 'modal');
+        this.pushState();
+      });
+    }
+
+    throw new Error('NotSupportedError: Unsupported passkey operation');
   }
 }

@@ -1,7 +1,8 @@
 {
-  "name": "search-linux",
+  "name": "breeze-browser",
+  "productName": "Breeze",
   "version": "1.0.0",
-  "description": "Search browser ported to Linux (Ubuntu 26 LTS) on Chromium via Electron",
+  "description": "Breeze web browser for Linux (Ubuntu 26 LTS) on Chromium via Electron",
   "main": "dist/main/index.js",
   "license": "MIT",
   "scripts": {
