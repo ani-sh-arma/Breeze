@@ -32,15 +32,20 @@ const ytHosts = new Set([
 
 // Run document-start Shield cosmetic CSS, W3C Global Privacy Control, & YouTube ad scrubber across all frames
 let sendGpcEnabled = true;
+let autoscrollEnabled = false;
 try {
   const shouldProtect = ipcRenderer.sendSync('shield:shouldProtectPage', location.href) as {
     enabled: boolean;
     sendGpc?: boolean;
+    autoscroll?: boolean;
     youtubeScript: string;
     cosmeticCss?: string;
   };
   if (typeof shouldProtect?.sendGpc === 'boolean') {
     sendGpcEnabled = shouldProtect.sendGpc;
+  }
+  if (typeof shouldProtect?.autoscroll === 'boolean') {
+    autoscrollEnabled = shouldProtect.autoscroll;
   }
   if (shouldProtect?.enabled) {
     if (shouldProtect.cosmeticCss) {
@@ -49,6 +54,8 @@ try {
     if (shouldProtect.youtubeScript && ytHosts.has(location.hostname.toLowerCase())) {
       void webFrame.executeJavaScript(shouldProtect.youtubeScript, true).catch(() => {});
     }
+  } else if (shouldProtect?.youtubeScript && ytHosts.has(location.hostname.toLowerCase())) {
+    void webFrame.executeJavaScript(shouldProtect.youtubeScript, true).catch(() => {});
   }
 } catch {
   // ignore
@@ -78,6 +85,13 @@ try {
 const webAuthnChannel = `__breeze_wa_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
 const reqEventName = `${webAuthnChannel}:req`;
 const resEventName = `${webAuthnChannel}:res`;
+const abortNativeEventName = `${webAuthnChannel}:abortNative`;
+
+ipcRenderer.on('passkey:abortNative', (_e, data?: { callId?: string }) => {
+  const callId = data && typeof data.callId === 'string' ? data.callId : '';
+  if (!callId) return;
+  window.dispatchEvent(new CustomEvent(abortNativeEventName, { detail: JSON.stringify({ callId }) }));
+});
 
 window.addEventListener(reqEventName, (ev) => {
   const raw = (ev as CustomEvent<string>).detail;
@@ -116,13 +130,14 @@ window.addEventListener(reqEventName, (ev) => {
     });
 });
 
-const passkeyBridgeScript = `(function(reqEv, resEv){
+const passkeyBridgeScript = `(function(reqEv, resEv, abortNativeEv){
   'use strict';
   if (window.__breezePasskeyBridge) return;
   window.__breezePasskeyBridge = true;
   if (!window.isSecureContext || !navigator.credentials || typeof window.PublicKeyCredential === 'undefined') return;
 
   var pending = new Map();
+  var nativeControllers = new Map();
   var seq = 0;
   window.addEventListener(resEv, function(ev){
     try {
@@ -133,22 +148,47 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
       entry(msg);
     } catch (e) {}
   });
+  window.addEventListener(abortNativeEv, function(ev){
+    try {
+      var msg = JSON.parse(ev.detail);
+      var ac = nativeControllers.get(msg.callId);
+      if (ac) {
+        nativeControllers.delete(msg.callId);
+        ac.abort(new DOMException('Passkey request cancelled by user', 'NotAllowedError'));
+      }
+    } catch (e) {}
+  });
 
-  function callMain(payload, signal) {
+  function callMain(payload, signal, timeoutMs) {
     return new Promise(function(resolve, reject){
       if (signal && signal.aborted) {
         reject(signal.reason || new DOMException('The operation was aborted.', 'AbortError'));
         return;
       }
       var callId = 'wa_' + (++seq) + '_' + Date.now();
+      var timerId = null;
+      var finish = function() {
+        if (timerId !== null) { clearTimeout(timerId); timerId = null; }
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
       var onAbort = function() {
         pending.delete(callId);
+        finish();
         callMain({ op: 'abort', abortCallId: callId }, null).catch(function(){});
-        reject(signal.reason || new DOMException('The operation was aborted.', 'AbortError'));
+        reject((signal && signal.reason) || new DOMException('The operation was aborted.', 'AbortError'));
       };
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      if (typeof timeoutMs === 'number' && isFinite(timeoutMs) && timeoutMs > 0) {
+        timerId = setTimeout(function(){
+          if (!pending.has(callId)) return;
+          pending.delete(callId);
+          finish();
+          callMain({ op: 'abort', abortCallId: callId }, null).catch(function(){});
+          reject(new DOMException('The operation timed out.', 'NotAllowedError'));
+        }, Math.min(timeoutMs, 600000));
+      }
       pending.set(callId, function(msg){
-        if (signal) signal.removeEventListener('abort', onAbort);
+        finish();
         if (msg.error) {
           reject(new DOMException(msg.error.message || 'Passkey operation failed', msg.error.name || 'NotAllowedError'));
           return;
@@ -162,7 +202,9 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
 
   function toU8(input) {
     if (!input) return new Uint8Array(0);
-    if (input instanceof ArrayBuffer) return new Uint8Array(input);
+    if (input instanceof ArrayBuffer || Object.prototype.toString.call(input) === '[object ArrayBuffer]') {
+      return new Uint8Array(input);
+    }
     if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
     return new Uint8Array(0);
   }
@@ -195,20 +237,21 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
     return btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
   }
 
-  function buildAttestationCredential(res) {
+  function buildAttestationCredential(res, requestedCredProps) {
     var rawId = b64UrlToBuf(res.rawIdB64);
     var clientDataJSON = b64ToBuf(res.clientDataJSONB64);
     var attestationObject = b64ToBuf(res.attestationObjectB64);
     var authData = b64ToBuf(res.authDataB64);
     var spki = b64ToBuf(res.publicKeySpkiB64);
     var transports = Array.isArray(res.transports) ? res.transports.slice() : ['internal'];
+    var extResults = requestedCredProps ? { credProps: { rk: true } } : {};
 
     var resp = Object.create(
       typeof AuthenticatorAttestationResponse !== 'undefined' ? AuthenticatorAttestationResponse.prototype : Object.prototype
     );
     Object.defineProperties(resp, {
-      clientDataJSON: { value: clientDataJSON, enumerable: true },
-      attestationObject: { value: attestationObject, enumerable: true },
+      clientDataJSON: { get: function(){ return clientDataJSON; }, enumerable: true },
+      attestationObject: { get: function(){ return attestationObject; }, enumerable: true },
       getTransports: { value: function(){ return transports.slice(); }, enumerable: true },
       getAuthenticatorData: { value: function(){ return authData.slice(0); }, enumerable: true },
       getPublicKey: { value: function(){ return spki.slice(0); }, enumerable: true },
@@ -217,12 +260,12 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
 
     var cred = Object.create(PublicKeyCredential.prototype);
     Object.defineProperties(cred, {
-      id: { value: res.id, enumerable: true },
-      rawId: { value: rawId, enumerable: true },
-      type: { value: 'public-key', enumerable: true },
-      authenticatorAttachment: { value: res.authenticatorAttachment || 'platform', enumerable: true },
-      response: { value: resp, enumerable: true },
-      getClientExtensionResults: { value: function(){ return {}; }, enumerable: true },
+      id: { get: function(){ return res.id; }, enumerable: true },
+      rawId: { get: function(){ return rawId; }, enumerable: true },
+      type: { get: function(){ return 'public-key'; }, enumerable: true },
+      authenticatorAttachment: { get: function(){ return res.authenticatorAttachment || 'platform'; }, enumerable: true },
+      response: { get: function(){ return resp; }, enumerable: true },
+      getClientExtensionResults: { value: function(){ return Object.assign({}, extResults); }, enumerable: true },
       toJSON: {
         value: function(){
           return {
@@ -230,7 +273,7 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
             rawId: bufToB64Url(rawId),
             type: 'public-key',
             authenticatorAttachment: res.authenticatorAttachment || 'platform',
-            clientExtensionResults: {},
+            clientExtensionResults: Object.assign({}, extResults),
             response: {
               clientDataJSON: bufToB64Url(clientDataJSON),
               attestationObject: bufToB64Url(attestationObject),
@@ -316,7 +359,7 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
           conditionalGet: false,
           userVerifyingPlatformAuthenticator: true,
           passkeyPlatformAuthenticator: true,
-          hybridTransport: true,
+          hybridTransport: false,
         });
       };
     }
@@ -324,9 +367,45 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
 
   function isCrossOriginFrame() {
     try {
-      return window.top !== window;
+      if (window.top === window) return false;
+      return window.top.location.origin !== window.location.origin;
     } catch (e) {
       return true;
+    }
+  }
+
+  function isFeatureAllowedByPolicy(featureName) {
+    try {
+      var pol = document.permissionsPolicy || document.featurePolicy;
+      if (pol && typeof pol.allowsFeature === 'function') {
+        return Boolean(pol.allowsFeature(featureName));
+      }
+    } catch (e) {}
+    return !isCrossOriginFrame();
+  }
+
+  async function runNativeFallback(origFn, options, requestId) {
+    var reqKey = requestId ? String(requestId) : ('native_' + (++seq));
+    var nativeAc = new AbortController();
+    var callerSignal = options && options.signal;
+    var onCallerAbort = function() {
+      nativeAc.abort((callerSignal && callerSignal.reason) || new DOMException('The operation was aborted.', 'AbortError'));
+    };
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        onCallerAbort();
+      } else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      }
+    }
+    nativeControllers.set(reqKey, nativeAc);
+    var nativeOpts = Object.assign({}, options, { signal: nativeAc.signal });
+    try {
+      return await origFn(nativeOpts);
+    } finally {
+      nativeControllers.delete(reqKey);
+      if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+      window.dispatchEvent(new CustomEvent(reqEv, { detail: JSON.stringify({ op: 'nativeDone', abortCallId: reqKey }) }));
     }
   }
 
@@ -334,10 +413,14 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
     if (!options || !options.publicKey) {
       return origCreate(options);
     }
+    var crossOrigin = isCrossOriginFrame();
+    if (crossOrigin && !isFeatureAllowedByPolicy('publickey-credentials-create')) {
+      throw new DOMException('PublicKeyCredential create is not allowed in cross-origin iframe by Permissions-Policy', 'NotAllowedError');
+    }
     var pk = options.publicKey;
     var payload = {
       op: 'create',
-      crossOrigin: isCrossOriginFrame(),
+      crossOrigin: crossOrigin,
       rpId: pk.rp && pk.rp.id ? String(pk.rp.id) : undefined,
       rpName: pk.rp && pk.rp.name ? String(pk.rp.name) : undefined,
       userIdB64: bufToB64(pk.user && pk.user.id),
@@ -350,11 +433,11 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
         : [],
       authenticatorAttachment: pk.authenticatorSelection && pk.authenticatorSelection.authenticatorAttachment
     };
-    var res = await callMain(payload, options.signal);
+    var res = await callMain(payload, options.signal, pk.timeout);
     if (res && res.fallbackNative) {
-      return origCreate(options);
+      return runNativeFallback(origCreate, options, res.requestId);
     }
-    return buildAttestationCredential(res);
+    return buildAttestationCredential(res, Boolean(pk.extensions && pk.extensions.credProps));
   };
 
   navigator.credentials.get = async function(options) {
@@ -364,23 +447,27 @@ const passkeyBridgeScript = `(function(reqEv, resEv){
     if (options.mediation === 'conditional' || options.mediation === 'silent') {
       return origGet(options);
     }
+    var crossOrigin = isCrossOriginFrame();
+    if (crossOrigin && !isFeatureAllowedByPolicy('publickey-credentials-get')) {
+      throw new DOMException('PublicKeyCredential get is not allowed in cross-origin iframe by Permissions-Policy', 'NotAllowedError');
+    }
     var pk = options.publicKey;
     var payload = {
       op: 'get',
-      crossOrigin: isCrossOriginFrame(),
+      crossOrigin: crossOrigin,
       rpId: pk.rpId ? String(pk.rpId) : undefined,
       challengeB64: bufToB64(pk.challenge),
       allowCredentialIds: Array.isArray(pk.allowCredentials)
         ? pk.allowCredentials.map(function(c){ return bufToB64Url(c && c.id); }).filter(Boolean)
         : []
     };
-    var res = await callMain(payload, options.signal);
+    var res = await callMain(payload, options.signal, pk.timeout);
     if (res && res.fallbackNative) {
-      return origGet(options);
+      return runNativeFallback(origGet, options, res.requestId);
     }
     return buildAssertionCredential(res);
   };
-})(${JSON.stringify(reqEventName)}, ${JSON.stringify(resEventName)});`;
+})(${JSON.stringify(reqEventName)}, ${JSON.stringify(resEventName)}, ${JSON.stringify(abortNativeEventName)});`;
 
 const chromeFullVersion = process.versions.chrome || '134.0.6998.205';
 const chromeMajorVersion = chromeFullVersion.split('.')[0] || '134';
@@ -642,3 +729,65 @@ window.addEventListener(
   },
   { passive: true, capture: true }
 );
+
+// Middle-click autoscroll (when enabled in Keyboard & Mouse settings)
+if (autoscrollEnabled) {
+  let active = false;
+  let anchorX = 0;
+  let anchorY = 0;
+  let curX = 0;
+  let curY = 0;
+  let rafId = 0;
+  let marker: HTMLDivElement | null = null;
+
+  const stopAutoscroll = () => {
+    if (!active) return;
+    active = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    marker?.remove();
+    marker = null;
+  };
+
+  const tick = () => {
+    if (!active) return;
+    const dx = curX - anchorX;
+    const dy = curY - anchorY;
+    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+      window.scrollBy(
+        Math.abs(dx) > 10 ? (dx - Math.sign(dx) * 10) * 0.22 : 0,
+        Math.abs(dy) > 10 ? (dy - Math.sign(dy) * 10) * 0.22 : 0
+      );
+    }
+    rafId = requestAnimationFrame(tick);
+  };
+
+  window.addEventListener('mousedown', (e) => {
+    if (active) {
+      stopAutoscroll();
+      e.preventDefault();
+      return;
+    }
+    if (e.button !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('a[href], input, textarea, select, button, [contenteditable="true"]')) return;
+    e.preventDefault();
+    active = true;
+    anchorX = e.clientX;
+    anchorY = e.clientY;
+    curX = e.clientX;
+    curY = e.clientY;
+    if (document.documentElement) {
+      marker = document.createElement('div');
+      marker.style.cssText = `position:fixed;left:${anchorX - 11}px;top:${anchorY - 11}px;width:22px;height:22px;border-radius:50%;border:2px solid #3b82f6;background:rgba(15,23,42,0.85);z-index:2147483647;pointer-events:none;`;
+      document.documentElement.appendChild(marker);
+    }
+    rafId = requestAnimationFrame(tick);
+  }, true);
+
+  window.addEventListener('mousemove', (e) => {
+    if (active) { curX = e.clientX; curY = e.clientY; }
+  }, { passive: true, capture: true });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') stopAutoscroll(); }, true);
+  window.addEventListener('blur', stopAutoscroll);
+}
