@@ -22,6 +22,8 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: 'file.newWindow', title: 'New Window', section: 'General', defaultCombo: 'Ctrl+N' },
   { id: 'file.newPrivateWindow', title: 'New Private Window', section: 'General', defaultCombo: 'Ctrl+Shift+N' },
   { id: 'file.closeWindow', title: 'Close Window', section: 'General', defaultCombo: 'Ctrl+Shift+W' },
+  { id: 'file.print', title: 'Print Page', section: 'General', defaultCombo: 'Ctrl+P' },
+  { id: 'file.savePage', title: 'Save Page As…', section: 'General', defaultCombo: 'Ctrl+S' },
 
   // Tabs
   { id: 'file.newTab', title: 'New Tab', section: 'Tabs', defaultCombo: 'Ctrl+T' },
@@ -61,11 +63,15 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
 
   // Tools
   { id: 'edit.find', title: 'Find on Page', section: 'Tools', defaultCombo: 'Ctrl+F' },
+  { id: 'edit.findNext', title: 'Find Next Match', section: 'Tools', defaultCombo: 'F3' },
+  { id: 'edit.findPrev', title: 'Find Previous Match', section: 'Tools', defaultCombo: 'Shift+F3' },
   { id: 'bookmarks.add', title: 'Bookmark This Page', section: 'Tools', defaultCombo: 'Ctrl+D' },
   { id: 'bookmarks.bar', title: 'Show / Hide Bookmarks Bar', section: 'Tools', defaultCombo: 'Ctrl+Shift+B' },
   { id: 'bookmarks.show', title: 'Bookmarks Manager', section: 'Tools', defaultCombo: 'Ctrl+Shift+O' },
   { id: 'history.show', title: 'History', section: 'Tools', defaultCombo: 'Ctrl+H' },
   { id: 'history.downloads', title: 'Downloads', section: 'Tools', defaultCombo: 'Ctrl+J' },
+  { id: 'privacy.clearData', title: 'Clear Browsing Data', section: 'Tools', defaultCombo: 'Ctrl+Shift+Delete' },
+  { id: 'view.source', title: 'View Page Source', section: 'Tools', defaultCombo: 'Ctrl+U' },
   { id: 'view.devtools', title: 'Developer Tools', section: 'Tools', defaultCombo: 'F12' },
   { id: 'view.devtoolsAlt', title: 'Developer Tools (Alt)', section: 'Tools', defaultCombo: 'Ctrl+Shift+I' },
 

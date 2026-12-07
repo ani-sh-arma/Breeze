@@ -217,6 +217,7 @@ export class PasskeyVault {
       alg: r.alg,
       createdAt: r.createdAt,
       lastUsedAt: r.lastUsedAt,
+      encryptedWithKeyring: r.encryptedWithKeyring,
     };
   }
 

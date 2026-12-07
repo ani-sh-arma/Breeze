@@ -188,6 +188,14 @@ export interface TabSplit {
   focused: string;
 }
 
+export interface TabErrorInfo {
+  code: number;
+  desc: string;
+  url: string;
+  isCertError?: boolean;
+  certHost?: string;
+}
+
 export interface TabSnapshot {
   id: string;
   url: string;
@@ -216,6 +224,7 @@ export interface TabSnapshot {
   security: 'https' | 'http' | 'local' | 'internal' | 'insecure';
   blockedPopups: string[];
   internalPage: InternalPage | null;
+  error?: TabErrorInfo | null;
   lastActiveAt: number;
   scrollY: number;
   thumbnailDataUrl: string | null;
@@ -289,6 +298,7 @@ export interface KeptLogin {
   user: string;
   used: number | null;
   clear: boolean;
+  encryptedWithKeyring?: boolean;
 }
 
 export interface InstalledExtension {
@@ -336,6 +346,34 @@ export interface PendingPasswordSave {
   clear: boolean;
 }
 
+export interface PendingPasswordFill {
+  requestId: string;
+  host: string;
+  user: string;
+}
+
+export interface PendingPermissionPrompt {
+  requestId: string;
+  origin: string;
+  permission: string;
+  label: string;
+  isShy: boolean;
+}
+
+export interface PendingExternalAppPrompt {
+  requestId: string;
+  url: string;
+  scheme: string;
+  sourceOrigin: string;
+}
+
+export interface PendingHttpAuthPrompt {
+  requestId: string;
+  host: string;
+  realm: string;
+  isProxy: boolean;
+}
+
 export interface PasskeySummary {
   id: string;
   rpId: string;
@@ -345,11 +383,13 @@ export interface PasskeySummary {
   alg: number;
   createdAt: number;
   lastUsedAt: number | null;
+  encryptedWithKeyring?: boolean;
 }
 
 export interface PendingPasskeyPrompt {
   requestId: string;
-  mode: 'create' | 'get';
+  mode: 'create' | 'get' | 'hardware-waiting';
+  hardwareOp?: 'create' | 'get';
   rpId: string;
   rpName: string;
   origin: string;
@@ -393,6 +433,10 @@ export interface BrowserStatePayload {
   vaultLogins: KeptLogin[];
   passkeys: PasskeySummary[];
   pendingPasskeyPrompt: PendingPasskeyPrompt | null;
+  pendingPermissionPrompt: PendingPermissionPrompt | null;
+  pendingPasswordFill: PendingPasswordFill | null;
+  pendingExternalAppPrompt: PendingExternalAppPrompt | null;
+  pendingHttpAuthPrompt: PendingHttpAuthPrompt | null;
   omniboxOpen: boolean;
   omniboxOverPage: boolean;
   floatingSidebarOpen: boolean;

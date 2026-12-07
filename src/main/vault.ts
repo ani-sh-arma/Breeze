@@ -46,7 +46,14 @@ export class Vault {
 
   all(): KeptLogin[] {
     return this.records
-      .map(({ id, host, user, used, clear }) => ({ id, host, user, used, clear }))
+      .map(({ id, host, user, used, clear, encryptedWithKeyring }) => ({
+        id,
+        host,
+        user,
+        used,
+        clear,
+        encryptedWithKeyring,
+      }))
       .sort((a, b) => (a.host === b.host ? a.user.localeCompare(b.user) : a.host.localeCompare(b.host)));
   }
 
@@ -62,13 +69,16 @@ export class Vault {
       ? this.records.filter((r) => r.host !== clean && Vault.registrable(r.host) === dom)
       : [];
     const byNewest = (a: StoredLoginRecord, b: StoredLoginRecord) => (b.used ?? 0) - (a.used ?? 0);
-    return [...exact.sort(byNewest), ...wider.sort(byNewest)].map(({ id, host: h, user, used, clear }) => ({
-      id,
-      host: h,
-      user,
-      used,
-      clear,
-    }));
+    return [...exact.sort(byNewest), ...wider.sort(byNewest)].map(
+      ({ id, host: h, user, used, clear, encryptedWithKeyring }) => ({
+        id,
+        host: h,
+        user,
+        used,
+        clear,
+        encryptedWithKeyring,
+      })
+    );
   }
 
   secret(host: string, user: string): string | null {

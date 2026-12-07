@@ -314,6 +314,9 @@ function syncOverlayPresence(): void {
     s.switcherOpen ||
     Boolean(s.peek) ||
     Boolean(s.pendingPasskeyPrompt) ||
+    Boolean(s.pendingPermissionPrompt) ||
+    Boolean(s.pendingExternalAppPrompt) ||
+    Boolean(s.pendingHttpAuthPrompt) ||
     s.hidingMode;
 
   let nextKey = 'none';
@@ -342,7 +345,7 @@ function syncOverlayPresence(): void {
       lastOverlayKey = nextKey;
       void window.searchUI.setOverlayActive(true, true, 'find');
     }
-  } else if (s.pendingPasswordSave) {
+  } else if (s.pendingPasswordSave || s.pendingPasswordFill) {
     nextKey = `password:${hasToast ? 1 : 0}`;
     if (nextKey !== lastOverlayKey) {
       lastOverlayKey = nextKey;
@@ -593,17 +596,21 @@ function renderSidebarContent(s: BrowserStatePayload, cur: TabSnapshot | null, i
     <button class="new-tab-row" data-action="tab:new" data-from-sidebar="1"><span class="new-tab-plus">${SVG_ICONS.plus}</span>${iconOnly ? '' : '<span>New Tab</span>'}</button>
     <div class="side-drag-spacer" data-dbl-max="1" title="Drag to move window (double-click to maximize)"></div>
     <div class="side-foot">
-      <div class="space-dock">
-        ${s.spaces
-          .map((sp) => {
-            const col = SPACE_COLORS[sp.colour ?? 0] ?? 'transparent';
-            return `<button class="space-dot ${sp.id === s.currentSpaceId ? 'active' : ''}" data-space-id="${esc(sp.id)}" data-from-sidebar="1" title="${esc(sp.name)} (Alt+A / Alt+S)">${renderSpaceIcon(sp.icon)}${
-              col !== 'transparent' ? `<span class="space-dot-pip" style="background:${col}"></span>` : ''
-            }</button>`;
-          })
-          .join('')}
-        <button class="space-dot space-add-btn" id="btn-new-space" title="New Space">${SVG_ICONS.plus}</button>
-      </div>
+      ${
+        s.prefs.usesSpaces || s.prefs.showsSpaceButtons || s.spaces.length > 1
+          ? `<div class="space-dock">
+              ${s.spaces
+                .map((sp) => {
+                  const col = SPACE_COLORS[sp.colour ?? 0] ?? 'transparent';
+                  return `<button class="space-dot ${sp.id === s.currentSpaceId ? 'active' : ''}" data-space-id="${esc(sp.id)}" data-from-sidebar="1" title="${esc(sp.name)} (Alt+A / Alt+S)">${renderSpaceIcon(sp.icon)}${
+                    col !== 'transparent' ? `<span class="space-dot-pip" style="background:${col}"></span>` : ''
+                  }</button>`;
+                })
+                .join('')}
+              <button class="space-dot space-add-btn" id="btn-new-space" title="New Space">${SVG_ICONS.plus}</button>
+            </div>`
+          : '<div></div>'
+      }
       ${
         !iconOnly
           ? `<div class="side-foot-aux">
@@ -691,10 +698,11 @@ function renderChrome(s: BrowserStatePayload): void {
       </div>`
     : '';
 
-  const flatBookmarks = flattenBookmarks(s.bookmarks).slice(0, 14);
+  const flatBookmarks = flattenBookmarks(s.bookmarks);
+  const topBarBookmarks = flatBookmarks.slice(0, 18);
   const bookmarksHtml = showTopBookmarksBar
     ? `<div class="bookmarks-bar">
-        ${flatBookmarks
+        ${topBarBookmarks
           .map(
             (b) =>
               `<button class="bm-chip" data-bm-url="${esc(b.url ?? '')}">${
@@ -702,6 +710,7 @@ function renderChrome(s: BrowserStatePayload): void {
               }</button>`
           )
           .join('')}
+        ${flatBookmarks.length > topBarBookmarks.length ? `<button class="bm-chip" data-action="tab:openUrl" data-url="breeze://bookmarks" title="View all ${flatBookmarks.length} bookmarks">+${flatBookmarks.length - topBarBookmarks.length} more…</button>` : ''}
         ${flatBookmarks.length === 0 ? '<span style="font-size:11.5px;color:var(--muted)">No bookmarks yet — press Ctrl+D to bookmark</span>' : ''}
       </div>`
     : '';
@@ -730,22 +739,33 @@ function renderChrome(s: BrowserStatePayload): void {
     ? `${activeSplit!.id}:${activeSplit!.tabs.join(',')}:${activeSplit!.sizes.map((n) => n.toFixed(2)).join(',')}:${activeSplit!.focused}`
     : '';
   const desiredStageKey = cur
-    ? cur.internalPage
-      ? `${cur.id}:internal:${cur.internalPage.kind}:${cur.internalPage.detail ?? ''}:${splitKey}`
-      : cur.url === 'about:blank'
-        ? `${cur.id}:blank:${s.effectiveDark}:${homeKey}:${splitKey}`
-        : `${cur.id}:web:${splitKey}`
+    ? cur.error
+      ? `${cur.id}:error:${cur.error.code}:${cur.error.url}:${splitKey}`
+      : cur.internalPage
+        ? `${cur.id}:internal:${cur.internalPage.kind}:${cur.internalPage.detail ?? ''}:${splitKey}`
+        : cur.url === 'about:blank'
+          ? `${cur.id}:blank:${s.effectiveDark}:${homeKey}:${splitKey}`
+          : `${cur.id}:web:${splitKey}`
     : 'none';
 
   const savedStage = chromeRoot.querySelector('#stage-slot');
   const isSettingsPage = cur?.internalPage?.kind === 'settings';
+  if (isSettingsPage && cur?.internalPage?.detail && cur.internalPage.detail !== settingsSection) {
+    const validSecs = ['overview', 'layout', 'address', 'tabs', 'appearance', 'spaces', 'privacy', 'general', 'shortcuts', 'extensions'];
+    if (validSecs.includes(cur.internalPage.detail)) {
+      settingsSection = cur.internalPage.detail;
+    }
+  }
   const prevSettingsScroll = isSettingsPage
     ? (savedStage?.querySelector('.settings-main') as HTMLElement | null)?.scrollTop ?? 0
-    : 0;
-  const searchWasFocused = isSettingsPage && document.activeElement?.id === 'settings-search';
-  const searchSelPos = searchWasFocused
-    ? ((document.activeElement as HTMLInputElement).selectionStart ?? settingsQuery.length)
-    : 0;
+    : (savedStage?.querySelector('.internal-page') as HTMLElement | null)?.scrollTop ?? 0;
+  const activeEl = document.activeElement as HTMLInputElement | null;
+  const activeInputId = activeEl?.id && ['settings-search', 'set-custom-engine', 'set-custom-suggest', 'ext-store-input'].includes(activeEl.id)
+    ? activeEl.id
+    : null;
+  const activeInputVal = activeInputId && activeEl ? activeEl.value : '';
+  const activeInputSelStart = activeInputId && activeEl ? (activeEl.selectionStart ?? activeInputVal.length) : 0;
+  const activeInputSelEnd = activeInputId && activeEl ? (activeEl.selectionEnd ?? activeInputVal.length) : 0;
 
   // Internal pages are live views of app state (history, downloads, vault,
   // extensions). Re-render them on every state push instead of keeping a
@@ -833,10 +853,20 @@ function renderChrome(s: BrowserStatePayload): void {
     if (isSettingsPage) {
       const sm = newSlot.querySelector('.settings-main') as HTMLElement | null;
       if (sm) sm.scrollTop = prevSettingsScroll;
-      if (searchWasFocused) {
-        const si = newSlot.querySelector('#settings-search') as HTMLInputElement | null;
-        si?.focus();
-        si?.setSelectionRange(searchSelPos, searchSelPos);
+    } else if (cur?.internalPage) {
+      const ip = newSlot.querySelector('.internal-page') as HTMLElement | null;
+      if (ip) ip.scrollTop = prevSettingsScroll;
+    }
+    if (activeInputId) {
+      const restoredInp = newSlot.querySelector(`#${activeInputId}`) as HTMLInputElement | null;
+      if (restoredInp) {
+        if (activeInputId !== 'settings-search' && activeInputVal) restoredInp.value = activeInputVal;
+        restoredInp.focus();
+        try {
+          restoredInp.setSelectionRange(activeInputSelStart, activeInputSelEnd);
+        } catch {
+          // ignore
+        }
       }
     }
   }
@@ -845,19 +875,76 @@ function renderChrome(s: BrowserStatePayload): void {
 }
 
 function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, tab: TabSnapshot): void {
+  if (tab.error) {
+    const err = tab.error;
+    slot.innerHTML = `
+      <div class="internal-page">
+        <div class="internal-inner" style="max-width:560px;padding-top:64px">
+          <h1 class="internal-h1">${err.isCertError ? 'Your connection is not private' : 'This site can’t be reached'}</h1>
+          <p class="internal-sub" style="word-break:break-all">${esc(err.url)}</p>
+          <div class="set-group" style="margin-bottom:16px">
+            <div class="set-row">
+              <div>
+                <div class="set-label">${err.isCertError ? 'Certificate validation failed' : 'Network or DNS error'}</div>
+                <div class="set-desc">${esc(err.desc)} (code ${err.code})</div>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${tab.canGoBack ? '<button class="btn" id="err-back">Go Back</button>' : ''}
+            <button class="btn primary" id="err-retry">Try Again</button>
+            ${err.isCertError ? '<button class="btn danger" id="err-proceed-cert">Proceed Anyway (Unsafe)</button>' : ''}
+          </div>
+        </div>
+      </div>
+    `;
+    slot.querySelector('#err-back')?.addEventListener('click', () => void window.searchUI.action('tab:back'));
+    slot.querySelector('#err-retry')?.addEventListener('click', () => void window.searchUI.action('error:retry'));
+    slot.querySelector('#err-proceed-cert')?.addEventListener('click', () => void window.searchUI.action('error:proceedCert'));
+    return;
+  }
   if (tab.internalPage) {
     renderInternalPage(slot, s, tab.internalPage.kind);
     return;
   }
   if (tab.url === 'about:blank') {
     let bgStyle = '';
-    if (s.prefs.homeTheme === 'solid') bgStyle = `background:${s.prefs.homeColor};`;
+    if (s.prefs.homeTheme === 'solid') bgStyle = `background:${esc(s.prefs.homeColor)};`;
     else if (s.prefs.homeTheme === 'gradient')
-      bgStyle = `background:linear-gradient(135deg, ${s.prefs.homeGradient[0]}, ${s.prefs.homeGradient[1]});`;
-    else if (s.prefs.homeTheme === 'custom' && s.prefs.homeImagePath)
-      bgStyle = `background:url("file://${esc(s.prefs.homeImagePath)}") center/cover no-repeat;`;
+      bgStyle = `background:linear-gradient(135deg, ${esc(s.prefs.homeGradient[0])}, ${esc(s.prefs.homeGradient[1])});`;
+    else if (s.prefs.homeTheme === 'custom' && s.prefs.homeImagePath) {
+      const normalizedImg = s.prefs.homeImagePath.startsWith('file://')
+        ? s.prefs.homeImagePath
+        : `file://${s.prefs.homeImagePath}`;
+      bgStyle = `background:url("${esc(encodeURI(normalizedImg))}") center/cover no-repeat;`;
+    }
 
-    const pins = s.prefs.homeTiles ? s.tabs.filter((t) => t.pin || t.url !== 'about:blank').slice(0, 8) : [];
+    const tileSeen = new Set<string>();
+    const homeTilesList: Array<{ title: string; url: string; letter: string }> = [];
+    if (s.prefs.homeTiles) {
+      for (const t of s.tabs) {
+        if (!t.url || t.url === 'about:blank' || tileSeen.has(t.url)) continue;
+        if (t.pin) {
+          tileSeen.add(t.url);
+          homeTilesList.push({
+            title: t.name || t.title,
+            url: t.url,
+            letter: (t.pin || t.title || 'S').charAt(0).toUpperCase(),
+          });
+        }
+      }
+      const topHistory = [...s.history].sort((a, b) => b.count - a.count || b.last - a.last);
+      for (const h of topHistory) {
+        if (homeTilesList.length >= 8) break;
+        if (!h.url || tileSeen.has(h.url)) continue;
+        tileSeen.add(h.url);
+        homeTilesList.push({
+          title: h.title || h.key,
+          url: h.url,
+          letter: (h.title || h.key || 'S').charAt(0).toUpperCase(),
+        });
+      }
+    }
     const curKey = `blank:${tab.id}`;
     if (omniboxKey !== curKey) {
       omniboxKey = curKey;
@@ -877,12 +964,13 @@ function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, ta
           <div id="suggest-box" class="suggest-list" style="display:none"></div>
         </div>
         ${
-          pins.length
-            ? `<div class="home-tiles">${pins
+          homeTilesList.length
+            ? `<div class="home-tiles">${homeTilesList
+                .slice(0, 8)
                 .map(
                   (t) => `
                 <div class="home-tile" data-open-url="${esc(t.url)}">
-                  <div class="home-tile-letter">${esc((t.pin || t.title || 'S').charAt(0).toUpperCase())}</div>
+                  <div class="home-tile-letter">${esc(t.letter)}</div>
                   <div class="home-tile-title">${esc(t.title)}</div>
                 </div>
               `
@@ -890,9 +978,23 @@ function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, ta
                 .join('')}</div>`
             : ''
         }
+        ${
+          s.prefs.showUpdateNotice
+            ? `<div style="margin-top:18px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)">
+                 <button class="btn" id="btn-open-release-notes">Breeze v${esc(s.platformInfo.appVersion)} — What’s New</button>
+                 <button class="btn" id="btn-dismiss-update-notice" title="Hide Release Notes Banner">×</button>
+               </div>`
+            : ''
+        }
       </div>
     `;
     wireOmniboxInputs(slot);
+    slot.querySelector('#btn-open-release-notes')?.addEventListener('click', () => {
+      void window.searchUI.action('tab:openUrl', { url: 'breeze://release-notes', inActiveTab: true });
+    });
+    slot.querySelector('#btn-dismiss-update-notice')?.addEventListener('click', () => {
+      void window.searchUI.action('prefs:update', { showUpdateNotice: false });
+    });
     if (APP_MODE === 'chrome' && lastFocusedBlankTabId !== tab.id) {
       lastFocusedBlankTabId = tab.id;
       requestAnimationFrame(() => {
@@ -927,7 +1029,7 @@ function renderStageInto(slot: HTMLElement, s: BrowserStatePayload, cur: TabSnap
     : [];
 
   if (splitPanes.length > 1 && activeSplit) {
-    const hasChromePane = splitPanes.some((t) => Boolean(t.internalPage) || t.url === 'about:blank');
+    const hasChromePane = splitPanes.some((t) => Boolean(t.internalPage) || Boolean(t.error) || t.url === 'about:blank');
     if (!hasChromePane) {
       slot.innerHTML = '';
       return;
@@ -939,7 +1041,7 @@ function renderStageInto(slot: HTMLElement, s: BrowserStatePayload, cur: TabSnap
       )
       .join('')}</div>`;
     splitPanes.forEach((t) => {
-      if (t.internalPage || t.url === 'about:blank') {
+      if (t.internalPage || t.error || t.url === 'about:blank') {
         const paneEl = slot.querySelector(`[data-split-slot="${t.id}"]`) as HTMLElement | null;
         if (paneEl) {
           paneEl.addEventListener('mousedown', () => {
@@ -1271,6 +1373,16 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
               keywords: 'custom search engine template',
             }
           ),
+          customRowHtml(
+            'Custom Suggestions URL Template',
+            'Optional OpenSearch JSON autocomplete endpoint with %s',
+            `<input class="text-input" id="set-custom-suggest" style="width:260px" value="${esc(p.customSuggest)}" placeholder="https://example.com/suggest?q=%s" ${p.engine !== 'custom' ? 'disabled' : ''} />`,
+            {
+              disabled: p.engine !== 'custom',
+              reason: 'Select Custom Template above to edit',
+              keywords: 'custom suggest autocomplete opensearch',
+            }
+          ),
           selectHtml('shiftEngine', 'Shift+Enter Alternate Engine', 'Hold Shift+Enter in address bar to search using this engine', p.shiftEngine, [
             ['none', 'Disabled'],
             ['duckduckgo', 'DuckDuckGo'],
@@ -1472,6 +1584,18 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             'Create a new workspace or export spaces & tabs to JSON',
             '<div style="display:flex;gap:8px"><button class="btn" id="set-open-new-space">New Space…</button><button class="btn" data-action="spaces:export">Export JSON</button></div>'
           ),
+          customRowHtml(
+            `Profiles (${s.profiles.length})`,
+            `Active profile: ${s.profiles.find((pr) => pr.id === s.currentProfileId)?.name ?? 'Personal'}`,
+            `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <select class="select-input" id="set-profile-select">
+                ${s.profiles.map((pr) => `<option value="${esc(pr.id)}" ${pr.id === s.currentProfileId ? 'selected' : ''}>${esc(pr.name)}</option>`).join('')}
+              </select>
+              <input class="text-input" id="set-profile-name" style="width:130px" placeholder="New profile…" />
+              <button class="btn" id="set-profile-create">Create</button>
+            </div>`,
+            { keywords: 'profile account switch create' }
+          ),
           ...s.spaces.map((sp) =>
             customRowHtml(
               `${sp.name}${sp.id === s.currentSpaceId ? ' (Active)' : ''}`,
@@ -1603,7 +1727,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
           toggleHtml('videoKeys', 'YouTube J/K/L & Ad Helper Keys', '', p.videoKeys),
           toggleHtml('backspaceGoesBack', 'Backspace Navigates Back Outside Text Inputs', '', p.backspaceGoesBack),
           toggleHtml('autoscroll', 'Middle-Click Autoscroll', '', p.autoscroll),
-          toggleHtml('smoothWheel', 'Smooth Scroll Wheel Physics', '', p.smoothWheel),
+          toggleHtml('smoothWheel', 'Smooth Scroll Wheel Physics (Restart Required)', '', p.smoothWheel),
         ],
         q
       );
@@ -1669,7 +1793,15 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             `<div style="display:flex;gap:8px;align-items:center"><input class="text-input" id="ext-store-input" style="width:240px" placeholder="https://chromewebstore.google.com/detail/..." /><button class="btn primary" id="ext-store-install">Install</button></div>`,
             { keywords: 'chrome web store crx install extension' }
           ),
-          customRowHtml('Load Unpacked Extension', `${s.extensions.length} installed`, '<button class="btn" data-action="ext:installUnpacked">Load Unpacked…</button>'),
+          customRowHtml(
+            'Load Unpacked Extension',
+            `${s.extensions.length} installed`,
+            `<button class="btn" data-action="ext:installUnpacked" ${!p.developerModeLocal ? 'disabled' : ''}>Load Unpacked…</button>`,
+            {
+              disabled: !p.developerModeLocal,
+              reason: 'Enable Developer Mode above to load unpacked extensions from UI',
+            }
+          ),
           customRowHtml(
             'Built-in Managers & Tools',
             '',
@@ -1812,6 +1944,17 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
     slot.querySelector('#set-custom-engine')?.addEventListener('change', (e) => {
       void window.searchUI.action('prefs:update', { customEngine: (e.target as HTMLInputElement).value });
     });
+    slot.querySelector('#set-custom-suggest')?.addEventListener('change', (e) => {
+      void window.searchUI.action('prefs:update', { customSuggest: (e.target as HTMLInputElement).value });
+    });
+    slot.querySelector('#set-profile-select')?.addEventListener('change', (e) => {
+      void window.searchUI.action('profile:switch', { id: (e.target as HTMLSelectElement).value });
+    });
+    slot.querySelector('#set-profile-create')?.addEventListener('click', () => {
+      const inp = slot.querySelector('#set-profile-name') as HTMLInputElement | null;
+      const name = inp?.value.trim();
+      if (name) void window.searchUI.action('profile:create', { name });
+    });
     slot.querySelector('#btn-clear-neversave')?.addEventListener('click', () => {
       void window.searchUI.action('prefs:update', { neverSaveHosts: [] });
     });
@@ -1941,20 +2084,39 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
 
   if (kind === 'bookmarks') {
     const flat = flattenBookmarks(s.bookmarks);
-    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><h1 class="internal-h1">Bookmarks</h1><p class="internal-sub">${flat.length} saved sites</p><div class="set-group">${flat
-      .map((b) => `<div class="set-row"><div><div class="set-label">${esc(b.title)}</div><div class="set-desc">${esc(b.url ?? '')}</div></div><div><button class="btn" data-open="${esc(b.url ?? '')}">Open</button> <button class="btn danger" data-bm-rm="${esc(b.id)}">Delete</button></div></div>`)
-      .join('')}</div></div></div>`;
+    const renderNodes = (nodes: BookmarkNode[], depth = 0): string =>
+      nodes
+        .map((node) => {
+          const pad = depth * 18;
+          if (node.url) {
+            return `<div class="set-row" style="padding-left:${14 + pad}px"><div><div class="set-label">${esc(node.title)}</div><div class="set-desc">${esc(node.url)}</div></div><div><button class="btn" data-open="${esc(node.url)}">Open</button> <button class="btn danger" data-bm-rm="${esc(node.id)}">Delete</button></div></div>`;
+          }
+          const kids = node.children ?? [];
+          return `<div class="set-row" style="padding-left:${14 + pad}px;background:var(--wash)"><div><div class="set-label">📁 ${esc(node.title)}</div><div class="set-desc">${kids.length} item${kids.length === 1 ? '' : 's'}</div></div><div><button class="btn danger" data-bm-rm="${esc(node.id)}">Delete Folder</button></div></div>${renderNodes(kids, depth + 1)}`;
+        })
+        .join('');
+    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h1 class="internal-h1">Bookmarks</h1><div style="display:flex;gap:8px"><input class="text-input" id="bm-new-folder-name" placeholder="New folder name…" style="width:170px" /><button class="btn" id="bm-add-folder">New Folder</button></div></div><p class="internal-sub">${flat.length} saved sites</p><div class="set-group">${
+      s.bookmarks.length ? renderNodes(s.bookmarks) : '<div class="set-row"><span class="set-desc">No bookmarks yet. Press Ctrl+D on any page to bookmark it.</span></div>'
+    }</div></div></div>`;
+    slot.querySelector('#bm-add-folder')?.addEventListener('click', () => {
+      const inp = slot.querySelector('#bm-new-folder-name') as HTMLInputElement | null;
+      const title = inp?.value.trim() || 'Folder';
+      void window.searchUI.action('bookmark:addFolder', { title });
+    });
     slot.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => window.searchUI.action('tab:openUrl', { url: (el as HTMLElement).dataset.open })));
     slot.querySelectorAll('[data-bm-rm]').forEach((el) => el.addEventListener('click', () => window.searchUI.action('bookmark:remove', { id: (el as HTMLElement).dataset.bmRm })));
     return;
   }
 
   if (kind === 'passwords') {
-    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;justify-content:space-between;align-items:center"><h1 class="internal-h1">Passwords & Passkeys</h1><button class="btn" id="pw-import-csv">Import CSV…</button></div><p class="internal-sub">${s.passkeys.length} saved passkeys · ${s.vaultLogins.length} saved logins</p><div class="section-title">Passkeys (${s.passkeys.length})</div><div class="set-group">${
+    const keyringWarning = !s.platformInfo.safeStorageAvailable
+      ? `<div class="set-group" style="border-color:var(--unsafe);margin-bottom:14px"><div class="set-row"><div><div class="set-label" style="color:var(--unsafe)">OS Keyring Unavailable</div><div class="set-desc">libsecret / GNOME Keyring is inactive in this session. New credentials saved now are stored unencrypted on disk.</div></div></div></div>`
+      : '';
+    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;justify-content:space-between;align-items:center"><h1 class="internal-h1">Passwords & Passkeys</h1><button class="btn" id="pw-import-csv">Import CSV…</button></div><p class="internal-sub">${s.passkeys.length} saved passkeys · ${s.vaultLogins.length} saved logins</p>${keyringWarning}<div class="section-title">Passkeys (${s.passkeys.length})</div><div class="set-group">${
       s.passkeys.length
         ? s.passkeys
             .map(
-              (pk) => `<div class="set-row"><div><div class="set-label">${esc(pk.rpId)}</div><div class="set-desc">${esc(pk.userDisplayName || pk.userName)}${pk.userName && pk.userDisplayName && pk.userName !== pk.userDisplayName ? ` (${esc(pk.userName)})` : ''} · Created ${new Date(pk.createdAt).toLocaleDateString()}</div></div><button class="btn danger" data-rm-pk="${esc(pk.id)}">Remove</button></div>`
+              (pk) => `<div class="set-row"><div><div class="set-label">${esc(pk.rpId)}${pk.encryptedWithKeyring === false ? ' <span style="font-size:11px;color:var(--unsafe)">(Unencrypted)</span>' : ''}</div><div class="set-desc">${esc(pk.userDisplayName || pk.userName)}${pk.userName && pk.userDisplayName && pk.userName !== pk.userDisplayName ? ` (${esc(pk.userName)})` : ''} · Created ${new Date(pk.createdAt).toLocaleDateString()}</div></div><button class="btn danger" data-rm-pk="${esc(pk.id)}">Remove</button></div>`
             )
             .join('')
         : '<div class="set-row"><span class="set-desc">No passkeys saved yet. Websites using WebAuthn / Passkeys will prompt to save here.</span></div>'
@@ -1962,7 +2124,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
       s.vaultLogins.length
         ? s.vaultLogins
             .map(
-              (v) => `<div class="set-row"><div><div class="set-label">${esc(v.host)}</div><div class="set-desc">${esc(v.user)}</div></div><div><button class="btn" data-copy-pw-host="${esc(v.host)}" data-copy-pw-user="${esc(v.user)}">Copy Password</button> <button class="btn danger" data-rm-pw-host="${esc(v.host)}" data-rm-pw-user="${esc(v.user)}">Remove</button></div></div>`
+              (v) => `<div class="set-row"><div><div class="set-label">${esc(v.host)}${v.encryptedWithKeyring === false ? ' <span style="font-size:11px;color:var(--unsafe)">(Unencrypted)</span>' : ''}</div><div class="set-desc">${esc(v.user)}</div></div><div><button class="btn" data-copy-pw-host="${esc(v.host)}" data-copy-pw-user="${esc(v.user)}">Copy Password</button> <button class="btn danger" data-rm-pw-host="${esc(v.host)}" data-rm-pw-user="${esc(v.user)}">Remove</button></div></div>`
             )
             .join('')
         : '<div class="set-row"><span class="set-desc">No saved passwords yet.</span></div>'
@@ -2165,6 +2327,20 @@ function renderOverlays(s: BrowserStatePayload): void {
     const shieldPaused = host && s.shieldPausedHosts.includes(host);
     const veils = host ? s.curtainByHost[host] ?? [] : [];
     const bookmarked = isUrlBookmarked(s.bookmarks, cur.url);
+    let curOrigin = '';
+    try {
+      const u = new URL(cur.url);
+      if (u.protocol === 'http:' || u.protocol === 'https:') curOrigin = u.origin.toLowerCase();
+    } catch {
+      curOrigin = '';
+    }
+    const originPerms = curOrigin ? (s.permissionsByOrigin[curOrigin] ?? {}) : {};
+    const permTypes: Array<{ id: string; label: string }> = [
+      { id: 'media', label: 'Camera & Mic' },
+      { id: 'geolocation', label: 'Location' },
+      { id: 'notifications', label: 'Notifications' },
+      { id: 'clipboard-read', label: 'Clipboard' },
+    ];
     const anchorStyle = s.prefs.sidebar && s.prefs.sidePosition === 'right'
       ? 'top:48px;right:14px;left:auto'
       : 'top:48px;left:14px;right:auto';
@@ -2182,7 +2358,100 @@ function renderOverlays(s: BrowserStatePayload): void {
             ${veils.length ? `<div class="set-row"><div class="set-label">Hidden (${veils.length})</div><button class="btn" id="sc-unveil">Manage</button></div>` : ''}
             <div class="set-row"><div class="set-label">Split / Zoom ${Math.round(cur.zoom * 100)}%</div><div><button class="btn" id="sc-z-out">${'−'}</button> <button class="btn" id="sc-z-in">+</button> <button class="btn" id="sc-split">Split</button></div></div>
           </div>
+          ${
+            curOrigin
+              ? `<div style="font-size:11px;font-weight:600;color:var(--muted);margin:10px 0 6px;display:flex;justify-content:space-between;align-items:center">
+                   <span>Site Permissions</span>
+                   ${Object.keys(originPerms).length ? '<button class="btn" id="sc-perms-clear" style="padding:2px 6px;font-size:11px">Reset All</button>' : ''}
+                 </div>
+                 <div class="set-group">
+                   ${permTypes
+                     .map((pt) => {
+                       const val: string = originPerms[pt.id] ?? 'ask';
+                       return `<div class="set-row"><div class="set-label">${pt.label}</div><select class="select-input" data-sc-perm="${pt.id}" style="padding:2px 6px;font-size:11.5px"><option value="ask" ${val === 'ask' ? 'selected' : ''}>Ask</option><option value="allow" ${val === 'allow' ? 'selected' : ''}>Allow</option><option value="deny" ${val === 'deny' ? 'selected' : ''}>Block</option></select></div>`;
+                     })
+                     .join('')}
+                 </div>`
+              : ''
+          }
           <div style="display:flex;gap:6px;margin-top:8px"><button class="btn" id="sc-copy-clean">Copy Clean Link</button><button class="btn" id="sc-devtools">DevTools</button></div>
+        </div>
+      </div>
+    `);
+  }
+
+  if (s.switcherOpen && s.switcherTabIds.length > 0) {
+    parts.push(`
+      <div class="modal-backdrop" id="switcher-backdrop">
+        <div class="switcher-card">
+          ${s.switcherTabIds
+            .map((tid, idx) => {
+              const t = s.tabs.find((x) => x.id === tid);
+              if (!t) return '';
+              const sel = idx === s.switcherIndex ? 'selected' : '';
+              return `
+                <div class="switcher-tile ${sel}" data-switch-tab="${esc(t.id)}">
+                  ${
+                    t.thumbnailDataUrl
+                      ? `<img class="switcher-thumb" src="${esc(t.thumbnailDataUrl)}" alt="" />`
+                      : `<div class="switcher-thumb" style="display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:600;color:var(--muted)">${esc((t.name || t.title || 'B').charAt(0).toUpperCase())}</div>`
+                  }
+                  <div style="font-size:12px;font-weight:500;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.name || t.title || 'New Tab')}</div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `);
+  }
+
+  if (s.pendingPermissionPrompt) {
+    const pm = s.pendingPermissionPrompt;
+    parts.push(`
+      <div class="modal-backdrop" id="perm-backdrop">
+        <div class="modal-card" style="max-width:420px">
+          <div style="font-weight:600;font-size:15px;margin-bottom:4px">${esc(pm.origin)} wants to use ${esc(pm.label)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:14px">${pm.isShy ? 'Private tab — permission applies to this request unless remembered.' : 'Choose whether to allow or block this capability for this site.'}</div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+            <button class="btn" id="pm-deny">Block</button>
+            <button class="btn" id="pm-allow-once">Allow Once</button>
+            <button class="btn primary" id="pm-allow">Always Allow</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  if (s.pendingExternalAppPrompt) {
+    const ea = s.pendingExternalAppPrompt;
+    parts.push(`
+      <div class="modal-backdrop" id="extapp-backdrop">
+        <div class="modal-card" style="max-width:440px">
+          <div style="font-weight:600;font-size:15px;margin-bottom:4px">Open external application (${esc(ea.scheme)}:)?</div>
+          <div style="font-size:12px;color:var(--muted);word-break:break-all;margin-bottom:14px">Requested by ${esc(ea.sourceOrigin)} → ${esc(ea.url)}</div>
+          <div style="display:flex;gap:8px;justify-content:flex-end">
+            <button class="btn" id="ea-cancel">Cancel</button>
+            <button class="btn primary" id="ea-open">Open App</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  if (s.pendingHttpAuthPrompt) {
+    const ha = s.pendingHttpAuthPrompt;
+    parts.push(`
+      <div class="modal-backdrop" id="httpauth-backdrop">
+        <div class="modal-card" style="max-width:420px">
+          <div style="font-weight:600;font-size:15px;margin-bottom:4px">Sign in to ${esc(ha.host)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:12px">${esc(ha.realm)}</div>
+          <input id="httpauth-user" class="text-input" style="width:100%;margin-bottom:8px" placeholder="Username" />
+          <input id="httpauth-pass" class="text-input" type="password" style="width:100%;margin-bottom:12px" placeholder="Password" />
+          <div style="display:flex;gap:8px;justify-content:flex-end">
+            <button class="btn" id="ha-cancel">Cancel</button>
+            <button class="btn primary" id="ha-submit">Sign In</button>
+          </div>
         </div>
       </div>
     `);
@@ -2190,48 +2459,62 @@ function renderOverlays(s: BrowserStatePayload): void {
 
   if (s.pendingPasskeyPrompt) {
     const pk = s.pendingPasskeyPrompt;
+    const headerTitle =
+      pk.mode === 'create'
+        ? 'Save Passkey'
+        : pk.mode === 'hardware-waiting'
+          ? 'Waiting for USB Security Key…'
+          : 'Sign in with Passkey';
     parts.push(`
       <div class="modal-backdrop" id="passkey-backdrop">
         <div class="modal-card" style="max-width:440px">
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
             <span class="passkey-badge-icon">${SVG_ICONS.lock}</span>
             <div>
-              <div style="font-weight:600;font-size:15px">${pk.mode === 'create' ? 'Save Passkey' : 'Sign in with Passkey'}</div>
+              <div style="font-weight:600;font-size:15px">${headerTitle}</div>
               <div style="font-size:12px;color:var(--muted)">${esc(pk.rpName || pk.rpId)} · ${esc(pk.rpId)}</div>
             </div>
           </div>
           ${
-            pk.mode === 'create'
-              ? pk.excluded
-                ? `<div class="set-group" style="margin:10px 0"><div class="set-row"><div><div class="set-label">Passkey already saved in Breeze</div><div class="set-desc">This site already has a Breeze passkey for this account, or you can use a hardware security key.</div></div></div></div>
+            pk.mode === 'hardware-waiting'
+              ? `<div class="set-group" style="margin:10px 0">
+                   <div class="set-row"><div><div class="set-label">Insert and touch your USB FIDO2 security key</div><div class="set-desc">Waiting for hardware key response for ${esc(pk.rpId)}…</div></div></div>
+                 </div>
+                 <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Note: On Linux, Electron does not provide an OS passkey dialog or Chrome’s phone/tablet QR prompt (“other devices”). If your passkey lives on a phone or OS keychain, click Cancel and use another sign-in option (e.g. More options on GitHub), or save a passkey directly in Breeze.</div>
+                 <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                   <button class="btn primary" id="pk-cancel">Cancel</button>
+                 </div>`
+              : pk.mode === 'create'
+                ? pk.excluded
+                  ? `<div class="set-group" style="margin:10px 0"><div class="set-row"><div><div class="set-label">Passkey already saved in Breeze</div><div class="set-desc">This site already has a Breeze passkey for this account, or you can use a USB security key.</div></div></div></div>
+                     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                       <button class="btn" id="pk-cancel">Cancel</button>
+                       <button class="btn primary" id="pk-hardware">Use USB Security Key</button>
+                     </div>`
+                  : `<div class="set-group" style="margin:10px 0">
+                       <div class="set-row"><div><div class="set-label">${esc(pk.userDisplayName || pk.userName || 'Passkey')}</div><div class="set-desc">${esc(pk.userName || pk.origin)}</div></div></div>
+                     </div>
+                     <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Stored encrypted in Breeze Passkey Vault (or register an external USB FIDO2 key).</div>
+                     <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+                       <button class="btn" id="pk-cancel">Cancel</button>
+                       <button class="btn" id="pk-hardware">Use USB Security Key</button>
+                       <button class="btn primary" id="pk-save">Save Passkey</button>
+                     </div>`
+                : `<div class="set-group" style="margin:10px 0">
+                     ${
+                       pk.candidates.length
+                         ? pk.candidates
+                             .map(
+                               (c) => `<div class="set-row" style="cursor:pointer" data-pk-select="${esc(c.id)}"><div><div class="set-label">${esc(c.userDisplayName || c.userName)}</div><div class="set-desc">${esc(c.userName)} · ${esc(c.rpId)}</div></div><button class="btn primary" data-pk-select="${esc(c.id)}">Continue</button></div>`
+                             )
+                             .join('')
+                         : `<div class="set-row"><div><div class="set-label">No Breeze passkey saved for ${esc(pk.rpId)}</div><div class="set-desc">Use a plugged-in USB FIDO2 security key, or click Cancel and pick another sign-in option (phone/QR & OS passkey dialogs are not supported in Electron on Linux).</div></div></div>`
+                     }
+                   </div>
                    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
                      <button class="btn" id="pk-cancel">Cancel</button>
-                     <button class="btn primary" id="pk-hardware">Use Security Key</button>
+                     <button class="btn" id="pk-hardware">Use USB Security Key</button>
                    </div>`
-                : `<div class="set-group" style="margin:10px 0">
-                     <div class="set-row"><div><div class="set-label">${esc(pk.userDisplayName || pk.userName || 'Passkey')}</div><div class="set-desc">${esc(pk.userName || pk.origin)}</div></div></div>
-                   </div>
-                   <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Stored encrypted in Breeze Passkey Vault (or use an external FIDO2 USB key).</div>
-                   <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
-                     <button class="btn" id="pk-cancel">Cancel</button>
-                     <button class="btn" id="pk-hardware">Use Security Key</button>
-                     <button class="btn primary" id="pk-save">Save Passkey</button>
-                   </div>`
-              : `<div class="set-group" style="margin:10px 0">
-                   ${
-                     pk.candidates.length
-                       ? pk.candidates
-                           .map(
-                             (c) => `<div class="set-row" style="cursor:pointer" data-pk-select="${esc(c.id)}"><div><div class="set-label">${esc(c.userDisplayName || c.userName)}</div><div class="set-desc">${esc(c.userName)} · ${esc(c.rpId)}</div></div><button class="btn primary" data-pk-select="${esc(c.id)}">Continue</button></div>`
-                           )
-                           .join('')
-                       : `<div class="set-row"><span class="set-desc">No Breeze passkey saved for ${esc(pk.rpId)}. Use a hardware security key if registered.</span></div>`
-                   }
-                 </div>
-                 <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
-                   <button class="btn" id="pk-cancel">Cancel</button>
-                   <button class="btn" id="pk-hardware">Use Security Key</button>
-                 </div>`
           }
         </div>
       </div>
@@ -2324,11 +2607,24 @@ function renderOverlays(s: BrowserStatePayload): void {
     parts.push(`
       <div class="save-password-banner">
         <div style="font-weight:600;margin-bottom:4px">Save password for ${esc(pw.host)}?</div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:10px">${esc(pw.user || '(no username)')}</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px">${esc(pw.user || '(no username)')}</div>
+        ${!s.platformInfo.safeStorageAvailable ? '<div style="font-size:11px;color:var(--unsafe);margin-bottom:8px">Warning: OS keyring unavailable — stored unencrypted on disk.</div>' : ''}
         <div style="display:flex;gap:6px;justify-content:flex-end">
           <button class="btn" id="pw-never">Never</button>
           <button class="btn" id="pw-dismiss">Not Now</button>
           <button class="btn primary" id="pw-save">Save</button>
+        </div>
+      </div>
+    `);
+  } else if (s.pendingPasswordFill) {
+    const pf = s.pendingPasswordFill;
+    parts.push(`
+      <div class="save-password-banner">
+        <div style="font-weight:600;margin-bottom:4px">Fill saved login for ${esc(pf.host)}?</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px">${esc(pf.user || '(saved account)')}</div>
+        <div style="display:flex;gap:6px;justify-content:flex-end">
+          <button class="btn" id="pw-fill-dismiss">Dismiss</button>
+          <button class="btn primary" id="pw-fill-confirm">Fill Password</button>
         </div>
       </div>
     `);
@@ -2737,6 +3033,47 @@ function wireOverlayHandlers(container: HTMLElement, s: BrowserStatePayload, hos
   container.querySelector('#sc-split')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('command:run', { id: 'tabs.split' }); });
   container.querySelector('#sc-copy-clean')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:copyCleanLink'); });
   container.querySelector('#sc-devtools')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:devtools'); });
+  container.querySelector('#sc-perms-clear')?.addEventListener('click', () => {
+    void window.searchUI.action('permission:clearOrigin', { origin: activeTab(s)?.url });
+  });
+  container.querySelectorAll('[data-sc-perm]').forEach((el) => {
+    el.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      const perm = sel.dataset.scPerm!;
+      const decision = sel.value === 'allow' || sel.value === 'deny' ? sel.value : null;
+      void window.searchUI.action('permission:set', { origin: activeTab(s)?.url, permission: perm, decision });
+    });
+  });
+
+  container.querySelector('#pm-deny')?.addEventListener('click', () => {
+    void window.searchUI.action('permission:respond', { requestId: s.pendingPermissionPrompt?.requestId, allow: false, remember: true });
+  });
+  container.querySelector('#pm-allow-once')?.addEventListener('click', () => {
+    void window.searchUI.action('permission:respond', { requestId: s.pendingPermissionPrompt?.requestId, allow: true, remember: false });
+  });
+  container.querySelector('#pm-allow')?.addEventListener('click', () => {
+    void window.searchUI.action('permission:respond', { requestId: s.pendingPermissionPrompt?.requestId, allow: true, remember: true });
+  });
+
+  container.querySelector('#ea-cancel')?.addEventListener('click', () => void window.searchUI.action('externalApp:respond', { allow: false }));
+  container.querySelector('#ea-open')?.addEventListener('click', () => void window.searchUI.action('externalApp:respond', { allow: true }));
+
+  const haUser = container.querySelector('#httpauth-user') as HTMLInputElement | null;
+  const haPass = container.querySelector('#httpauth-pass') as HTMLInputElement | null;
+  if (haUser) haUser.focus();
+  container.querySelector('#ha-cancel')?.addEventListener('click', () => {
+    void window.searchUI.action('httpAuth:respond', { requestId: s.pendingHttpAuthPrompt?.requestId, submit: false });
+  });
+  const submitHttpAuth = () => {
+    void window.searchUI.action('httpAuth:respond', {
+      requestId: s.pendingHttpAuthPrompt?.requestId,
+      submit: true,
+      username: haUser?.value ?? '',
+      password: haPass?.value ?? '',
+    });
+  };
+  container.querySelector('#ha-submit')?.addEventListener('click', submitHttpAuth);
+  haPass?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitHttpAuth(); });
 
   container.querySelector('#passkey-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'passkey-backdrop') void window.searchUI.action('passkey:cancel');
@@ -2874,6 +3211,8 @@ function wireOverlayHandlers(container: HTMLElement, s: BrowserStatePayload, hos
   container.querySelector('#pw-save')?.addEventListener('click', () => void window.searchUI.action('vault:acceptPending'));
   container.querySelector('#pw-never')?.addEventListener('click', () => void window.searchUI.action('vault:neverPending'));
   container.querySelector('#pw-dismiss')?.addEventListener('click', () => void window.searchUI.action('vault:dismissPending'));
+  container.querySelector('#pw-fill-confirm')?.addEventListener('click', () => void window.searchUI.action('vault:confirmFill'));
+  container.querySelector('#pw-fill-dismiss')?.addEventListener('click', () => void window.searchUI.action('vault:dismissFill'));
 
   container.querySelector('#switcher-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'switcher-backdrop') {
