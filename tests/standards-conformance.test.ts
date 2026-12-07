@@ -58,8 +58,16 @@ test('Standards [Electron/Chromium Isolation]: all BrowserWindow/WebContentsView
   assert.match(bwSrc, /setWindowOpenHandler\(\(\) => \(\{ action: 'deny' \}\)\)/);
   assert.match(bwSrc, /isAllowedWebNavigationUrl/);
 
+  // Chromium web platform handlers: unload protection, cert errors, HTTP auth, fullscreen, displayMedia
+  assert.match(bwSrc, /will-prevent-unload/);
+  assert.match(bwSrc, /certificate-error/);
+  assert.match(bwSrc, /'login'/);
+  assert.match(bwSrc, /setDisplayMediaRequestHandler/);
+  assert.match(bwSrc, /enter-html-full-screen/);
+
   const indexSrc = fs.readFileSync(path.join(SRC, 'main', 'index.ts'), 'utf8');
   assert.match(indexSrc, /isPrivilegedChromeSender/);
+  assert.match(indexSrc, /--private/);
 });
 
 test('Standards [W3C GPC & WebAuthn & Permissions]: GPC DOM + HTTP header and secure context modules are wired', () => {

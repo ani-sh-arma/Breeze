@@ -123,9 +123,25 @@ before(async () => {
         </body></html>`);
       return;
     }
+    if (urlPath.startsWith('/login')) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><head><title>Login</title></head><body>
+        <form id="login-form">
+          <input id="u" type="email" autocomplete="username" />
+          <input id="p" type="password" />
+          <button type="submit">Sign In</button>
+        </form>
+      </body></html>`);
+      return;
+    }
     if (urlPath.startsWith('/page-b')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end('<!doctype html><html><head><title>Page Beta</title></head><body><h1>Page Beta</h1></body></html>');
+      return;
+    }
+    if (urlPath.startsWith('/iframe-cookie-host')) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html><body><iframe src="http://127.0.0.1:${secondaryPort}/set-and-echo-cookie"></iframe></body></html>`);
       return;
     }
     if (urlPath.startsWith('/tracker-host')) {
@@ -148,6 +164,20 @@ before(async () => {
 
   secondaryServer = http.createServer((req, res) => {
     const urlPath = req.url || '/';
+    if (urlPath.startsWith('/set-and-echo-cookie')) {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'set-cookie': 'breeze_3p=1; Path=/; SameSite=Lax',
+      });
+      res.end(`<!doctype html><html><body><script>fetch('/cookie-echo').then(r=>r.json()).then(d=>{ window.top.postMessage({ cookieEcho: d.cookie }, '*'); });</script></body></html>`);
+      return;
+    }
+    if (urlPath.startsWith('/cookie-echo')) {
+      seenTrackerRequests.push(`cookie:${req.headers.cookie ?? ''}`);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ cookie: req.headers.cookie ?? null }));
+      return;
+    }
     if (urlPath.startsWith('/pagead/') || urlPath.startsWith('/adserver/')) {
       seenTrackerRequests.push(urlPath);
       res.writeHead(200, { 'content-type': 'application/javascript', 'access-control-allow-origin': '*' });
@@ -738,4 +768,298 @@ test('E2E [Spaces, Private Isolation, Bookmarks, Vault, Downloads & Extensions]:
   assert.ok(pState.bookmarks.some((b) => b.url === url));
   assert.ok(pState.history.some((h) => h.url === url));
   assert.ok(crypto.randomBytes(4).length === 4);
+});
+
+test('E2E [Security, Standards & Bug Fixes]: permissions prompt, click-to-fill vault, data: block, Dusk body check, Reader listener preservation, Switcher & Error page', async () => {
+  const localArticle = `http://localhost:${primaryPort}/article`;
+  const localPageB = `http://localhost:${primaryPort}/page-b`;
+
+  // 1. Reader mode restores live DOM nodes & event listeners without wiping JS closures
+  const readerTab = (await rpc(sockPath, { cmd: 'open', url: localArticle, foreground: true, bench: false })).id as string;
+  await rpc(sockPath, { cmd: 'wait', id: readerTab });
+  await rpc(sockPath, {
+    cmd: 'pageEval',
+    id: readerTab,
+    code: `(() => {
+      window.__listenerAlive = false;
+      document.getElementById('needle').addEventListener('click', () => { window.__listenerAlive = true; });
+      return true;
+    })()`,
+  });
+  await rpc(sockPath, { cmd: 'action', name: 'reader:toggle' });
+  await rpc(sockPath, { cmd: 'action', name: 'reader:toggle' });
+  await rpc(sockPath, {
+    cmd: 'pageEval',
+    id: readerTab,
+    code: `document.getElementById('needle').click(); true`,
+  });
+  const alive = (await rpc(sockPath, { cmd: 'pageEval', id: readerTab, code: 'Boolean(window.__listenerAlive)' })).value;
+  assert.equal(alive, true);
+
+  // 2. Dusk skips sites with dark <body> background even when <html> background is transparent
+  await rpc(sockPath, { cmd: 'action', name: 'prefs:update', payload: { look: 'dark', duskEnabled: true } });
+  await rpc(sockPath, {
+    cmd: 'pageEval',
+    id: readerTab,
+    code: `document.documentElement.style.background = 'transparent'; document.body.style.background = '#111111'; true`,
+  });
+  await rpc(sockPath, { cmd: 'action', name: 'dusk:toggleSite' }); // clear any cached override if needed
+  await rpc(sockPath, { cmd: 'action', name: 'dusk:toggleSite' });
+  // Ensure fresh Dusk evaluation via prefs toggle
+  await rpc(sockPath, { cmd: 'action', name: 'prefs:update', payload: { duskEnabled: false } });
+  await rpc(sockPath, { cmd: 'action', name: 'prefs:update', payload: { duskEnabled: true } });
+  await new Promise((r) => setTimeout(r, 120));
+  const darkSiteInverted = (
+    await rpc(sockPath, { cmd: 'pageEval', id: readerTab, code: 'Boolean(document.getElementById("__search-dusk-style"))' })
+  ).value;
+  assert.equal(darkSiteInverted, false);
+  await rpc(sockPath, { cmd: 'action', name: 'prefs:update', payload: { duskEnabled: false, look: 'system' } });
+
+  // 3. Content-initiated data: window.open is blocked
+  const dataPopupBlocked = (
+    await rpc(sockPath, { cmd: 'pageEval', id: readerTab, code: `window.open('data:text/html,<h1>spoof</h1>') === null` })
+  ).value;
+  assert.equal(dataPopupBlocked, true);
+
+  // 4. PermissionsManager blocks silent Notification grant and prompts user interactively
+  const notifPromise = rpc(sockPath, {
+    cmd: 'pageEval',
+    id: readerTab,
+    code: `Notification.requestPermission()`,
+  });
+  await waitForCondition(async () => {
+    const s = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+    return s.pendingPermissionPrompt?.permission === 'notifications';
+  });
+  await rpc(sockPath, {
+    cmd: 'action',
+    name: 'permission:respond',
+    payload: { allow: false, remember: true },
+  });
+  const notifResult = (await notifPromise).value;
+  assert.equal(notifResult, 'denied');
+  await rpc(sockPath, {
+    cmd: 'action',
+    name: 'permission:clearOrigin',
+    payload: { origin: `http://localhost:${primaryPort}` },
+  });
+
+  // 5. Ctrl+Tab switcher overlay opens & switches tabs on commit
+  const tab2 = (await rpc(sockPath, { cmd: 'open', url: localPageB, foreground: true, bench: false })).id as string;
+  await rpc(sockPath, { cmd: 'wait', id: tab2 });
+  await rpc(sockPath, { cmd: 'action', name: 'command:run', payload: { id: 'tabs.recentSwitcher' } });
+  let swState = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.equal(swState.switcherOpen, true);
+  assert.ok(swState.switcherTabIds.length >= 2);
+  await rpc(sockPath, { cmd: 'action', name: 'switcher:select', payload: { id: readerTab } });
+  swState = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.equal(swState.switcherOpen, false);
+  assert.equal(swState.activeTabId, readerTab);
+
+  // 6. Reopen closed tab preserves TabNavigationStack
+  await rpc(sockPath, { cmd: 'action', name: 'tab:select', payload: { id: tab2 } });
+  await rpc(sockPath, { cmd: 'action', name: 'tab:openUrl', payload: { url: localArticle, inActiveTab: true, foreground: true } });
+  await rpc(sockPath, { cmd: 'wait', id: tab2 });
+  await rpc(sockPath, { cmd: 'action', name: 'tab:close', payload: { id: tab2 } });
+  await rpc(sockPath, { cmd: 'action', name: 'tab:reopen' });
+  const reopenedState = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  const reopenedActive = reopenedState.tabs.find((t) => t.id === reopenedState.activeTabId)!;
+  assert.equal(reopenedActive.url, localArticle);
+  assert.equal(reopenedActive.canGoBack, true);
+
+  // 7. Failed navigation populates tab.snapshot.error cleanly
+  const errTab = (await rpc(sockPath, { cmd: 'open', url: 'http://127.0.0.1:1/unreachable', foreground: true, bench: true })).id as string;
+  await waitForCondition(async () => {
+    const s = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+    return Boolean(s.tabs.find((t) => t.id === errTab)?.error);
+  });
+  const errState = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.ok(errState.tabs.find((t) => t.id === errTab)?.error);
+
+  // 8. Click-to-fill password vault: focus offers banner (does NOT silently fill), confirm fills, shy tab never offers
+  await rpc(sockPath, { cmd: 'action', name: 'vault:save', payload: { host: 'localhost', user: 'alice', password: 'secret-pw-123' } });
+  const loginTab = (await rpc(sockPath, { cmd: 'open', url: `http://localhost:${primaryPort}/login`, foreground: true, bench: true })).id as string;
+  await rpc(sockPath, { cmd: 'wait', id: loginTab });
+  await rpc(sockPath, { cmd: 'pageEval', id: loginTab, code: `document.getElementById('p').focus(); true` });
+  await waitForCondition(async () => {
+    const s = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+    return s.pendingPasswordFill?.host === 'localhost' && s.pendingPasswordFill?.user === 'alice';
+  });
+  // Before user clicks Fill, password input MUST still be empty (prevents silent harvesting)
+  const beforeFill = (await rpc(sockPath, { cmd: 'pageEval', id: loginTab, code: `document.getElementById('p').value` })).value;
+  assert.equal(beforeFill, '');
+  await rpc(sockPath, { cmd: 'action', name: 'vault:confirmFill' });
+  await waitForCondition(async () => {
+    const v = (await rpc(sockPath, { cmd: 'pageEval', id: loginTab, code: `document.getElementById('p').value` })).value;
+    return v === 'secret-pw-123';
+  });
+  // Shy tab in normal window never offers password fill
+  const shyLoginTab = (await rpc(sockPath, { cmd: 'open', url: `http://localhost:${primaryPort}/login`, foreground: true, shy: true, bench: true })).id as string;
+  await rpc(sockPath, { cmd: 'wait', id: shyLoginTab });
+  await rpc(sockPath, { cmd: 'pageEval', id: shyLoginTab, code: `document.getElementById('p').focus(); true` });
+  await new Promise((r) => setTimeout(r, 150));
+  const shyState = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.equal(shyState.pendingPasswordFill, null);
+
+  // 9. External app scheme opens confirmation prompt instead of silent launch
+  await rpc(sockPath, {
+    cmd: 'pageEval',
+    id: loginTab,
+    code: `window.open('magnet:?xt=urn:btih:12345'); true`,
+  });
+  await waitForCondition(async () => {
+    const s = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+    return s.pendingExternalAppPrompt?.scheme === 'magnet';
+  });
+  await rpc(sockPath, { cmd: 'action', name: 'externalApp:respond', payload: { allow: false } });
+  const afterExtApp = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.equal(afterExtApp.pendingExternalAppPrompt, null);
+
+  // 10. Shield strips third-party cookies even inside a third-party iframe when keepsSignIns is false
+  seenTrackerRequests.length = 0;
+  await rpc(sockPath, { cmd: 'action', name: 'prefs:update', payload: { keepsSignIns: false } });
+  const cookieHostTab = (
+    await rpc(sockPath, { cmd: 'open', url: `http://localhost:${primaryPort}/iframe-cookie-host`, foreground: true, bench: true })
+  ).id as string;
+  await waitForCondition(async () => seenTrackerRequests.some((x) => x.startsWith('cookie:')));
+  const seenCookieLine = seenTrackerRequests.find((x) => x.startsWith('cookie:'));
+  assert.equal(seenCookieLine, 'cookie:');
+  await rpc(sockPath, { cmd: 'action', name: 'prefs:update', payload: { keepsSignIns: true } });
+  await rpc(sockPath, { cmd: 'action', name: 'tab:close', payload: { id: cookieHostTab } });
+
+  // 11. Space split isolation, Bookmark folder, Profile switch, & Shortcuts
+  const spExtra = (await rpc(sockPath, { cmd: 'action', name: 'space:create', payload: { name: 'SplitCheck', colour: 4 } })).result;
+  const spHomeId = (await rpc(sockPath, { cmd: 'probe' })).state.spaces[0].id as string;
+  await rpc(sockPath, { cmd: 'action', name: 'space:switch', payload: { id: spHomeId } });
+  const sA = (await rpc(sockPath, { cmd: 'open', url: localArticle, foreground: true, bench: false })).id as string;
+  const sB = (await rpc(sockPath, { cmd: 'open', url: localPageB, foreground: true, bench: false })).id as string;
+  await rpc(sockPath, { cmd: 'action', name: 'split:create', payload: { leftId: sA, rightId: sB } });
+  await rpc(sockPath, { cmd: 'action', name: 'space:clearUnpinned', payload: { id: spExtra.id } });
+  const afterClear = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.ok(afterClear.splits.some((sp) => sp.tabs.includes(sA) && sp.tabs.includes(sB)));
+  await rpc(sockPath, { cmd: 'action', name: 'split:separate' });
+  await rpc(sockPath, { cmd: 'action', name: 'space:delete', payload: { id: spExtra.id } });
+
+  await rpc(sockPath, { cmd: 'action', name: 'bookmark:addFolder', payload: { title: 'DevDocs' } });
+  const prof2 = (await rpc(sockPath, { cmd: 'action', name: 'profile:create', payload: { name: 'WorkProf' } })).result;
+  await rpc(sockPath, { cmd: 'action', name: 'profile:switch', payload: { id: prof2.id } });
+  let profState = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.equal(profState.currentProfileId, prof2.id);
+  const defaultProfId = profState.profiles[0].id;
+  await rpc(sockPath, { cmd: 'action', name: 'profile:switch', payload: { id: defaultProfId } });
+  profState = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.ok(profState.bookmarks.some((b) => b.url === null && b.title === 'DevDocs'));
+
+  await rpc(sockPath, { cmd: 'action', name: 'command:run', payload: { id: 'privacy.clearData' } });
+  const privSettingsState = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  const privSettingsTab = privSettingsState.tabs.find((t) => t.id === privSettingsState.activeTabId);
+  assert.equal(privSettingsTab?.url, 'breeze://settings/privacy');
+
+  // 12. CLI --private flag launches directly into a Private Window
+  const privDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'breeze-e2e-priv-'));
+  const privSock = path.join(privDataDir, 'breeze-browser-privcli', 'bench.sock');
+  const electronBin = path.join(PROJECT_DIR, 'node_modules', '.bin', 'electron');
+  const privChild = spawn(electronBin, [PROJECT_DIR, '--private', '--no-sandbox', '--ozone-platform=headless', '--disable-gpu'], {
+    env: {
+      ...process.env,
+      XDG_DATA_HOME: privDataDir,
+      BREEZE_PROBE: 'privcli',
+      BREEZE_NO_SANDBOX: '1',
+    },
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  try {
+    await waitForFile(privSock, 15000);
+    const privProbe = (await rpc(privSock, { cmd: 'probe' })).state as BrowserStatePayload;
+    assert.equal(privProbe.isPrivate, true);
+    await rpc(privSock, { cmd: 'quit' }, 3000).catch(() => {});
+  } finally {
+    try { privChild.kill('SIGKILL'); } catch {}
+  }
+
+  // 13. Passkey hardware-waiting mode cleanly aborts native get & unlocks overlay/sidebar
+  const pkTab = (await rpc(sockPath, { cmd: 'open', url: localArticle, foreground: true, bench: false })).id as string;
+  await rpc(sockPath, { cmd: 'wait', id: pkTab });
+  const caps = (
+    await rpc(sockPath, {
+      cmd: 'pageEval',
+      id: pkTab,
+      code: `(async () => PublicKeyCredential.getClientCapabilities ? await PublicKeyCredential.getClientCapabilities() : null)()`,
+    })
+  ).value as Record<string, boolean> | null;
+  if (caps) {
+    assert.equal(caps.hybridTransport, false);
+    assert.equal(caps.passkeyPlatformAuthenticator, true);
+    assert.equal(caps.userVerifyingPlatformAuthenticator, true);
+  }
+  const getPendingPromise = rpc(sockPath, {
+    cmd: 'pageEval',
+    id: pkTab,
+    code: `(async () => {
+      try {
+        await navigator.credentials.get({
+          publicKey: {
+            challenge: new Uint8Array(16).buffer,
+            rpId: 'localhost',
+            allowCredentials: [{ type: 'public-key', id: new Uint8Array(16).buffer }],
+            timeout: 30000
+          }
+        });
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, name: e.name, message: e.message };
+      }
+    })()`,
+  });
+  await waitForCondition(async () => {
+    const s = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+    return s.pendingPasskeyPrompt?.mode === 'get';
+  });
+  const sWait1 = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  await rpc(sockPath, {
+    cmd: 'action',
+    name: 'passkey:useHardwareKey',
+    payload: { requestId: sWait1.pendingPasskeyPrompt!.requestId },
+  });
+  await waitForCondition(async () => {
+    const s = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+    return s.pendingPasskeyPrompt?.mode === 'hardware-waiting';
+  });
+  await rpc(sockPath, { cmd: 'action', name: 'passkey:cancel' });
+  const hwCancelled = (await getPendingPromise).value as { ok: boolean; name: string };
+  assert.equal(hwCancelled.ok, false);
+  assert.ok(hwCancelled.name === 'NotAllowedError' || hwCancelled.name === 'AbortError');
+  const sAfterCancel = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.equal(sAfterCancel.pendingPasskeyPrompt, null);
+
+  // 14. Navigating away while a passkey modal is open automatically cancels it cleanly
+  const navGetPromise = rpc(sockPath, {
+    cmd: 'pageEval',
+    id: pkTab,
+    code: `(async () => {
+      try {
+        await navigator.credentials.get({
+          publicKey: {
+            challenge: new Uint8Array(16).buffer,
+            rpId: 'localhost',
+            allowCredentials: [],
+            timeout: 30000
+          }
+        });
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, name: e.name };
+      }
+    })()`,
+  }).catch(() => ({ value: { ok: false, name: 'NavigatedAway' } }));
+  await waitForCondition(async () => {
+    const s = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+    return s.pendingPasskeyPrompt?.mode === 'get';
+  });
+  await rpc(sockPath, { cmd: 'open', url: localPageB, inActiveTab: true, foreground: true, bench: false });
+  await rpc(sockPath, { cmd: 'wait', id: pkTab });
+  await navGetPromise;
+  const sAfterNav = (await rpc(sockPath, { cmd: 'probe' })).state as BrowserStatePayload;
+  assert.equal(sAfterNav.pendingPasskeyPrompt, null);
+  await rpc(sockPath, { cmd: 'action', name: 'tab:close', payload: { id: pkTab } });
 });

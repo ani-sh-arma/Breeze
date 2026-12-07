@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { BookmarksStore } from '../src/main/bookmarks';
 import { DownloadsStore } from '../src/main/downloads';
-import { ExtensionsManager } from '../src/main/extensions';
+import { ExtensionsManager, extractZipSafe } from '../src/main/extensions';
 import { HistoryStore } from '../src/main/history';
 import { BrowserLogger } from '../src/main/logger';
 import { TabNavigationStack } from '../src/main/nav-stack';
@@ -282,6 +282,55 @@ test('ExtensionsManager: CRX3 protobuf key extraction, unpacked loading, and ses
   const themeDir = tempDir('breeze-theme-ext-');
   fs.writeFileSync(path.join(themeDir, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Theme', theme: {} }));
   assert.throws(() => mgr.installUnpacked(themeDir), /themes aren't supported/i);
+
+  // Pure-Node extractZipSafe: extracts stored entries and blocks Zip Slip path traversal
+  const buildStoredZip = (entries: Array<{ name: string; data: Buffer }>): Buffer => {
+    const locals: Buffer[] = [];
+    const centrals: Buffer[] = [];
+    let offset = 0;
+    for (const ent of entries) {
+      const nameBuf = Buffer.from(ent.name, 'utf8');
+      const local = Buffer.alloc(30 + nameBuf.length + ent.data.length);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);
+      local.writeUInt16LE(0, 8);
+      local.writeUInt32LE(ent.data.length, 18);
+      local.writeUInt32LE(ent.data.length, 22);
+      local.writeUInt16LE(nameBuf.length, 26);
+      nameBuf.copy(local, 30);
+      ent.data.copy(local, 30 + nameBuf.length);
+      locals.push(local);
+
+      const cd = Buffer.alloc(46 + nameBuf.length);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(20, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt16LE(0, 10);
+      cd.writeUInt32LE(ent.data.length, 20);
+      cd.writeUInt32LE(ent.data.length, 24);
+      cd.writeUInt16LE(nameBuf.length, 28);
+      cd.writeUInt32LE(offset, 42);
+      nameBuf.copy(cd, 46);
+      centrals.push(cd);
+      offset += local.length;
+    }
+    const cdBuf = Buffer.concat(centrals);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, cdBuf, eocd]);
+  };
+
+  const outZipDir = tempDir('breeze-unzip-ok-');
+  const goodZip = buildStoredZip([{ name: 'manifest.json', data: Buffer.from('{"name":"ZipOK"}') }]);
+  extractZipSafe(goodZip, outZipDir);
+  assert.equal(fs.readFileSync(path.join(outZipDir, 'manifest.json'), 'utf8'), '{"name":"ZipOK"}');
+
+  const evilZip = buildStoredZip([{ name: '../../escape.txt', data: Buffer.from('pwn') }]);
+  assert.throws(() => extractZipSafe(evilZip, tempDir('breeze-unzip-evil-')), /Blocked unsafe ZIP entry path/);
 });
 
 test('TabNavigationStack, SessionStore, SpacesAndProfiles, PrefsStore, BrowserLogger, PerfTracker, and Shared helpers', () => {

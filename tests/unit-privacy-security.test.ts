@@ -109,18 +109,26 @@ test('PermissionsManager enforces W3C Secure Contexts, private mode, and per-ori
     assert.equal(perms.evaluate({ originUrl: 'http://example.com/', permission: p, isShy: false, notificationsAsk: true }), false);
   }
 
-  // Secure origin defaults
-  assert.equal(perms.evaluate({ originUrl: 'https://meet.example.com/', permission: 'media', isShy: false, notificationsAsk: true }), true);
+  // Secure origin defaults: benign capabilities allowed, powerful features require explicit consent ('prompt')
   assert.equal(perms.evaluate({ originUrl: 'https://meet.example.com/', permission: 'fullscreen', isShy: false, notificationsAsk: true }), true);
-  assert.equal(perms.evaluate({ originUrl: 'https://meet.example.com/', permission: 'notifications', isShy: false, notificationsAsk: true }), true);
-  assert.equal(perms.evaluate({ originUrl: 'https://meet.example.com/', permission: 'notifications', isShy: false, notificationsAsk: false }), false);
+  assert.equal(perms.evaluate({ originUrl: 'https://meet.example.com/', permission: 'clipboard-sanitized-write', isShy: false, notificationsAsk: true }), true);
+  assert.equal(perms.evaluate({ originUrl: 'https://meet.example.com/', permission: 'media', isShy: false, notificationsAsk: true }), false);
+  assert.equal(perms.resolveRequest({ originUrl: 'https://meet.example.com/', permission: 'media', isShy: false, notificationsAsk: true }), 'prompt');
+  assert.equal(perms.evaluate({ originUrl: 'https://meet.example.com/', permission: 'notifications', isShy: false, notificationsAsk: true }), false);
+  assert.equal(perms.resolveRequest({ originUrl: 'https://meet.example.com/', permission: 'notifications', isShy: false, notificationsAsk: true }), 'prompt');
+  assert.equal(perms.resolveRequest({ originUrl: 'https://meet.example.com/', permission: 'notifications', isShy: false, notificationsAsk: false }), 'deny');
   // Private (shy) tabs deny notifications
-  assert.equal(perms.evaluate({ originUrl: 'https://meet.example.com/', permission: 'notifications', isShy: true, notificationsAsk: true }), false);
+  assert.equal(perms.resolveRequest({ originUrl: 'https://meet.example.com/', permission: 'notifications', isShy: true, notificationsAsk: true }), 'deny');
 
-  // High-risk permissions denied unless explicitly granted
+  // High-risk permissions denied synchronously unless explicitly granted, and promptable via resolveRequest
   assert.equal(perms.evaluate({ originUrl: 'https://app.example.com/', permission: 'display-capture', isShy: false, notificationsAsk: true }), false);
+  assert.equal(perms.resolveRequest({ originUrl: 'https://app.example.com/', permission: 'display-capture', isShy: false, notificationsAsk: true }), 'prompt');
   assert.equal(perms.evaluate({ originUrl: 'https://app.example.com/', permission: 'clipboard-read', isShy: false, notificationsAsk: true }), false);
   assert.equal(perms.evaluateDevice({ originUrl: 'https://app.example.com/', deviceType: 'usb', isShy: false }), false);
+
+  // Explicit allow grants evaluate()
+  perms.setPermission('https://meet.example.com/', 'media', 'allow');
+  assert.equal(perms.evaluate({ originUrl: 'https://meet.example.com/', permission: 'media', isShy: false, notificationsAsk: true }), true);
 
   // Explicit per-origin allow/deny & persistence
   perms.setPermission('https://app.example.com/tool', 'usb', 'allow');
@@ -144,6 +152,8 @@ test('Curtain, Dusk, and Reader generate valid JS/CSS and persist site preferenc
   assert.equal(curtain.hostOf('https://www.site.com/a'), 'site.com');
   curtain.hide('site.com', { selector: '.banner', label: 'Banner', date: 1 });
   curtain.hide('www.site.com', { selector: '.banner', label: 'Dup', date: 2 });
+  curtain.hide('site.com', { selector: 'div{} body{display:none}', label: 'Inject', date: 3 });
+  curtain.hide('site.com', { selector: '@import url(http://evil)', label: 'Inject2', date: 4 });
   assert.equal(curtain.veilsFor('site.com').length, 1);
   curtain.clearHost('site.com');
   assert.equal(curtain.cssFor('https://site.com/'), null);

@@ -21,6 +21,7 @@ import {
   parseInternalPage,
   prettyHost,
   registrableDomain,
+  resolveCliTargetUrl,
   resolveFileInput,
   resolveSiteShortcut,
   resolveUrlInput,
@@ -188,6 +189,8 @@ test('External app schemes and web navigation URL safety boundaries', () => {
   assert.equal(isAllowedWebNavigationUrl('http://localhost:3000'), true);
   assert.equal(isAllowedWebNavigationUrl('about:blank'), true);
   assert.equal(isAllowedWebNavigationUrl('blob:https://example.com/1'), true);
+  assert.equal(isAllowedWebNavigationUrl('data:text/html,<h1>spoof</h1>'), false);
+  assert.equal(isAllowedWebNavigationUrl('data:text/html,<h1>ok</h1>', true), true);
   assert.equal(isAllowedWebNavigationUrl('breeze://settings'), false);
   assert.equal(isAllowedWebNavigationUrl('search://passwords'), false);
   assert.equal(isAllowedWebNavigationUrl('file:///etc/passwd'), false);
@@ -216,6 +219,10 @@ test('resolveFileInput, editableAddress, withoutWww, prettyHost, and registrable
   assert.equal(registrableDomain(''), '');
   assert.equal(registrableDomain('::1'), '::1');
   assert.equal(registrableDomain('a.b.vercel.app'), 'b.vercel.app');
+  assert.equal(registrableDomain('app1.onrender.com'), 'app1.onrender.com');
+  assert.equal(registrableDomain('app2.fly.dev'), 'app2.fly.dev');
+  assert.equal(registrableDomain('portal.azurewebsites.net'), 'portal.azurewebsites.net');
+  assert.equal(registrableDomain('uni.ac.in'), 'uni.ac.in');
 });
 
 test('Site @shortcuts, !bangs, exact commands, and near commands', () => {
@@ -325,4 +332,46 @@ test('buildSuggestions integrates open tabs, history, bookmarks, commands, short
   const mutedPrefs = { ...prefs, siteShortcuts: false, addressCommands: false, searchOnType: false };
   const restricted = await buildSuggestions({ typed: '!w turing', tabs, history, bookmarks, prefs: mutedPrefs });
   assert.equal(restricted.length, 0);
+});
+
+test('resolveCliTargetUrl skips Electron defaultApp entrypoint script', () => {
+  const tmpFile = path.join(os.tmpdir(), `breeze-cli-arg-${Date.now()}.html`);
+  fs.writeFileSync(tmpFile, '<h1>cli</h1>');
+  try {
+    const mainScript = path.resolve('dist/main/index.js');
+    assert.equal(
+      resolveCliTargetUrl(['electron', mainScript], {
+        defaultApp: true,
+        appPath: process.cwd(),
+        mainScriptPath: mainScript,
+      }),
+      undefined
+    );
+    assert.equal(
+      resolveCliTargetUrl(['electron', '.', mainScript], {
+        defaultApp: true,
+        appPath: process.cwd(),
+        mainScriptPath: mainScript,
+      }),
+      undefined
+    );
+    assert.equal(
+      resolveCliTargetUrl(['electron', '.', 'https://github.com/login'], {
+        defaultApp: true,
+        appPath: process.cwd(),
+        mainScriptPath: mainScript,
+      }),
+      'https://github.com/login'
+    );
+    assert.equal(
+      resolveCliTargetUrl(['electron', '.', tmpFile], {
+        defaultApp: true,
+        appPath: process.cwd(),
+        mainScriptPath: mainScript,
+      }),
+      `file://${encodeURI(tmpFile)}`
+    );
+  } finally {
+    fs.unlinkSync(tmpFile);
+  }
 });
