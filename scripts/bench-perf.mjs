@@ -39,14 +39,14 @@ async function waitForFile(p, timeoutMs = 15000) {
 
 const server = http.createServer((_req, res) => {
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  res.end('<!doctype html><html><head><title>Bench Page</title></head><body><h1>Bench</h1><p>Search performance benchmark page</p></body></html>');
+  res.end('<!doctype html><html><head><title>Bench Page</title></head><body><h1>Bench</h1><p>Breeze performance benchmark page</p></body></html>');
 });
 
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-bench-'));
-const sockPath = path.join(dataDir, 'search-browser-bench', 'bench.sock');
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'breeze-bench-'));
+const sockPath = path.join(dataDir, 'breeze-browser-bench', 'bench.sock');
 const electronBin = path.join(PROJECT_DIR, 'node_modules', '.bin', 'electron');
 
 const t0 = performance.now();
@@ -54,8 +54,8 @@ const child = spawn(electronBin, [PROJECT_DIR, '--no-sandbox', '--ozone-platform
   env: {
     ...process.env,
     XDG_DATA_HOME: dataDir,
-    SEARCH_PROBE: 'bench',
-    SEARCH_NO_SANDBOX: '1',
+    BREEZE_PROBE: 'bench',
+    BREEZE_NO_SANDBOX: '1',
   },
   stdio: ['ignore', 'ignore', 'ignore'],
 });
@@ -113,10 +113,10 @@ try {
     processes: loaded.processes,
   };
 
-  const outPath = path.join(os.tmpdir(), 'search-perf-report.json');
+  const outPath = path.join(os.tmpdir(), 'breeze-perf-report.json');
   fs.writeFileSync(outPath, JSON.stringify(summary, null, 2));
 
-  console.log('\nSearch Browser Performance & Resource Report');
+  console.log('\nBreeze Browser Performance & Resource Report');
   console.log('==========================================');
   console.log(`Cold startup to bench IPC : ${summary.coldStartSocketMs} ms`);
   console.log(`Baseline RAM (${summary.baselineProcesses} procs)   : ${summary.baselineWorkingSetMB} MB`);

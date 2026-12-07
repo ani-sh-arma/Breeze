@@ -1,4 +1,5 @@
-import { TabGroup, TabSplit } from '../shared/types';
+import { TabGroup } from '../shared/types';
+import { NavEntry } from './nav-stack';
 import { FIRST_SPACE_ID } from './spaces';
 import { Store } from './store';
 
@@ -15,6 +16,8 @@ export interface SessionEntry {
   muted: boolean;
   touched: number;
   scrollY: number;
+  navStack?: NavEntry[];
+  navIndex?: number;
 }
 
 export interface SessionShape {

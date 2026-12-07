@@ -1,9 +1,9 @@
 abi <abi/4.0>,
 include <tunables/global>
 
-profile search-browser /opt/search-browser/search-browser flags=(unconfined) {
+profile breeze-browser /opt/breeze-browser/breeze-browser flags=(unconfined) {
   userns,
 
   # Site-specific additions and overrides. See local/README for details.
-  include if exists <local/search-browser>
+  include if exists <local/breeze-browser>
 }

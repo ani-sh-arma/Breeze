@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bench CLI for SearchLinux — mirrors Search/bench over Unix domain socket.
+Bench CLI for Breeze — automates tabs and diagnostics over Unix domain socket.
 Usage:
   ./bench probe
   ./bench open https://example.com
@@ -20,13 +20,13 @@ import sys
 
 def socket_path() -> str:
     xdg = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
-    probe = os.environ.get("SEARCH_PROBE", "")
+    probe = os.environ.get("BREEZE_PROBE") or os.environ.get("SEARCH_PROBE", "")
     if probe:
         cleaned = "".join(c for c in probe.lower() if c.isalnum() or c == "-")
         world = "test" if not cleaned or cleaned in ("1", "test") else cleaned
-        folder = os.path.join(xdg, f"search-browser-{world}")
+        folder = os.path.join(xdg, f"breeze-browser-{world}")
     else:
-        folder = os.path.join(xdg, "search-browser")
+        folder = os.path.join(xdg, "breeze-browser")
     return os.path.join(folder, "bench.sock")
 
 

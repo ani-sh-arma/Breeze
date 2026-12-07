@@ -33,7 +33,15 @@ export class Curtain {
     return this.byHost[withoutWww(host)] ?? [];
   }
 
+  static isSafeSelector(sel: string): boolean {
+    const trimmed = sel.trim();
+    if (!trimmed || trimmed.length > 512) return false;
+    if (/[{};\0\r\n]|@import|expression\(/i.test(trimmed)) return false;
+    return true;
+  }
+
   hide(host: string, veil: Veil): void {
+    if (!Curtain.isSafeSelector(veil.selector)) return;
     const clean = withoutWww(host);
     const list = [...(this.byHost[clean] ?? [])];
     if (list.some((v) => v.selector === veil.selector)) return;
@@ -62,7 +70,7 @@ export class Curtain {
 
   cssFor(pageUrl: string): string | null {
     const host = this.hostOf(pageUrl);
-    const list = this.veilsFor(host);
+    const list = this.veilsFor(host).filter((v) => Curtain.isSafeSelector(v.selector));
     if (list.length === 0) return null;
     return list.map((v) => `${v.selector} { display: none !important; }`).join('\n');
   }

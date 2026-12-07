@@ -3,8 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 
 /**
- * XDG-compliant persistent storage for Ubuntu / Linux, mirroring Search's Store.swift:
- * - Isolated test world when SEARCH_PROBE is set (never touches real user files).
+ * XDG-compliant persistent storage for Ubuntu / Linux:
+ * - Isolated test world when BREEZE_PROBE (or legacy SEARCH_PROBE) is set (never touches real user files).
  * - Atomic writes (write temp file then rename) and corrupt-file quarantine.
  */
 export class Store {
@@ -13,7 +13,7 @@ export class Store {
   readonly folder: string;
 
   constructor(overrideFolder?: string) {
-    const probe = process.env.SEARCH_PROBE;
+    const probe = process.env.BREEZE_PROBE || process.env.SEARCH_PROBE;
     this.testing = Boolean(probe || overrideFolder);
     if (probe) {
       const cleaned = probe.toLowerCase().replace(/[^a-z0-9-]/g, '');
@@ -26,7 +26,7 @@ export class Store {
       this.folder = overrideFolder;
     } else {
       const xdgData = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
-      const dirName = this.world ? `search-browser-${this.world}` : 'search-browser';
+      const dirName = this.world ? `breeze-browser-${this.world}` : 'breeze-browser';
       this.folder = path.join(xdgData, dirName);
     }
     fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 });

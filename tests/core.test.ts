@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,13 +23,16 @@ import { buildSearchUrl, isValidEngineTemplate, normalizeTemplate } from '../src
 import { ExtensionsManager } from '../src/main/extensions';
 import { HistoryStore } from '../src/main/history';
 import { BrowserLogger } from '../src/main/logger';
+import { TabNavigationStack } from '../src/main/nav-stack';
+import { PasskeyVault, cborEncode, fromBase64Url, validateWebAuthnRpId } from '../src/main/passkeys';
 import { PerfTracker } from '../src/main/perf';
 import { SessionStore } from '../src/main/session';
-import { Shield } from '../src/main/shield';
+import { Shield, cleanSecChUa, cleanUserAgent } from '../src/main/shield';
 import { FIRST_SPACE_ID, SpacesAndProfiles } from '../src/main/spaces';
 import { Store } from '../src/main/store';
 import { SecretBackend, Vault } from '../src/main/vault';
-import { defaultPrefs } from '../src/main/prefs';
+import { PrefsStore, defaultPrefs } from '../src/main/prefs';
+import { SIDEBAR_WIDTH_PX } from '../src/shared/types';
 import { DEFAULT_UI_THEME_ID, UI_THEMES, getThemeDefinition } from '../src/shared/themes';
 import { effectiveCombo, formatCombo, matchesCombo, SHORTCUT_COMMANDS } from '../src/shared/shortcuts';
 
@@ -45,12 +49,14 @@ test('Address resolution matches Search rules (local http vs public https vs wor
   assert.equal(resolveUrlInput('printer.local'), 'http://printer.local/');
   assert.equal(resolveUrlInput('hello world'), null);
   assert.equal(resolveUrlInput('user@example.com'), null);
+  assert.equal(resolveUrlInput('breeze://settings/privacy'), 'breeze://settings/privacy');
   assert.equal(resolveUrlInput('search://settings/privacy'), 'search://settings/privacy');
   assert.equal(editableAddress('https://example.com/'), 'example.com');
   assert.equal(prettyHost('https://www.github.com/driceroland/Search'), 'github.com');
   assert.equal(securityKind('https://github.com'), 'https');
   assert.equal(securityKind('http://localhost:3000'), 'local');
   assert.equal(securityKind('http://example.com'), 'http');
+  assert.deepEqual(parseInternalPage('breeze://settings/privacy'), { kind: 'settings', detail: 'privacy' });
   assert.deepEqual(parseInternalPage('search://settings/privacy'), { kind: 'settings', detail: 'privacy' });
 });
 
@@ -244,14 +250,14 @@ test('Shield strips tracking click IDs and protects YouTube from ads while keepi
 });
 
 test('BrowserLogger writes session banner, errors, and crash entries to tmp file', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-log-test-'));
-  const logFile = path.join(dir, 'search-browser.log');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'breeze-log-test-'));
+  const logFile = path.join(dir, 'breeze-browser.log');
   const log = new BrowserLogger(logFile);
   log.info('window', 'created test window');
   log.error('ipc', 'boom', new Error('test error'));
   log.crash('renderer', 'render-process-gone', { reason: 'crashed' });
   const text = fs.readFileSync(logFile, 'utf8');
-  assert.match(text, /Search session start/);
+  assert.match(text, /Breeze session start/);
   assert.match(text, /\[INFO\] \[window\] created test window/);
   assert.match(text, /\[ERROR\] \[ipc\] boom Error: test error/);
   assert.match(text, /\[CRASH\] \[renderer\] render-process-gone/);
@@ -385,4 +391,181 @@ test('DDG_BANGS includes 50+ bangs and resolves !bang, trailing !bang, standalon
   const legacy = resolveSiteShortcut('@gh electron');
   assert.ok(legacy);
   assert.equal(legacy.url, 'https://github.com/search?q=electron');
+});
+
+test('TabNavigationStack handles multi-step back/forward, branching, replaceCurrent, and scroll metadata', () => {
+  const stack = new TabNavigationStack([{ url: 'about:blank', title: 'New Tab', scrollY: 0 }]);
+  assert.equal(stack.canGoBack(), false);
+  assert.equal(stack.canGoForward(), false);
+
+  stack.push('https://example.com/', 'Example');
+  stack.push('https://example.com/1', 'Page 1');
+  stack.push('breeze://settings', 'Settings');
+  stack.push('https://github.com/', 'GitHub');
+  stack.push('https://github.com/explore', 'Explore');
+  stack.updateCurrentMeta({ scrollY: 420 });
+
+  assert.equal(stack.length, 6);
+  assert.equal(stack.activeIndex, 5);
+  assert.equal(stack.canGoBack(), true);
+  assert.equal(stack.canGoForward(), false);
+
+  // Step backward 4 steps across web -> internal -> web
+  assert.equal(stack.goBack()?.url, 'https://github.com/');
+  assert.equal(stack.goBack()?.url, 'breeze://settings');
+  assert.equal(stack.goBack()?.url, 'https://example.com/1');
+  assert.equal(stack.goBack()?.url, 'https://example.com/');
+  assert.equal(stack.canGoBack(), true);
+  assert.equal(stack.canGoForward(), true);
+
+  // Step forward 2 steps
+  assert.equal(stack.goForward()?.url, 'https://example.com/1');
+  assert.equal(stack.goForward()?.url, 'breeze://settings');
+
+  // Pushing a new URL truncates forward entries from index 3 onwards
+  stack.push('https://news.ycombinator.com/', 'HN');
+  assert.equal(stack.length, 5);
+  assert.equal(stack.canGoForward(), false);
+  assert.equal(stack.goBack()?.url, 'breeze://settings');
+  assert.equal(stack.goForward()?.url, 'https://news.ycombinator.com/');
+
+  // Redirect replacement updates URL in place without growing stack
+  stack.replaceCurrent('https://news.ycombinator.com/news', 'Hacker News');
+  assert.equal(stack.length, 5);
+  assert.equal(stack.current()?.url, 'https://news.ycombinator.com/news');
+});
+
+test('PasskeyVault creates valid WebAuthn ES256 credentials, verifies signatures, and enforces RP ID rules', () => {
+  const store = tempStore();
+  const fakeBackend: SecretBackend = {
+    isEncryptionAvailable: () => true,
+    encryptString: (s) => Buffer.from(`ENC:${s}`, 'utf8'),
+    decryptString: (b) => b.toString('utf8').replace(/^ENC:/, ''),
+  };
+  const pk = new PasskeyVault(store, fakeBackend);
+
+  // RP ID validation
+  assert.deepEqual(validateWebAuthnRpId('https://login.github.com', 'github.com'), {
+    rpId: 'github.com',
+    origin: 'https://login.github.com',
+  });
+  assert.throws(() => validateWebAuthnRpId('http://github.com', 'github.com'), /SecurityError/);
+  assert.throws(() => validateWebAuthnRpId('https://login.github.com', 'evil.com'), /SecurityError/);
+  assert.throws(() => validateWebAuthnRpId('https://app.bbc.co.uk', 'co.uk'), /SecurityError/);
+
+  // Create passkey
+  const regChallenge = crypto.randomBytes(32).toString('base64');
+  const userId = crypto.randomBytes(16).toString('base64');
+  const created = pk.create({
+    callerOrigin: 'https://github.com',
+    rpId: 'github.com',
+    rpName: 'GitHub',
+    userIdB64: userId,
+    userName: 'alice@example.com',
+    userDisplayName: 'Alice',
+    challengeB64: regChallenge,
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+  });
+
+  assert.equal(created.type, 'public-key');
+  assert.equal(created.alg, -7);
+  assert.equal(pk.all().length, 1);
+  assert.equal(pk.hasExcludedCredential('github.com', [created.id]), true);
+
+  // Assert passkey & verify ECDSA signature against exported SPKI public key
+  const authChallenge = crypto.randomBytes(32).toString('base64');
+  const assertion = pk.get({
+    callerOrigin: 'https://gist.github.com',
+    rpId: 'github.com',
+    challengeB64: authChallenge,
+    credentialId: created.id,
+  });
+
+  const authData = Buffer.from(assertion.authenticatorDataB64, 'base64');
+  const clientDataJSON = Buffer.from(assertion.clientDataJSONB64, 'base64');
+  const clientData = JSON.parse(clientDataJSON.toString('utf8')) as { type: string; origin: string };
+  assert.equal(clientData.type, 'webauthn.get');
+  assert.equal(clientData.origin, 'https://gist.github.com');
+
+  const clientDataHash = crypto.createHash('sha256').update(clientDataJSON).digest();
+  const signedData = Buffer.concat([authData, clientDataHash]);
+  const signature = Buffer.from(assertion.signatureB64, 'base64');
+  const spki = Buffer.from(created.publicKeySpkiB64, 'base64');
+  const pubKey = crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' });
+  assert.equal(crypto.verify('sha256', signedData, pubKey, signature), true);
+
+  // CBOR determinism sanity check & credential removal
+  const encoded = cborEncode(new Map([[1, 2], [-1, 1]]));
+  assert.ok(encoded.length > 0);
+  assert.ok(fromBase64Url(created.id).length === 32);
+  assert.equal(pk.remove(created.id), true);
+  assert.equal(pk.all().length, 0);
+});
+
+test('OAuth User-Agent sanitization strips Electron & app tokens and defaults disable sidebar tab numbers', () => {
+  const rawUa =
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) breeze-browser/1.0.0 Chrome/134.0.6998.88 Electron/35.7.5 Safari/537.36';
+  const cleaned = cleanUserAgent(rawUa, '134.0.6998.88');
+  assert.equal(cleaned.includes('Electron/'), false);
+  assert.equal(cleaned.includes('breeze-browser/'), false);
+  assert.match(cleaned, /Chrome\/134\.0\.6998\.88/);
+
+  const rawCh = '"Electron";v="35", "Chromium";v="134", "Not:A-Brand";v="24"';
+  const cleanedCh = cleanSecChUa(rawCh, '134');
+  assert.equal(cleanedCh.includes('Electron'), false);
+  assert.match(cleanedCh, /"Google Chrome";v="134"/);
+
+  const rawChromiumOnly = '"Not:A-Brand";v="24", "Chromium";v="134"';
+  assert.match(cleanSecChUa(rawChromiumOnly, '134'), /"Google Chrome";v="134"/);
+
+  const rawFull = '"Not:A-Brand";v="24.0.0.0", "Chromium";v="134.0.6998.205"';
+  assert.match(cleanSecChUa(rawFull, '134', '134.0.6998.205'), /"Google Chrome";v="134\.0\.6998\.205"/);
+
+  assert.equal(defaultPrefs(false).showTabNumbers, false);
+});
+
+test('Sidebar width presets default to medium (288px), migrate legacy prefs, and default spaceDifferentiator on', () => {
+  assert.deepEqual(SIDEBAR_WIDTH_PX, { small: 248, medium: 288, large: 336 });
+  const d = defaultPrefs(false);
+  assert.equal(d.sidebarWidth, 'medium');
+  assert.equal(d.columnWidth, 288);
+  assert.equal(d.spaceDifferentiator, true);
+
+  const store = tempStore();
+  // Simulate an older prefs file without sidebarWidth (old 248px default).
+  store.writeJson('prefs.json', { columnWidth: 248, sidebar: true });
+  const loaded = new PrefsStore(store);
+  assert.equal(loaded.current.sidebarWidth, 'medium');
+  assert.equal(loaded.current.columnWidth, 288);
+  assert.equal(loaded.current.spaceDifferentiator, true);
+});
+
+test('SpacesAndProfiles moveSpace reorders spaces left and right within bounds', () => {
+  const store = tempStore();
+  const sp = new SpacesAndProfiles(store);
+  const work = sp.createSpace({ name: 'Work', colour: 1 });
+  const research = sp.createSpace({ name: 'Research', colour: 2 });
+
+  assert.deepEqual(
+    sp.allSpaces().map((s) => s.id),
+    [FIRST_SPACE_ID, work.id, research.id]
+  );
+
+  // Moving first left or last right is a no-op
+  assert.equal(sp.moveSpace(FIRST_SPACE_ID, -1), false);
+  assert.equal(sp.moveSpace(research.id, 1), false);
+
+  // Move Research left past Work
+  assert.equal(sp.moveSpace(research.id, -1), true);
+  assert.deepEqual(
+    sp.allSpaces().map((s) => s.id),
+    [FIRST_SPACE_ID, research.id, work.id]
+  );
+
+  // Move Research back right
+  assert.equal(sp.moveSpace(research.id, 1), true);
+  assert.deepEqual(
+    sp.allSpaces().map((s) => s.id),
+    [FIRST_SPACE_ID, work.id, research.id]
+  );
 });

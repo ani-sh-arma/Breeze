@@ -52,7 +52,7 @@ export class PerfTracker {
   private readonly startTime = performance.now();
   private marks: Record<string, number> = {};
   private loopHistogram = monitorEventLoopDelay({ resolution: 10 });
-  readonly reportPath = path.join(os.tmpdir(), 'search-perf-report.json');
+  readonly reportPath = path.join(os.tmpdir(), 'breeze-perf-report.json');
 
   constructor() {
     this.loopHistogram.enable();

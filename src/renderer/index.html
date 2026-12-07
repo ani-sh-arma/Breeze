@@ -3,7 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Search</title>
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file: https: http:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self';"
+  />
+  <title>Breeze</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/breeze-icon.svg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -11,7 +16,7 @@
     <div id="chrome-root" class="chrome-root"></div>
     <div id="overlay-root" class="overlay-root"></div>
   </div>
-  <script>var exports = {};</script>
+  <script src="cjs-shim.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

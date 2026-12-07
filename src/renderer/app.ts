@@ -30,6 +30,16 @@ declare global {
       onOpenDownloadsPopover(cb: () => void): () => void;
       onFocusBlankOmnibox(cb: () => void): () => void;
       onNewSpace(cb: () => void): () => void;
+      onEditSpace(
+        cb: (data: {
+          id: string;
+          name: string;
+          colour: number;
+          icon: string;
+          sharesSignIns: boolean;
+          isDefault: boolean;
+        }) => void
+      ): () => void;
       onRenameTab(cb: (data: { id: string; name: string }) => void): () => void;
       action(name: string, payload?: unknown): Promise<unknown>;
       suggest(typed: string): Promise<Suggestion[]>;
@@ -45,8 +55,14 @@ declare global {
 const APP_MODE: 'chrome' | 'overlay' =
   new URLSearchParams(window.location.search).get('mode') === 'overlay' ? 'overlay' : 'chrome';
 
+const FIRST_SPACE_ID = '00000000-0000-0000-0000-000000000001';
 const SPACE_COLORS = ['transparent', '#4285f5', '#33a873', '#f59e33', '#e65466', '#9e66e6'];
 const GROUP_COLORS = ['#737373', '#4285f5', '#33a873', '#f59e33', '#e65466', '#9e66e6'];
+const SIDEBAR_WIDTH_OPTIONS: Array<{ id: 'small' | 'medium' | 'large'; label: string; px: number }> = [
+  { id: 'small', label: 'Small', px: 248 },
+  { id: 'medium', label: 'Medium', px: 288 },
+  { id: 'large', label: 'Large', px: 336 },
+];
 
 let state: BrowserStatePayload | null = null;
 let shortcutCatalog: ShortcutCommandInfo[] = [];
@@ -59,6 +75,13 @@ let newSpaceOpen = false;
 let newSpaceName = '';
 let newSpaceColour = 1;
 let newSpaceIcon = 'briefcase';
+let editSpaceOpen = false;
+let editSpaceId = '';
+let editSpaceName = '';
+let editSpaceColour = 0;
+let editSpaceIcon = 'user';
+let editSpaceSharesSignIns = false;
+let editSpaceIsDefault = false;
 let renameTabId: string | null = null;
 let renameTabValue = '';
 let lastOverlayKey = '';
@@ -235,9 +258,17 @@ function applyThemeVariables(s: BrowserStatePayload): void {
   }
 
   const sp = currentSpace(s);
-  const color = SPACE_COLORS[sp?.colour ?? 0] ?? 'transparent';
-  const wash = color === 'transparent' ? 'transparent' : `${color}18`;
-  document.documentElement.style.setProperty('--space-wash', wash);
+  const rawColor = SPACE_COLORS[sp?.colour ?? 0] ?? 'transparent';
+  const showDiff = Boolean(
+    s.prefs.spaceDifferentiator &&
+      s.prefs.usesSpaces &&
+      sp &&
+      sp.id !== FIRST_SPACE_ID &&
+      rawColor !== 'transparent'
+  );
+  document.documentElement.style.setProperty('--space-wash', showDiff ? `${rawColor}18` : 'transparent');
+  document.documentElement.style.setProperty('--space-outline', showDiff ? rawColor : 'transparent');
+  appEl.classList.toggle('has-space-outline', showDiff);
 }
 
 function formatKeyEventCombo(e: KeyboardEvent): string | null {
@@ -271,21 +302,24 @@ function formatKeyEventCombo(e: KeyboardEvent): string | null {
 function syncOverlayPresence(): void {
   if (APP_MODE !== 'overlay' || !state) return;
   const s = state;
+  const hasToast = Boolean((s.toasts && s.toasts.length > 0) || s.toastMessage);
   const hasModal =
     (s.omniboxOpen && s.omniboxOverPage) ||
     s.siteCardOpen ||
     unveilOpen ||
     downloadsPopoverOpen ||
     newSpaceOpen ||
+    editSpaceOpen ||
     Boolean(renameTabId) ||
     s.switcherOpen ||
     Boolean(s.peek) ||
+    Boolean(s.pendingPasskeyPrompt) ||
+    Boolean(s.pendingPermissionPrompt) ||
+    Boolean(s.pendingExternalAppPrompt) ||
+    Boolean(s.pendingHttpAuthPrompt) ||
     s.hidingMode;
 
   let nextKey = 'none';
-  if (s.toasts && s.toasts.length > 0) {
-    nextKey = `${nextKey}+toast:${s.toasts.length}`;
-  }
   if (s.hidingMode) {
     nextKey = 'hiding';
     if (nextKey !== lastOverlayKey) {
@@ -300,24 +334,24 @@ function syncOverlayPresence(): void {
       void window.searchUI.setOverlayActive(true, focusOverlay, 'modal');
     }
   } else if (s.floatingSidebarOpen) {
-    nextKey = 'floating';
+    nextKey = `floating:${hasToast ? 1 : 0}`;
     if (nextKey !== lastOverlayKey) {
       lastOverlayKey = nextKey;
       void window.searchUI.setOverlayActive(true, false, 'floating');
     }
   } else if (s.find.active) {
-    nextKey = 'find';
+    nextKey = `find:${hasToast ? 1 : 0}`;
     if (nextKey !== lastOverlayKey) {
       lastOverlayKey = nextKey;
       void window.searchUI.setOverlayActive(true, true, 'find');
     }
-  } else if (s.pendingPasswordSave) {
-    nextKey = 'password';
+  } else if (s.pendingPasswordSave || s.pendingPasswordFill) {
+    nextKey = `password:${hasToast ? 1 : 0}`;
     if (nextKey !== lastOverlayKey) {
       lastOverlayKey = nextKey;
       void window.searchUI.setOverlayActive(true, false, 'password');
     }
-  } else if ((s.toasts && s.toasts.length > 0) || s.toastMessage) {
+  } else if (hasToast) {
     nextKey = 'toast';
     if (nextKey !== lastOverlayKey) {
       lastOverlayKey = nextKey;
@@ -352,20 +386,26 @@ function linuxWindowControlsHtml(s: BrowserStatePayload): string {
   `;
 }
 
-function renderTabVisual(t: TabSnapshot, index: number, s: BrowserStatePayload, showTitle: boolean): string {
+function renderTabVisual(
+  t: TabSnapshot,
+  index: number,
+  s: BrowserStatePayload,
+  showTitle: boolean,
+  allowTabNumber = true
+): string {
   const badge = t.shy
     ? '<span class="tab-badge">Shy</span>'
     : t.audible
       ? '<span class="tab-badge">♪</span>'
       : t.muted
         ? '<span class="tab-badge">Muted</span>'
-        : !t.pin && s.prefs.showTabNumbers && index < 9
+        : allowTabNumber && !t.pin && s.prefs.showTabNumbers && index < 9
           ? `<span class="tab-badge">${index + 1}</span>`
           : '';
-  const letter = (t.name || t.title || t.url || 'S').replace(/^https?:\/\//, '').charAt(0).toUpperCase() || 'S';
+  const letter = (t.name || t.title || t.url || 'B').replace(/^https?:\/\//, '').charAt(0).toUpperCase() || 'B';
   const icon =
     t.favicon && s.prefs.glyph === 'icons'
-      ? `<img class="tab-fav" src="${esc(t.favicon)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span class="tab-monogram" style="display:none">${esc(letter)}</span>`
+      ? `<img class="tab-fav" src="${esc(t.favicon)}" alt="" /><span class="tab-monogram" style="display:none">${esc(letter)}</span>`
       : `<span class="tab-monogram">${esc(letter)}</span>`;
   const rawTitle = t.name || t.title || 'New Tab';
   const text = s.prefs.showAddressOnActiveTab && t.id === s.activeTabId && t.url !== 'about:blank'
@@ -435,7 +475,7 @@ function renderSidebarContent(s: BrowserStatePayload, cur: TabSnapshot | null, i
 
   const renderRow = (t: TabSnapshot, idx: number, inGroup = false, kind: 'pin' | 'regular' = 'regular') => `
     <div class="tab-row ${t.id === s.activeTabId ? 'active' : ''} ${t.shy ? 'shy' : ''} ${t.sleeping ? 'sleeping' : ''} ${inGroup ? 'in-group' : ''} ${kind === 'pin' ? 'pinned-row' : ''}" data-tab-id="${esc(t.id)}" data-list-kind="${kind}">
-      ${renderTabVisual(t, idx, s, !iconOnly)}
+      ${renderTabVisual(t, idx, s, !iconOnly, false)}
       ${!iconOnly && kind === 'pin' ? `<span class="tab-pin-badge" title="Pinned Tab">${SVG_ICONS.pin}</span>` : ''}
       ${!iconOnly ? `<button class="tab-close" data-close-tab="${esc(t.id)}" title="Close Tab">×</button>` : ''}
     </div>
@@ -447,7 +487,7 @@ function renderSidebarContent(s: BrowserStatePayload, cur: TabSnapshot | null, i
       <div class="zen-tile ${kind === 'essential' ? 'essential' : 'pin'} ${t.id === s.activeTabId ? 'active' : ''} ${t.sleeping ? 'sleeping' : ''}" data-tab-id="${esc(t.id)}" data-list-kind="${kind}" title="${esc(t.name || t.title || t.url)}">
         ${
           t.favicon && s.prefs.glyph === 'icons'
-            ? `<img class="zen-tile-fav" src="${esc(t.favicon)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span class="zen-tile-letter" style="display:none">${esc(letter)}</span>`
+            ? `<img class="zen-tile-fav" src="${esc(t.favicon)}" alt="" /><span class="zen-tile-letter" style="display:none">${esc(letter)}</span>`
             : `<span class="zen-tile-letter">${esc(letter)}</span>`
         }
       </div>
@@ -479,7 +519,7 @@ function renderSidebarContent(s: BrowserStatePayload, cur: TabSnapshot | null, i
         ${s.isPrivate ? '<span class="private-badge">Private</span>' : ''}
         <button class="nav-btn ${s.siteCardOpen ? 'active' : ''}" data-action="view:siteCard" title="Site Controls">${SVG_ICONS.info}</button>
         ${!iconOnly ? `<button class="nav-btn" data-action="window:newPrivate" title="New Private Window (Ctrl+Shift+N)">${SVG_ICONS.privateWin}</button>` : ''}
-        ${!iconOnly ? `<button class="nav-btn" data-action="tab:openUrl" data-url="search://settings" title="Settings (Ctrl+,)">${SVG_ICONS.settings}</button>` : ''}
+        ${!iconOnly ? `<button class="nav-btn" data-action="tab:openUrl" data-url="breeze://settings" title="Settings (Ctrl+,)">${SVG_ICONS.settings}</button>` : ''}
         ${!isFloating && s.prefs.sidePosition === 'right' ? linuxWindowControlsHtml(s) : ''}
       </div>
     </div>
@@ -556,17 +596,21 @@ function renderSidebarContent(s: BrowserStatePayload, cur: TabSnapshot | null, i
     <button class="new-tab-row" data-action="tab:new" data-from-sidebar="1"><span class="new-tab-plus">${SVG_ICONS.plus}</span>${iconOnly ? '' : '<span>New Tab</span>'}</button>
     <div class="side-drag-spacer" data-dbl-max="1" title="Drag to move window (double-click to maximize)"></div>
     <div class="side-foot">
-      <div class="space-dock">
-        ${s.spaces
-          .map((sp) => {
-            const col = SPACE_COLORS[sp.colour ?? 0] ?? 'transparent';
-            return `<button class="space-dot ${sp.id === s.currentSpaceId ? 'active' : ''}" data-space-id="${esc(sp.id)}" data-from-sidebar="1" title="${esc(sp.name)} (Alt+A / Alt+S)">${renderSpaceIcon(sp.icon)}${
-              col !== 'transparent' ? `<span class="space-dot-pip" style="background:${col}"></span>` : ''
-            }</button>`;
-          })
-          .join('')}
-        <button class="space-dot space-add-btn" id="btn-new-space" title="New Space">${SVG_ICONS.plus}</button>
-      </div>
+      ${
+        s.prefs.usesSpaces || s.prefs.showsSpaceButtons || s.spaces.length > 1
+          ? `<div class="space-dock">
+              ${s.spaces
+                .map((sp) => {
+                  const col = SPACE_COLORS[sp.colour ?? 0] ?? 'transparent';
+                  return `<button class="space-dot ${sp.id === s.currentSpaceId ? 'active' : ''}" data-space-id="${esc(sp.id)}" data-from-sidebar="1" title="${esc(sp.name)} (Alt+A / Alt+S)">${renderSpaceIcon(sp.icon)}${
+                    col !== 'transparent' ? `<span class="space-dot-pip" style="background:${col}"></span>` : ''
+                  }</button>`;
+                })
+                .join('')}
+              <button class="space-dot space-add-btn" id="btn-new-space" title="New Space">${SVG_ICONS.plus}</button>
+            </div>`
+          : '<div></div>'
+      }
       ${
         !iconOnly
           ? `<div class="side-foot-aux">
@@ -638,7 +682,7 @@ function renderChrome(s: BrowserStatePayload): void {
         ${!p.navigationLeft ? renderNavCluster(s, cur) : ''}
         <button class="nav-btn" data-action="window:newPrivate" title="New Private Window (Ctrl+Shift+N)">🕶</button>
         <button class="nav-btn" data-action="view:siteCard" title="Site Controls">ⓘ</button>
-        <button class="nav-btn" data-action="tab:openUrl" data-url="search://settings" title="Settings">⚙</button>
+        <button class="nav-btn" data-action="tab:openUrl" data-url="breeze://settings" title="Settings">⚙</button>
         ${linuxWindowControlsHtml(s)}
       </header>
     `
@@ -654,10 +698,11 @@ function renderChrome(s: BrowserStatePayload): void {
       </div>`
     : '';
 
-  const flatBookmarks = flattenBookmarks(s.bookmarks).slice(0, 14);
+  const flatBookmarks = flattenBookmarks(s.bookmarks);
+  const topBarBookmarks = flatBookmarks.slice(0, 18);
   const bookmarksHtml = showTopBookmarksBar
     ? `<div class="bookmarks-bar">
-        ${flatBookmarks
+        ${topBarBookmarks
           .map(
             (b) =>
               `<button class="bm-chip" data-bm-url="${esc(b.url ?? '')}">${
@@ -665,6 +710,7 @@ function renderChrome(s: BrowserStatePayload): void {
               }</button>`
           )
           .join('')}
+        ${flatBookmarks.length > topBarBookmarks.length ? `<button class="bm-chip" data-action="tab:openUrl" data-url="breeze://bookmarks" title="View all ${flatBookmarks.length} bookmarks">+${flatBookmarks.length - topBarBookmarks.length} more…</button>` : ''}
         ${flatBookmarks.length === 0 ? '<span style="font-size:11.5px;color:var(--muted)">No bookmarks yet — press Ctrl+D to bookmark</span>' : ''}
       </div>`
     : '';
@@ -693,22 +739,33 @@ function renderChrome(s: BrowserStatePayload): void {
     ? `${activeSplit!.id}:${activeSplit!.tabs.join(',')}:${activeSplit!.sizes.map((n) => n.toFixed(2)).join(',')}:${activeSplit!.focused}`
     : '';
   const desiredStageKey = cur
-    ? cur.internalPage
-      ? `${cur.id}:internal:${cur.internalPage.kind}:${cur.internalPage.detail ?? ''}:${splitKey}`
-      : cur.url === 'about:blank'
-        ? `${cur.id}:blank:${s.effectiveDark}:${homeKey}:${splitKey}`
-        : `${cur.id}:web:${splitKey}`
+    ? cur.error
+      ? `${cur.id}:error:${cur.error.code}:${cur.error.url}:${splitKey}`
+      : cur.internalPage
+        ? `${cur.id}:internal:${cur.internalPage.kind}:${cur.internalPage.detail ?? ''}:${splitKey}`
+        : cur.url === 'about:blank'
+          ? `${cur.id}:blank:${s.effectiveDark}:${homeKey}:${splitKey}`
+          : `${cur.id}:web:${splitKey}`
     : 'none';
 
   const savedStage = chromeRoot.querySelector('#stage-slot');
   const isSettingsPage = cur?.internalPage?.kind === 'settings';
+  if (isSettingsPage && cur?.internalPage?.detail && cur.internalPage.detail !== settingsSection) {
+    const validSecs = ['overview', 'layout', 'address', 'tabs', 'appearance', 'spaces', 'privacy', 'general', 'shortcuts', 'extensions'];
+    if (validSecs.includes(cur.internalPage.detail)) {
+      settingsSection = cur.internalPage.detail;
+    }
+  }
   const prevSettingsScroll = isSettingsPage
     ? (savedStage?.querySelector('.settings-main') as HTMLElement | null)?.scrollTop ?? 0
-    : 0;
-  const searchWasFocused = isSettingsPage && document.activeElement?.id === 'settings-search';
-  const searchSelPos = searchWasFocused
-    ? ((document.activeElement as HTMLInputElement).selectionStart ?? settingsQuery.length)
-    : 0;
+    : (savedStage?.querySelector('.internal-page') as HTMLElement | null)?.scrollTop ?? 0;
+  const activeEl = document.activeElement as HTMLInputElement | null;
+  const activeInputId = activeEl?.id && ['settings-search', 'set-custom-engine', 'set-custom-suggest', 'ext-store-input'].includes(activeEl.id)
+    ? activeEl.id
+    : null;
+  const activeInputVal = activeInputId && activeEl ? activeEl.value : '';
+  const activeInputSelStart = activeInputId && activeEl ? (activeEl.selectionStart ?? activeInputVal.length) : 0;
+  const activeInputSelEnd = activeInputId && activeEl ? (activeEl.selectionEnd ?? activeInputVal.length) : 0;
 
   // Internal pages are live views of app state (history, downloads, vault,
   // extensions). Re-render them on every state push instead of keeping a
@@ -796,10 +853,20 @@ function renderChrome(s: BrowserStatePayload): void {
     if (isSettingsPage) {
       const sm = newSlot.querySelector('.settings-main') as HTMLElement | null;
       if (sm) sm.scrollTop = prevSettingsScroll;
-      if (searchWasFocused) {
-        const si = newSlot.querySelector('#settings-search') as HTMLInputElement | null;
-        si?.focus();
-        si?.setSelectionRange(searchSelPos, searchSelPos);
+    } else if (cur?.internalPage) {
+      const ip = newSlot.querySelector('.internal-page') as HTMLElement | null;
+      if (ip) ip.scrollTop = prevSettingsScroll;
+    }
+    if (activeInputId) {
+      const restoredInp = newSlot.querySelector(`#${activeInputId}`) as HTMLInputElement | null;
+      if (restoredInp) {
+        if (activeInputId !== 'settings-search' && activeInputVal) restoredInp.value = activeInputVal;
+        restoredInp.focus();
+        try {
+          restoredInp.setSelectionRange(activeInputSelStart, activeInputSelEnd);
+        } catch {
+          // ignore
+        }
       }
     }
   }
@@ -808,19 +875,76 @@ function renderChrome(s: BrowserStatePayload): void {
 }
 
 function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, tab: TabSnapshot): void {
+  if (tab.error) {
+    const err = tab.error;
+    slot.innerHTML = `
+      <div class="internal-page">
+        <div class="internal-inner" style="max-width:560px;padding-top:64px">
+          <h1 class="internal-h1">${err.isCertError ? 'Your connection is not private' : 'This site can’t be reached'}</h1>
+          <p class="internal-sub" style="word-break:break-all">${esc(err.url)}</p>
+          <div class="set-group" style="margin-bottom:16px">
+            <div class="set-row">
+              <div>
+                <div class="set-label">${err.isCertError ? 'Certificate validation failed' : 'Network or DNS error'}</div>
+                <div class="set-desc">${esc(err.desc)} (code ${err.code})</div>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${tab.canGoBack ? '<button class="btn" id="err-back">Go Back</button>' : ''}
+            <button class="btn primary" id="err-retry">Try Again</button>
+            ${err.isCertError ? '<button class="btn danger" id="err-proceed-cert">Proceed Anyway (Unsafe)</button>' : ''}
+          </div>
+        </div>
+      </div>
+    `;
+    slot.querySelector('#err-back')?.addEventListener('click', () => void window.searchUI.action('tab:back'));
+    slot.querySelector('#err-retry')?.addEventListener('click', () => void window.searchUI.action('error:retry'));
+    slot.querySelector('#err-proceed-cert')?.addEventListener('click', () => void window.searchUI.action('error:proceedCert'));
+    return;
+  }
   if (tab.internalPage) {
     renderInternalPage(slot, s, tab.internalPage.kind);
     return;
   }
   if (tab.url === 'about:blank') {
     let bgStyle = '';
-    if (s.prefs.homeTheme === 'solid') bgStyle = `background:${s.prefs.homeColor};`;
+    if (s.prefs.homeTheme === 'solid') bgStyle = `background:${esc(s.prefs.homeColor)};`;
     else if (s.prefs.homeTheme === 'gradient')
-      bgStyle = `background:linear-gradient(135deg, ${s.prefs.homeGradient[0]}, ${s.prefs.homeGradient[1]});`;
-    else if (s.prefs.homeTheme === 'custom' && s.prefs.homeImagePath)
-      bgStyle = `background:url("file://${esc(s.prefs.homeImagePath)}") center/cover no-repeat;`;
+      bgStyle = `background:linear-gradient(135deg, ${esc(s.prefs.homeGradient[0])}, ${esc(s.prefs.homeGradient[1])});`;
+    else if (s.prefs.homeTheme === 'custom' && s.prefs.homeImagePath) {
+      const normalizedImg = s.prefs.homeImagePath.startsWith('file://')
+        ? s.prefs.homeImagePath
+        : `file://${s.prefs.homeImagePath}`;
+      bgStyle = `background:url("${esc(encodeURI(normalizedImg))}") center/cover no-repeat;`;
+    }
 
-    const pins = s.prefs.homeTiles ? s.tabs.filter((t) => t.pin || t.url !== 'about:blank').slice(0, 8) : [];
+    const tileSeen = new Set<string>();
+    const homeTilesList: Array<{ title: string; url: string; letter: string }> = [];
+    if (s.prefs.homeTiles) {
+      for (const t of s.tabs) {
+        if (!t.url || t.url === 'about:blank' || tileSeen.has(t.url)) continue;
+        if (t.pin) {
+          tileSeen.add(t.url);
+          homeTilesList.push({
+            title: t.name || t.title,
+            url: t.url,
+            letter: (t.pin || t.title || 'S').charAt(0).toUpperCase(),
+          });
+        }
+      }
+      const topHistory = [...s.history].sort((a, b) => b.count - a.count || b.last - a.last);
+      for (const h of topHistory) {
+        if (homeTilesList.length >= 8) break;
+        if (!h.url || tileSeen.has(h.url)) continue;
+        tileSeen.add(h.url);
+        homeTilesList.push({
+          title: h.title || h.key,
+          url: h.url,
+          letter: (h.title || h.key || 'S').charAt(0).toUpperCase(),
+        });
+      }
+    }
     const curKey = `blank:${tab.id}`;
     if (omniboxKey !== curKey) {
       omniboxKey = curKey;
@@ -828,7 +952,10 @@ function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, ta
     }
     slot.innerHTML = `
       <div class="blank-stage" style="${bgStyle}">
-        <div class="blank-title">${esc(currentSpace(s)?.name ?? 'Search')}</div>
+        <div class="blank-brand">
+          <img class="blank-logo" src="../assets/breeze-icon.svg" alt="Breeze" />
+          <div class="blank-title">${esc(currentSpace(s)?.name && currentSpace(s)?.name !== 'Personal' ? currentSpace(s).name : 'Breeze')}</div>
+        </div>
         <div class="blank-omnibox">
           <div class="omnibox-shell">
             <span class="zen-url-icon muted">${SVG_ICONS.search}</span>
@@ -837,12 +964,13 @@ function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, ta
           <div id="suggest-box" class="suggest-list" style="display:none"></div>
         </div>
         ${
-          pins.length
-            ? `<div class="home-tiles">${pins
+          homeTilesList.length
+            ? `<div class="home-tiles">${homeTilesList
+                .slice(0, 8)
                 .map(
                   (t) => `
                 <div class="home-tile" data-open-url="${esc(t.url)}">
-                  <div class="home-tile-letter">${esc((t.pin || t.title || 'S').charAt(0).toUpperCase())}</div>
+                  <div class="home-tile-letter">${esc(t.letter)}</div>
                   <div class="home-tile-title">${esc(t.title)}</div>
                 </div>
               `
@@ -850,9 +978,23 @@ function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, ta
                 .join('')}</div>`
             : ''
         }
+        ${
+          s.prefs.showUpdateNotice
+            ? `<div style="margin-top:18px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)">
+                 <button class="btn" id="btn-open-release-notes">Breeze v${esc(s.platformInfo.appVersion)} — What’s New</button>
+                 <button class="btn" id="btn-dismiss-update-notice" title="Hide Release Notes Banner">×</button>
+               </div>`
+            : ''
+        }
       </div>
     `;
     wireOmniboxInputs(slot);
+    slot.querySelector('#btn-open-release-notes')?.addEventListener('click', () => {
+      void window.searchUI.action('tab:openUrl', { url: 'breeze://release-notes', inActiveTab: true });
+    });
+    slot.querySelector('#btn-dismiss-update-notice')?.addEventListener('click', () => {
+      void window.searchUI.action('prefs:update', { showUpdateNotice: false });
+    });
     if (APP_MODE === 'chrome' && lastFocusedBlankTabId !== tab.id) {
       lastFocusedBlankTabId = tab.id;
       requestAnimationFrame(() => {
@@ -876,7 +1018,7 @@ function renderBlankOrInternalPane(slot: HTMLElement, s: BrowserStatePayload, ta
 
 function renderStageInto(slot: HTMLElement, s: BrowserStatePayload, cur: TabSnapshot | null): void {
   if (!cur) {
-    slot.innerHTML = `<div class="blank-stage"><div class="blank-title">Search</div></div>`;
+    slot.innerHTML = `<div class="blank-stage"><div class="blank-brand"><img class="blank-logo" src="../assets/breeze-icon.svg" alt="Breeze" /><div class="blank-title">Breeze</div></div></div>`;
     return;
   }
   const activeSplit = s.prefs.splitView ? s.splits.find((sp) => sp.tabs.includes(cur.id)) : undefined;
@@ -887,7 +1029,7 @@ function renderStageInto(slot: HTMLElement, s: BrowserStatePayload, cur: TabSnap
     : [];
 
   if (splitPanes.length > 1 && activeSplit) {
-    const hasChromePane = splitPanes.some((t) => Boolean(t.internalPage) || t.url === 'about:blank');
+    const hasChromePane = splitPanes.some((t) => Boolean(t.internalPage) || Boolean(t.error) || t.url === 'about:blank');
     if (!hasChromePane) {
       slot.innerHTML = '';
       return;
@@ -899,7 +1041,7 @@ function renderStageInto(slot: HTMLElement, s: BrowserStatePayload, cur: TabSnap
       )
       .join('')}</div>`;
     splitPanes.forEach((t) => {
-      if (t.internalPage || t.url === 'about:blank') {
+      if (t.internalPage || t.error || t.url === 'about:blank') {
         const paneEl = slot.querySelector(`[data-split-slot="${t.id}"]`) as HTMLElement | null;
         if (paneEl) {
           paneEl.addEventListener('mousedown', () => {
@@ -1000,9 +1142,9 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
       const overviewRows = [
         customRowHtml(
           'Version & Runtime',
-          `Search ${s.platformInfo.appVersion} · Chromium ${s.platformInfo.chromiumVersion} · Electron ${s.platformInfo.electronVersion} · ${s.platformInfo.distro}`,
-          '<button class="btn" data-open-internal="search://release-notes">Release Notes</button>',
-          { keywords: 'version build runtime linux' }
+          `Breeze ${s.platformInfo.appVersion} · Chromium ${s.platformInfo.chromiumVersion} · Electron ${s.platformInfo.electronVersion} · ${s.platformInfo.distro}`,
+          '<button class="btn" data-open-internal="breeze://release-notes">Release Notes</button>',
+          { keywords: 'version build runtime linux breeze' }
         ),
         customRowHtml(
           'Diagnostic & Crash Log (/tmp)',
@@ -1011,13 +1153,13 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
           { keywords: 'log tmp debug crash exception error file' }
         ),
         customRowHtml(
-          'Vault Keyring Status',
+          'Vault & Passkeys Keyring Status',
           s.platformInfo.safeStorageAvailable ? 'OS Keyring (libsecret) encryption active' : 'Keyring unavailable on headless session',
-          '<button class="btn" data-open-internal="search://passwords">Manage Vault</button>',
-          { keywords: 'keyring security vault' }
+          '<button class="btn" data-open-internal="breeze://passwords">Manage Vault & Passkeys</button>',
+          { keywords: 'keyring security vault passkey' }
         ),
       ];
-      mainBody += filterGroup('Search for Linux', overviewRows, q);
+      mainBody += filterGroup('Breeze for Linux', overviewRows, q);
 
       if (!q || 'performance benchmark resource cpu memory ram lag jank fps'.includes(q) || q.includes('perf') || q.includes('bench') || q.includes('ram') || q.includes('cpu')) {
         const m = livePerf;
@@ -1037,7 +1179,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             <div class="set-row">
               <div>
                 <div class="set-label">Live Resource Probe & Tab Benchmark</div>
-                <div class="set-desc">Measures tab open latency, tab switch speed, UI relayout cost, switcher cadence & memory scaling (${esc(lastBenchSuite?.reportPath ?? m?.reportPath ?? '/tmp/search-perf-report.json')})</div>
+                <div class="set-desc">Measures tab open latency, tab switch speed, UI relayout cost, switcher cadence & memory scaling (${esc(lastBenchSuite?.reportPath ?? m?.reportPath ?? '/tmp/breeze-perf-report.json')})</div>
               </div>
               <div style="display:flex;gap:8px;flex-shrink:0">
                 <button class="btn" id="btn-perf-refresh">Refresh</button>
@@ -1083,6 +1225,21 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
               disabled: noSidebar || isIconCol,
               reason: noSidebar ? 'Requires Vertical Sidebar layout' : 'Mutually exclusive with Compact Icon-Only Sidebar',
               keywords: 'floating hover autohide drawer edge',
+            }
+          ),
+          customRowHtml(
+            'Sidebar Width',
+            'Choose between Small (248px), Medium (288px, default), or Large (336px) for static & floating sidebars',
+            `<div class="seg-group" role="group" aria-label="Sidebar Width">${SIDEBAR_WIDTH_OPTIONS.map(
+              (opt) =>
+                `<button class="seg-btn ${p.sidebarWidth === opt.id ? 'selected' : ''}" data-pref-sidebar-width="${opt.id}" ${
+                  noSidebar || isIconCol ? 'disabled' : ''
+                } title="${opt.label} (${opt.px}px)">${opt.label} (${opt.px}px)</button>`
+            ).join('')}</div>`,
+            {
+              disabled: noSidebar || isIconCol,
+              reason: noSidebar ? 'Requires Vertical Sidebar layout' : 'Compact Icon-Only Sidebar uses fixed icon width',
+              keywords: 'sidebar width small medium large narrow wide size columnWidth',
             }
           ),
           selectHtml(
@@ -1141,7 +1298,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             disabled: p.sidebar,
             reason: 'Applies only in Horizontal Top Strip layout',
           }),
-          toggleHtml('showWindowControls', 'Show Linux Window Controls', 'Minimize, Maximize, and Close buttons inside Search chrome', p.showWindowControls, {
+          toggleHtml('showWindowControls', 'Show Linux Window Controls', 'Minimize, Maximize, and Close buttons inside Breeze chrome', p.showWindowControls, {
             disabled: p.useSystemTitlebar,
             reason: 'System OS Titlebar already provides native buttons',
             keywords: 'minimize maximize close traffic lights linux buttons',
@@ -1216,6 +1373,16 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
               keywords: 'custom search engine template',
             }
           ),
+          customRowHtml(
+            'Custom Suggestions URL Template',
+            'Optional OpenSearch JSON autocomplete endpoint with %s',
+            `<input class="text-input" id="set-custom-suggest" style="width:260px" value="${esc(p.customSuggest)}" placeholder="https://example.com/suggest?q=%s" ${p.engine !== 'custom' ? 'disabled' : ''} />`,
+            {
+              disabled: p.engine !== 'custom',
+              reason: 'Select Custom Template above to edit',
+              keywords: 'custom suggest autocomplete opensearch',
+            }
+          ),
           selectHtml('shiftEngine', 'Shift+Enter Alternate Engine', 'Hold Shift+Enter in address bar to search using this engine', p.shiftEngine, [
             ['none', 'Disabled'],
             ['duckduckgo', 'DuckDuckGo'],
@@ -1245,7 +1412,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             ['icons', 'Website Icons (with monogram fallback)'],
             ['letters', 'Monogram Letters'],
           ]),
-          toggleHtml('showTabNumbers', 'Show Tab Shortcut Numbers (1–9)', '', p.showTabNumbers),
+          toggleHtml('showTabNumbers', 'Show Tab Shortcut Numbers in Top Strip (1–9)', '', p.showTabNumbers),
           toggleHtml('showAddressOnActiveTab', 'Show Domain on Active Tab Row', '', p.showAddressOnActiveTab),
           toggleHtml('roomyTabs', 'Roomy Tab Rows & Pills', 'Taller, easier-to-scan tab rows', p.roomyTabs),
           toggleHtml('highContrastTabs', 'High-Contrast Active Tab Outline', '', p.highContrastTabs),
@@ -1400,11 +1567,34 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             disabled: !p.usesSpaces,
             reason: 'Enable Spaces first',
           }),
+          toggleHtml(
+            'spaceDifferentiator',
+            'Space Differentiator Accent & Window Outline',
+            'Highlight non-default spaces with a sidebar tint and matching colored window outline; Personal stays neutral',
+            p.spaceDifferentiator,
+            {
+              disabled: !p.usesSpaces,
+              reason: 'Enable Spaces first',
+              keywords: 'space color outline border differentiator highlight tint accent',
+            }
+          ),
           toggleHtml('freshWindow', 'Start Each Launch with Fresh Spaces (Keep Only Pins)', '', p.freshWindow),
           customRowHtml(
             `Spaces (${s.spaces.length}) & Backup`,
             'Create a new workspace or export spaces & tabs to JSON',
             '<div style="display:flex;gap:8px"><button class="btn" id="set-open-new-space">New Space…</button><button class="btn" data-action="spaces:export">Export JSON</button></div>'
+          ),
+          customRowHtml(
+            `Profiles (${s.profiles.length})`,
+            `Active profile: ${s.profiles.find((pr) => pr.id === s.currentProfileId)?.name ?? 'Personal'}`,
+            `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <select class="select-input" id="set-profile-select">
+                ${s.profiles.map((pr) => `<option value="${esc(pr.id)}" ${pr.id === s.currentProfileId ? 'selected' : ''}>${esc(pr.name)}</option>`).join('')}
+              </select>
+              <input class="text-input" id="set-profile-name" style="width:130px" placeholder="New profile…" />
+              <button class="btn" id="set-profile-create">Create</button>
+            </div>`,
+            { keywords: 'profile account switch create' }
           ),
           ...s.spaces.map((sp) =>
             customRowHtml(
@@ -1469,14 +1659,14 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
       );
 
       mainBody += filterGroup(
-        'Passwords & Vault',
+        'Passwords, Passkeys & Vault',
         [
           toggleHtml('passwordsSave', 'Offer to Save Passwords on Login Forms', '', p.passwordsSave),
           toggleHtml('passwordsFill', 'Autofill Saved Passwords on Login Focus', '', p.passwordsFill),
           customRowHtml(
-            `Saved Logins (${s.vaultLogins.length}) & Never-Save Hosts (${p.neverSaveHosts.length})`,
-            'View stored credentials, import Chrome CSV, or reset excluded domains',
-            `<div style="display:flex;gap:8px">${p.neverSaveHosts.length ? '<button class="btn" id="btn-clear-neversave">Reset Never-Save</button>' : ''}<button class="btn primary" data-open-internal="search://passwords">Manage Vault</button></div>`
+            `Saved Logins (${s.vaultLogins.length}) & Passkeys (${s.passkeys.length})`,
+            `View stored credentials & passkeys, import Chrome CSV, or reset excluded domains (${p.neverSaveHosts.length} excluded)`,
+            `<div style="display:flex;gap:8px">${p.neverSaveHosts.length ? '<button class="btn" id="btn-clear-neversave">Reset Never-Save</button>' : ''}<button class="btn primary" data-open-internal="breeze://passwords">Manage Vault</button></div>`
           ),
         ],
         q
@@ -1514,7 +1704,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
           customRowHtml(
             'Bookmarks & Browser Import',
             'Bring over bookmarks & CSV passwords from Chromium, Chrome, or Brave',
-            '<button class="btn" data-open-internal="search://import">Import Data…</button>'
+            '<button class="btn" data-open-internal="breeze://import">Import Data…</button>'
           ),
         ],
         q
@@ -1537,7 +1727,7 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
           toggleHtml('videoKeys', 'YouTube J/K/L & Ad Helper Keys', '', p.videoKeys),
           toggleHtml('backspaceGoesBack', 'Backspace Navigates Back Outside Text Inputs', '', p.backspaceGoesBack),
           toggleHtml('autoscroll', 'Middle-Click Autoscroll', '', p.autoscroll),
-          toggleHtml('smoothWheel', 'Smooth Scroll Wheel Physics', '', p.smoothWheel),
+          toggleHtml('smoothWheel', 'Smooth Scroll Wheel Physics (Restart Required)', '', p.smoothWheel),
         ],
         q
       );
@@ -1603,11 +1793,19 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
             `<div style="display:flex;gap:8px;align-items:center"><input class="text-input" id="ext-store-input" style="width:240px" placeholder="https://chromewebstore.google.com/detail/..." /><button class="btn primary" id="ext-store-install">Install</button></div>`,
             { keywords: 'chrome web store crx install extension' }
           ),
-          customRowHtml('Load Unpacked Extension', `${s.extensions.length} installed`, '<button class="btn" data-action="ext:installUnpacked">Load Unpacked…</button>'),
+          customRowHtml(
+            'Load Unpacked Extension',
+            `${s.extensions.length} installed`,
+            `<button class="btn" data-action="ext:installUnpacked" ${!p.developerModeLocal ? 'disabled' : ''}>Load Unpacked…</button>`,
+            {
+              disabled: !p.developerModeLocal,
+              reason: 'Enable Developer Mode above to load unpacked extensions from UI',
+            }
+          ),
           customRowHtml(
             'Built-in Managers & Tools',
             '',
-            '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-open-internal="search://bookmarks">Bookmarks</button><button class="btn" data-open-internal="search://history">History</button><button class="btn" data-open-internal="search://archive">Tab Archive</button></div>'
+            '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-open-internal="breeze://bookmarks">Bookmarks</button><button class="btn" data-open-internal="breeze://history">History</button><button class="btn" data-open-internal="breeze://archive">Tab Archive</button></div>'
           ),
         ],
         q
@@ -1733,11 +1931,29 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
       });
     });
 
+    slot.querySelectorAll('[data-pref-sidebar-width]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const w = (el as HTMLElement).dataset.prefSidebarWidth;
+        if (w) void window.searchUI.action('prefs:update', { sidebarWidth: w });
+      });
+    });
+
     slot.querySelector('#set-home-color')?.addEventListener('change', (e) => {
       void window.searchUI.action('prefs:update', { homeTheme: 'solid', homeColor: (e.target as HTMLInputElement).value });
     });
     slot.querySelector('#set-custom-engine')?.addEventListener('change', (e) => {
       void window.searchUI.action('prefs:update', { customEngine: (e.target as HTMLInputElement).value });
+    });
+    slot.querySelector('#set-custom-suggest')?.addEventListener('change', (e) => {
+      void window.searchUI.action('prefs:update', { customSuggest: (e.target as HTMLInputElement).value });
+    });
+    slot.querySelector('#set-profile-select')?.addEventListener('change', (e) => {
+      void window.searchUI.action('profile:switch', { id: (e.target as HTMLSelectElement).value });
+    });
+    slot.querySelector('#set-profile-create')?.addEventListener('click', () => {
+      const inp = slot.querySelector('#set-profile-name') as HTMLInputElement | null;
+      const name = inp?.value.trim();
+      if (name) void window.searchUI.action('profile:create', { name });
     });
     slot.querySelector('#btn-clear-neversave')?.addEventListener('click', () => {
       void window.searchUI.action('prefs:update', { neverSaveHosts: [] });
@@ -1868,19 +2084,57 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
 
   if (kind === 'bookmarks') {
     const flat = flattenBookmarks(s.bookmarks);
-    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><h1 class="internal-h1">Bookmarks</h1><p class="internal-sub">${flat.length} saved sites</p><div class="set-group">${flat
-      .map((b) => `<div class="set-row"><div><div class="set-label">${esc(b.title)}</div><div class="set-desc">${esc(b.url ?? '')}</div></div><div><button class="btn" data-open="${esc(b.url ?? '')}">Open</button> <button class="btn danger" data-bm-rm="${esc(b.id)}">Delete</button></div></div>`)
-      .join('')}</div></div></div>`;
+    const renderNodes = (nodes: BookmarkNode[], depth = 0): string =>
+      nodes
+        .map((node) => {
+          const pad = depth * 18;
+          if (node.url) {
+            return `<div class="set-row" style="padding-left:${14 + pad}px"><div><div class="set-label">${esc(node.title)}</div><div class="set-desc">${esc(node.url)}</div></div><div><button class="btn" data-open="${esc(node.url)}">Open</button> <button class="btn danger" data-bm-rm="${esc(node.id)}">Delete</button></div></div>`;
+          }
+          const kids = node.children ?? [];
+          return `<div class="set-row" style="padding-left:${14 + pad}px;background:var(--wash)"><div><div class="set-label">📁 ${esc(node.title)}</div><div class="set-desc">${kids.length} item${kids.length === 1 ? '' : 's'}</div></div><div><button class="btn danger" data-bm-rm="${esc(node.id)}">Delete Folder</button></div></div>${renderNodes(kids, depth + 1)}`;
+        })
+        .join('');
+    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h1 class="internal-h1">Bookmarks</h1><div style="display:flex;gap:8px"><input class="text-input" id="bm-new-folder-name" placeholder="New folder name…" style="width:170px" /><button class="btn" id="bm-add-folder">New Folder</button></div></div><p class="internal-sub">${flat.length} saved sites</p><div class="set-group">${
+      s.bookmarks.length ? renderNodes(s.bookmarks) : '<div class="set-row"><span class="set-desc">No bookmarks yet. Press Ctrl+D on any page to bookmark it.</span></div>'
+    }</div></div></div>`;
+    slot.querySelector('#bm-add-folder')?.addEventListener('click', () => {
+      const inp = slot.querySelector('#bm-new-folder-name') as HTMLInputElement | null;
+      const title = inp?.value.trim() || 'Folder';
+      void window.searchUI.action('bookmark:addFolder', { title });
+    });
     slot.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => window.searchUI.action('tab:openUrl', { url: (el as HTMLElement).dataset.open })));
     slot.querySelectorAll('[data-bm-rm]').forEach((el) => el.addEventListener('click', () => window.searchUI.action('bookmark:remove', { id: (el as HTMLElement).dataset.bmRm })));
     return;
   }
 
   if (kind === 'passwords') {
-    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;justify-content:space-between;align-items:center"><h1 class="internal-h1">Passwords</h1><button class="btn" id="pw-import-csv">Import CSV…</button></div><p class="internal-sub">${s.vaultLogins.length} saved logins</p><div class="set-group">${s.vaultLogins
-      .map((v) => `<div class="set-row"><div><div class="set-label">${esc(v.host)}</div><div class="set-desc">${esc(v.user)}</div></div><div><button class="btn" data-copy-pw-host="${esc(v.host)}" data-copy-pw-user="${esc(v.user)}">Copy Password</button> <button class="btn danger" data-rm-pw-host="${esc(v.host)}" data-rm-pw-user="${esc(v.user)}">Remove</button></div></div>`)
-      .join('')}</div></div></div>`;
+    const keyringWarning = !s.platformInfo.safeStorageAvailable
+      ? `<div class="set-group" style="border-color:var(--unsafe);margin-bottom:14px"><div class="set-row"><div><div class="set-label" style="color:var(--unsafe)">OS Keyring Unavailable</div><div class="set-desc">libsecret / GNOME Keyring is inactive in this session. New credentials saved now are stored unencrypted on disk.</div></div></div></div>`
+      : '';
+    slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;justify-content:space-between;align-items:center"><h1 class="internal-h1">Passwords & Passkeys</h1><button class="btn" id="pw-import-csv">Import CSV…</button></div><p class="internal-sub">${s.passkeys.length} saved passkeys · ${s.vaultLogins.length} saved logins</p>${keyringWarning}<div class="section-title">Passkeys (${s.passkeys.length})</div><div class="set-group">${
+      s.passkeys.length
+        ? s.passkeys
+            .map(
+              (pk) => `<div class="set-row"><div><div class="set-label">${esc(pk.rpId)}${pk.encryptedWithKeyring === false ? ' <span style="font-size:11px;color:var(--unsafe)">(Unencrypted)</span>' : ''}</div><div class="set-desc">${esc(pk.userDisplayName || pk.userName)}${pk.userName && pk.userDisplayName && pk.userName !== pk.userDisplayName ? ` (${esc(pk.userName)})` : ''} · Created ${new Date(pk.createdAt).toLocaleDateString()}</div></div><button class="btn danger" data-rm-pk="${esc(pk.id)}">Remove</button></div>`
+            )
+            .join('')
+        : '<div class="set-row"><span class="set-desc">No passkeys saved yet. Websites using WebAuthn / Passkeys will prompt to save here.</span></div>'
+    }</div><div class="section-title">Passwords (${s.vaultLogins.length})</div><div class="set-group">${
+      s.vaultLogins.length
+        ? s.vaultLogins
+            .map(
+              (v) => `<div class="set-row"><div><div class="set-label">${esc(v.host)}${v.encryptedWithKeyring === false ? ' <span style="font-size:11px;color:var(--unsafe)">(Unencrypted)</span>' : ''}</div><div class="set-desc">${esc(v.user)}</div></div><div><button class="btn" data-copy-pw-host="${esc(v.host)}" data-copy-pw-user="${esc(v.user)}">Copy Password</button> <button class="btn danger" data-rm-pw-host="${esc(v.host)}" data-rm-pw-user="${esc(v.user)}">Remove</button></div></div>`
+            )
+            .join('')
+        : '<div class="set-row"><span class="set-desc">No saved passwords yet.</span></div>'
+    }</div></div></div>`;
     slot.querySelector('#pw-import-csv')?.addEventListener('click', () => window.searchUI.action('vault:importCsv'));
+    slot.querySelectorAll('[data-rm-pk]').forEach((el) =>
+      el.addEventListener('click', () => {
+        void window.searchUI.action('passkey:remove', { id: (el as HTMLElement).dataset.rmPk });
+      })
+    );
     slot.querySelectorAll('[data-copy-pw-host]').forEach((el) =>
       el.addEventListener('click', async () => {
         const d = (el as HTMLElement).dataset;
@@ -1924,7 +2178,77 @@ function renderInternalPage(slot: HTMLElement, s: BrowserStatePayload, kind: Int
     return;
   }
 
-  slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><h1 class="internal-h1">Search for Linux</h1><p class="internal-sub">Version ${esc(s.platformInfo.appVersion)} · Ubuntu 26 LTS Chromium Edition</p><div class="set-group"><div class="set-row"><div><div class="set-label">Native Linux Framing & Tab Reorder</div><div class="set-desc">Drag empty chrome space to move windows, drag vertical or horizontal tabs to reorder, hover edge for floating sidebar, customize Zen shortcuts in Settings.</div></div></div></div></div></div>`;
+  slot.innerHTML = `<div class="internal-page"><div class="internal-inner"><div style="display:flex;align-items:center;gap:14px;margin-bottom:6px"><img src="../assets/breeze-icon.svg" alt="Breeze" style="width:44px;height:44px;border-radius:10px" /><div><h1 class="internal-h1" style="margin:0">Breeze for Linux</h1><p class="internal-sub" style="margin:2px 0 0">Version ${esc(s.platformInfo.appVersion)} · Ubuntu 26 LTS Chromium Edition</p></div></div><div class="set-group"><div class="set-row"><div><div class="set-label">Spaces, Passkeys, OAuth Popups & Per-Tab Navigation Stack</div><div class="set-desc">Switch spaces seamlessly anywhere, manage built-in WebAuthn passkeys & passwords, sign in cleanly with OAuth popups, and navigate multi-step tab history.</div></div></div></div></div></div>`;
+}
+
+function reconcileToastLayer(toastLayer: HTMLElement, s: BrowserStatePayload): void {
+  const toastList = s.toasts?.length
+    ? s.toasts
+    : s.toastMessage
+      ? [{ id: 'legacy', title: s.toastMessage, variant: 'default' as const }]
+      : [];
+  if (toastList.length === 0) {
+    if (toastLayer.childElementCount > 0) toastLayer.innerHTML = '';
+    return;
+  }
+
+  let stack = toastLayer.querySelector('.toast-stack') as HTMLElement | null;
+  if (!stack) {
+    toastLayer.innerHTML = '<div class="toast-stack" role="region" aria-label="Notifications"></div>';
+    stack = toastLayer.querySelector('.toast-stack') as HTMLElement;
+  }
+
+  const wantedIds = new Set(toastList.map((t) => t.id));
+  for (const child of Array.from(stack.children)) {
+    const cid = (child as HTMLElement).dataset.toastId;
+    if (!cid || !wantedIds.has(cid)) child.remove();
+  }
+
+  const iconFor = (v: string) => (v === 'success' ? '✓' : v === 'warning' ? '!' : v === 'error' ? '✕' : '•');
+  for (const t of toastList) {
+    const existing = Array.from(stack.children).find(
+      (c) => (c as HTMLElement).dataset.toastId === t.id
+    ) as HTMLElement | undefined;
+    const variant = t.variant || 'default';
+    if (existing) {
+      existing.className = `toast-card variant-${variant}`;
+      const iconEl = existing.querySelector('.toast-icon');
+      if (iconEl) iconEl.textContent = iconFor(variant);
+      const titleEl = existing.querySelector('.toast-title');
+      if (titleEl && titleEl.textContent !== t.title) titleEl.textContent = t.title;
+      const bodyEl = existing.querySelector('.toast-body');
+      if (bodyEl) {
+        let descEl = bodyEl.querySelector('.toast-desc') as HTMLElement | null;
+        if (t.description) {
+          if (!descEl) {
+            descEl = document.createElement('div');
+            descEl.className = 'toast-desc';
+            bodyEl.appendChild(descEl);
+          }
+          if (descEl.textContent !== t.description) descEl.textContent = t.description;
+        } else if (descEl) {
+          descEl.remove();
+        }
+      }
+      continue;
+    }
+
+    const card = document.createElement('div');
+    card.className = `toast-card variant-${variant}`;
+    card.dataset.toastId = t.id;
+    card.innerHTML = `
+      <span class="toast-icon">${iconFor(variant)}</span>
+      <div class="toast-body">
+        <div class="toast-title">${esc(t.title)}</div>
+        ${t.description ? `<div class="toast-desc">${esc(t.description)}</div>` : ''}
+      </div>
+      <button class="toast-close" data-toast-dismiss="${esc(t.id)}" title="Dismiss" aria-label="Dismiss">×</button>
+    `;
+    card.querySelector('[data-toast-dismiss]')?.addEventListener('click', () => {
+      void window.searchUI.action('toast:dismiss', { id: t.id });
+    });
+    stack.appendChild(card);
+  }
 }
 
 function renderOverlays(s: BrowserStatePayload): void {
@@ -2003,6 +2327,20 @@ function renderOverlays(s: BrowserStatePayload): void {
     const shieldPaused = host && s.shieldPausedHosts.includes(host);
     const veils = host ? s.curtainByHost[host] ?? [] : [];
     const bookmarked = isUrlBookmarked(s.bookmarks, cur.url);
+    let curOrigin = '';
+    try {
+      const u = new URL(cur.url);
+      if (u.protocol === 'http:' || u.protocol === 'https:') curOrigin = u.origin.toLowerCase();
+    } catch {
+      curOrigin = '';
+    }
+    const originPerms = curOrigin ? (s.permissionsByOrigin[curOrigin] ?? {}) : {};
+    const permTypes: Array<{ id: string; label: string }> = [
+      { id: 'media', label: 'Camera & Mic' },
+      { id: 'geolocation', label: 'Location' },
+      { id: 'notifications', label: 'Notifications' },
+      { id: 'clipboard-read', label: 'Clipboard' },
+    ];
     const anchorStyle = s.prefs.sidebar && s.prefs.sidePosition === 'right'
       ? 'top:48px;right:14px;left:auto'
       : 'top:48px;left:14px;right:auto';
@@ -2020,36 +2358,204 @@ function renderOverlays(s: BrowserStatePayload): void {
             ${veils.length ? `<div class="set-row"><div class="set-label">Hidden (${veils.length})</div><button class="btn" id="sc-unveil">Manage</button></div>` : ''}
             <div class="set-row"><div class="set-label">Split / Zoom ${Math.round(cur.zoom * 100)}%</div><div><button class="btn" id="sc-z-out">${'−'}</button> <button class="btn" id="sc-z-in">+</button> <button class="btn" id="sc-split">Split</button></div></div>
           </div>
+          ${
+            curOrigin
+              ? `<div style="font-size:11px;font-weight:600;color:var(--muted);margin:10px 0 6px;display:flex;justify-content:space-between;align-items:center">
+                   <span>Site Permissions</span>
+                   ${Object.keys(originPerms).length ? '<button class="btn" id="sc-perms-clear" style="padding:2px 6px;font-size:11px">Reset All</button>' : ''}
+                 </div>
+                 <div class="set-group">
+                   ${permTypes
+                     .map((pt) => {
+                       const val: string = originPerms[pt.id] ?? 'ask';
+                       return `<div class="set-row"><div class="set-label">${pt.label}</div><select class="select-input" data-sc-perm="${pt.id}" style="padding:2px 6px;font-size:11.5px"><option value="ask" ${val === 'ask' ? 'selected' : ''}>Ask</option><option value="allow" ${val === 'allow' ? 'selected' : ''}>Allow</option><option value="deny" ${val === 'deny' ? 'selected' : ''}>Block</option></select></div>`;
+                     })
+                     .join('')}
+                 </div>`
+              : ''
+          }
           <div style="display:flex;gap:6px;margin-top:8px"><button class="btn" id="sc-copy-clean">Copy Clean Link</button><button class="btn" id="sc-devtools">DevTools</button></div>
         </div>
       </div>
     `);
   }
 
-  if (newSpaceOpen) {
+  if (s.switcherOpen && s.switcherTabIds.length > 0) {
     parts.push(`
-      <div class="modal-backdrop" id="newspace-backdrop">
+      <div class="modal-backdrop" id="switcher-backdrop">
+        <div class="switcher-card">
+          ${s.switcherTabIds
+            .map((tid, idx) => {
+              const t = s.tabs.find((x) => x.id === tid);
+              if (!t) return '';
+              const sel = idx === s.switcherIndex ? 'selected' : '';
+              return `
+                <div class="switcher-tile ${sel}" data-switch-tab="${esc(t.id)}">
+                  ${
+                    t.thumbnailDataUrl
+                      ? `<img class="switcher-thumb" src="${esc(t.thumbnailDataUrl)}" alt="" />`
+                      : `<div class="switcher-thumb" style="display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:600;color:var(--muted)">${esc((t.name || t.title || 'B').charAt(0).toUpperCase())}</div>`
+                  }
+                  <div style="font-size:12px;font-weight:500;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.name || t.title || 'New Tab')}</div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `);
+  }
+
+  if (s.pendingPermissionPrompt) {
+    const pm = s.pendingPermissionPrompt;
+    parts.push(`
+      <div class="modal-backdrop" id="perm-backdrop">
         <div class="modal-card" style="max-width:420px">
-          <div style="font-weight:600;font-size:15px;margin-bottom:10px">New Space</div>
-          <input id="newspace-input" class="text-input" style="width:100%;margin-bottom:12px" placeholder="Space name (e.g. Work, Research)" value="${esc(newSpaceName)}" />
+          <div style="font-weight:600;font-size:15px;margin-bottom:4px">${esc(pm.origin)} wants to use ${esc(pm.label)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:14px">${pm.isShy ? 'Private tab — permission applies to this request unless remembered.' : 'Choose whether to allow or block this capability for this site.'}</div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+            <button class="btn" id="pm-deny">Block</button>
+            <button class="btn" id="pm-allow-once">Allow Once</button>
+            <button class="btn primary" id="pm-allow">Always Allow</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  if (s.pendingExternalAppPrompt) {
+    const ea = s.pendingExternalAppPrompt;
+    parts.push(`
+      <div class="modal-backdrop" id="extapp-backdrop">
+        <div class="modal-card" style="max-width:440px">
+          <div style="font-weight:600;font-size:15px;margin-bottom:4px">Open external application (${esc(ea.scheme)}:)?</div>
+          <div style="font-size:12px;color:var(--muted);word-break:break-all;margin-bottom:14px">Requested by ${esc(ea.sourceOrigin)} → ${esc(ea.url)}</div>
+          <div style="display:flex;gap:8px;justify-content:flex-end">
+            <button class="btn" id="ea-cancel">Cancel</button>
+            <button class="btn primary" id="ea-open">Open App</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  if (s.pendingHttpAuthPrompt) {
+    const ha = s.pendingHttpAuthPrompt;
+    parts.push(`
+      <div class="modal-backdrop" id="httpauth-backdrop">
+        <div class="modal-card" style="max-width:420px">
+          <div style="font-weight:600;font-size:15px;margin-bottom:4px">Sign in to ${esc(ha.host)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:12px">${esc(ha.realm)}</div>
+          <input id="httpauth-user" class="text-input" style="width:100%;margin-bottom:8px" placeholder="Username" />
+          <input id="httpauth-pass" class="text-input" type="password" style="width:100%;margin-bottom:12px" placeholder="Password" />
+          <div style="display:flex;gap:8px;justify-content:flex-end">
+            <button class="btn" id="ha-cancel">Cancel</button>
+            <button class="btn primary" id="ha-submit">Sign In</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  if (s.pendingPasskeyPrompt) {
+    const pk = s.pendingPasskeyPrompt;
+    const headerTitle =
+      pk.mode === 'create'
+        ? 'Save Passkey'
+        : pk.mode === 'hardware-waiting'
+          ? 'Waiting for USB Security Key…'
+          : 'Sign in with Passkey';
+    parts.push(`
+      <div class="modal-backdrop" id="passkey-backdrop">
+        <div class="modal-card" style="max-width:440px">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <span class="passkey-badge-icon">${SVG_ICONS.lock}</span>
+            <div>
+              <div style="font-weight:600;font-size:15px">${headerTitle}</div>
+              <div style="font-size:12px;color:var(--muted)">${esc(pk.rpName || pk.rpId)} · ${esc(pk.rpId)}</div>
+            </div>
+          </div>
+          ${
+            pk.mode === 'hardware-waiting'
+              ? `<div class="set-group" style="margin:10px 0">
+                   <div class="set-row"><div><div class="set-label">Insert and touch your USB FIDO2 security key</div><div class="set-desc">Waiting for hardware key response for ${esc(pk.rpId)}…</div></div></div>
+                 </div>
+                 <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Note: On Linux, Electron does not provide an OS passkey dialog or Chrome’s phone/tablet QR prompt (“other devices”). If your passkey lives on a phone or OS keychain, click Cancel and use another sign-in option (e.g. More options on GitHub), or save a passkey directly in Breeze.</div>
+                 <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                   <button class="btn primary" id="pk-cancel">Cancel</button>
+                 </div>`
+              : pk.mode === 'create'
+                ? pk.excluded
+                  ? `<div class="set-group" style="margin:10px 0"><div class="set-row"><div><div class="set-label">Passkey already saved in Breeze</div><div class="set-desc">This site already has a Breeze passkey for this account, or you can use a USB security key.</div></div></div></div>
+                     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                       <button class="btn" id="pk-cancel">Cancel</button>
+                       <button class="btn primary" id="pk-hardware">Use USB Security Key</button>
+                     </div>`
+                  : `<div class="set-group" style="margin:10px 0">
+                       <div class="set-row"><div><div class="set-label">${esc(pk.userDisplayName || pk.userName || 'Passkey')}</div><div class="set-desc">${esc(pk.userName || pk.origin)}</div></div></div>
+                     </div>
+                     <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Stored encrypted in Breeze Passkey Vault (or register an external USB FIDO2 key).</div>
+                     <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+                       <button class="btn" id="pk-cancel">Cancel</button>
+                       <button class="btn" id="pk-hardware">Use USB Security Key</button>
+                       <button class="btn primary" id="pk-save">Save Passkey</button>
+                     </div>`
+                : `<div class="set-group" style="margin:10px 0">
+                     ${
+                       pk.candidates.length
+                         ? pk.candidates
+                             .map(
+                               (c) => `<div class="set-row" style="cursor:pointer" data-pk-select="${esc(c.id)}"><div><div class="set-label">${esc(c.userDisplayName || c.userName)}</div><div class="set-desc">${esc(c.userName)} · ${esc(c.rpId)}</div></div><button class="btn primary" data-pk-select="${esc(c.id)}">Continue</button></div>`
+                             )
+                             .join('')
+                         : `<div class="set-row"><div><div class="set-label">No Breeze passkey saved for ${esc(pk.rpId)}</div><div class="set-desc">Use a plugged-in USB FIDO2 security key, or click Cancel and pick another sign-in option (phone/QR & OS passkey dialogs are not supported in Electron on Linux).</div></div></div>`
+                     }
+                   </div>
+                   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                     <button class="btn" id="pk-cancel">Cancel</button>
+                     <button class="btn" id="pk-hardware">Use USB Security Key</button>
+                   </div>`
+          }
+        </div>
+      </div>
+    `);
+  }
+
+  if (newSpaceOpen || editSpaceOpen) {
+    const isEdit = editSpaceOpen;
+    const modalTitle = isEdit ? 'Edit Space' : 'New Space';
+    const curName = isEdit ? editSpaceName : newSpaceName;
+    const curIcon = isEdit ? editSpaceIcon : newSpaceIcon;
+    const curColour = isEdit ? editSpaceColour : newSpaceColour;
+    const swatchesDisabled = isEdit && editSpaceIsDefault;
+    parts.push(`
+      <div class="modal-backdrop" id="spacemodal-backdrop">
+        <div class="modal-card" style="max-width:420px">
+          <div style="font-weight:600;font-size:15px;margin-bottom:10px">${modalTitle}</div>
+          <input id="spacemodal-input" class="text-input" style="width:100%;margin-bottom:12px" placeholder="Space name (e.g. Work, Research)" value="${esc(curName)}" />
           <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">Icon</div>
           <div class="icon-picker-grid" style="margin-bottom:12px">
             ${SPACE_ICON_CHOICES.map(
-              (k) => `<button class="icon-choice ${newSpaceIcon === k ? 'selected' : ''}" data-space-icon="${k}" title="${k}">${renderSpaceIcon(k)}</button>`
+              (k) => `<button class="icon-choice ${curIcon === k ? 'selected' : ''}" data-space-icon="${k}" title="${k}">${renderSpaceIcon(k)}</button>`
             ).join('')}
           </div>
-          <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">Accent</div>
-          <div class="swatch-row">
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">Accent${swatchesDisabled ? ' (Personal space stays neutral)' : ''}</div>
+          <div class="swatch-row" ${swatchesDisabled ? 'style="opacity:0.45;pointer-events:none"' : ''}>
             ${SPACE_COLORS.slice(1)
               .map(
                 (col, i) =>
-                  `<button class="swatch ${newSpaceColour === i + 1 ? 'selected' : ''}" data-space-colour="${i + 1}" style="background:${col}" title="Color ${i + 1}"></button>`
+                  `<button class="swatch ${curColour === i + 1 ? 'selected' : ''}" data-space-colour="${i + 1}" style="background:${col}" title="Color ${i + 1}"></button>`
               )
               .join('')}
           </div>
+          ${
+            isEdit && !editSpaceIsDefault
+              ? `<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12.5px;color:var(--ink);cursor:pointer"><input type="checkbox" id="spacemodal-sharesignin" ${editSpaceSharesSignIns ? 'checked' : ''} /> Share cookies & sign-ins with Personal space</label>`
+              : ''
+          }
           <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
-            <button class="btn" id="newspace-cancel">Cancel</button>
-            <button class="btn primary" id="newspace-create">Create Space</button>
+            <button class="btn" id="spacemodal-cancel">Cancel</button>
+            <button class="btn primary" id="spacemodal-submit">${isEdit ? 'Save Changes' : 'Create Space'}</button>
           </div>
         </div>
       </div>
@@ -2101,11 +2607,24 @@ function renderOverlays(s: BrowserStatePayload): void {
     parts.push(`
       <div class="save-password-banner">
         <div style="font-weight:600;margin-bottom:4px">Save password for ${esc(pw.host)}?</div>
-        <div style="font-size:12px;color:var(--muted);margin-bottom:10px">${esc(pw.user || '(no username)')}</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px">${esc(pw.user || '(no username)')}</div>
+        ${!s.platformInfo.safeStorageAvailable ? '<div style="font-size:11px;color:var(--unsafe);margin-bottom:8px">Warning: OS keyring unavailable — stored unencrypted on disk.</div>' : ''}
         <div style="display:flex;gap:6px;justify-content:flex-end">
           <button class="btn" id="pw-never">Never</button>
           <button class="btn" id="pw-dismiss">Not Now</button>
           <button class="btn primary" id="pw-save">Save</button>
+        </div>
+      </div>
+    `);
+  } else if (s.pendingPasswordFill) {
+    const pf = s.pendingPasswordFill;
+    parts.push(`
+      <div class="save-password-banner">
+        <div style="font-weight:600;margin-bottom:4px">Fill saved login for ${esc(pf.host)}?</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px">${esc(pf.user || '(saved account)')}</div>
+        <div style="display:flex;gap:6px;justify-content:flex-end">
+          <button class="btn" id="pw-fill-dismiss">Dismiss</button>
+          <button class="btn primary" id="pw-fill-confirm">Fill Password</button>
         </div>
       </div>
     `);
@@ -2119,36 +2638,17 @@ function renderOverlays(s: BrowserStatePayload): void {
     parts.push(`<div class="hiding-banner"><span>Click any element to hide · Esc to cancel</span><button class="btn" id="hide-done">Done</button></div>`);
   }
 
-  const toastList = s.toasts?.length
-    ? s.toasts
-    : s.toastMessage
-      ? [{ id: 'legacy', title: s.toastMessage, variant: 'default' as const }]
-      : [];
-  if (toastList.length > 0) {
-    const iconFor = (v: string) =>
-      v === 'success' ? '✓' : v === 'warning' ? '!' : v === 'error' ? '✕' : '•';
-    parts.push(`
-      <div class="toast-stack" role="region" aria-label="Notifications">
-        ${toastList
-          .map(
-            (t) => `
-          <div class="toast-card variant-${esc(t.variant || 'default')}" data-toast-id="${esc(t.id)}">
-            <span class="toast-icon">${iconFor(t.variant || 'default')}</span>
-            <div class="toast-body">
-              <div class="toast-title">${esc(t.title)}</div>
-              ${t.description ? `<div class="toast-desc">${esc(t.description)}</div>` : ''}
-            </div>
-            <button class="toast-close" data-toast-dismiss="${esc(t.id)}" title="Dismiss" aria-label="Dismiss">×</button>
-          </div>
-        `
-          )
-          .join('')}
-      </div>
-    `);
+  let mainLayer = overlayRoot.querySelector('#overlay-main-layer') as HTMLElement | null;
+  let toastLayer = overlayRoot.querySelector('#overlay-toast-layer') as HTMLElement | null;
+  if (!mainLayer || !toastLayer) {
+    overlayRoot.innerHTML = '<div id="overlay-main-layer"></div><div id="overlay-toast-layer"></div>';
+    mainLayer = overlayRoot.querySelector('#overlay-main-layer') as HTMLElement;
+    toastLayer = overlayRoot.querySelector('#overlay-toast-layer') as HTMLElement;
   }
 
-  overlayRoot.innerHTML = parts.join('');
-  wireOverlayHandlers(s, host);
+  mainLayer.innerHTML = parts.join('');
+  reconcileToastLayer(toastLayer, s);
+  wireOverlayHandlers(mainLayer, s, host);
   syncOverlayPresence();
 }
 
@@ -2305,12 +2805,17 @@ function wireTabDragHandlers(container: Element, s: BrowserStatePayload): void {
   });
 
   container.querySelectorAll('[data-space-id]').forEach((el) => {
+    const h = el as HTMLElement;
     el.addEventListener('click', () => {
-      const h = el as HTMLElement;
       void window.searchUI.action('space:switch', {
         id: h.dataset.spaceId,
         fromSidebar: h.dataset.fromSidebar === '1',
       });
+    });
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      void window.searchUI.action('space:contextMenu', { id: h.dataset.spaceId });
     });
   });
 
@@ -2386,7 +2891,7 @@ function wireChromeHandlers(s: BrowserStatePayload): void {
 
   chromeRoot.querySelector('#btn-downloads-pop')?.addEventListener('click', () => {
     if (s.prefs.downloadsOpening === 'tab') {
-      void window.searchUI.action('tab:openUrl', { url: 'search://downloads' });
+      void window.searchUI.action('tab:openUrl', { url: 'breeze://downloads' });
     } else {
       void window.searchUI.action('view:downloadsPopover');
     }
@@ -2416,7 +2921,7 @@ function wireChromeHandlers(s: BrowserStatePayload): void {
     const startW = s.prefs.columnWidth;
     const onMove = (ev: MouseEvent) => {
       const delta = s.prefs.sidePosition === 'left' ? ev.clientX - startX : startX - ev.clientX;
-      const next = Math.max(180, Math.min(340, startW + delta));
+      const next = Math.max(180, Math.min(380, startW + delta));
       void window.searchUI.action('prefs:update', { columnWidth: next });
     };
     const onUp = () => {
@@ -2428,8 +2933,8 @@ function wireChromeHandlers(s: BrowserStatePayload): void {
   });
 }
 
-function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
-  const fl = overlayRoot.querySelector('#floating-sidebar-wrap') as HTMLElement | null;
+function wireOverlayHandlers(container: HTMLElement, s: BrowserStatePayload, host: string): void {
+  const fl = container.querySelector('#floating-sidebar-wrap') as HTMLElement | null;
   if (fl) {
     let lastKeepAliveAt = 0;
     const bumpFloatingKeepAlive = () => {
@@ -2449,7 +2954,7 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
     });
     fl.querySelector('#btn-downloads-pop')?.addEventListener('click', () => {
       if (s.prefs.downloadsOpening === 'tab') {
-        void window.searchUI.action('tab:openUrl', { url: 'search://downloads' });
+        void window.searchUI.action('tab:openUrl', { url: 'breeze://downloads' });
       } else {
         void window.searchUI.action('view:downloadsPopover');
       }
@@ -2476,24 +2981,24 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
     });
   }
 
-  overlayRoot.querySelector('#downloads-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#downloads-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'downloads-backdrop') {
       downloadsPopoverOpen = false;
       renderOverlays(s);
     }
   });
-  overlayRoot.querySelector('#dl-open-tab')?.addEventListener('click', () => {
+  container.querySelector('#dl-open-tab')?.addEventListener('click', () => {
     downloadsPopoverOpen = false;
     renderOverlays(s);
-    void window.searchUI.action('tab:openUrl', { url: 'search://downloads' });
+    void window.searchUI.action('tab:openUrl', { url: 'breeze://downloads' });
   });
-  overlayRoot.querySelectorAll('[data-dl-cancel]').forEach((el) =>
+  container.querySelectorAll('[data-dl-cancel]').forEach((el) =>
     el.addEventListener('click', () => void window.searchUI.action('download:cancel', { id: (el as HTMLElement).dataset.dlCancel }))
   );
-  overlayRoot.querySelectorAll('[data-dl-dismiss]').forEach((el) =>
+  container.querySelectorAll('[data-dl-dismiss]').forEach((el) =>
     el.addEventListener('click', () => void window.searchUI.action('download:dismiss', { id: (el as HTMLElement).dataset.dlDismiss }))
   );
-  overlayRoot.querySelectorAll('[data-dl-open]').forEach((el) =>
+  container.querySelectorAll('[data-dl-open]').forEach((el) =>
     el.addEventListener('click', () => {
       downloadsPopoverOpen = false;
       renderOverlays(s);
@@ -2501,12 +3006,12 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
     })
   );
 
-  overlayRoot.querySelector('#omnibox-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#omnibox-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'omnibox-backdrop') void window.searchUI.action('omnibox:close');
   });
-  wireOmniboxInputs(overlayRoot);
+  wireOmniboxInputs(container);
 
-  const scBackdrop = overlayRoot.querySelector('#sitecard-backdrop');
+  const scBackdrop = container.querySelector('#sitecard-backdrop');
   const closeSiteCardNow = () => {
     scBackdrop?.remove();
     void window.searchUI.action('siteCard:close');
@@ -2517,55 +3022,139 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
       closeSiteCardNow();
     }
   });
-  overlayRoot.querySelector('#sc-shield')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('shield:toggleHost', { host }); });
-  overlayRoot.querySelector('#sc-bm')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('bookmark:toggleActive'); });
-  overlayRoot.querySelector('#sc-reader')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('reader:toggle'); });
-  overlayRoot.querySelector('#sc-dusk')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('dusk:toggleSite'); });
-  overlayRoot.querySelector('#sc-hide')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('curtain:startPicker'); });
-  overlayRoot.querySelector('#sc-unveil')?.addEventListener('click', () => { unveilOpen = true; closeSiteCardNow(); renderOverlays(s); });
-  overlayRoot.querySelector('#sc-z-out')?.addEventListener('click', () => void window.searchUI.action('tab:zoom', { delta: -0.1 }));
-  overlayRoot.querySelector('#sc-z-in')?.addEventListener('click', () => void window.searchUI.action('tab:zoom', { delta: 0.1 }));
-  overlayRoot.querySelector('#sc-split')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('command:run', { id: 'tabs.split' }); });
-  overlayRoot.querySelector('#sc-copy-clean')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:copyCleanLink'); });
-  overlayRoot.querySelector('#sc-devtools')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:devtools'); });
+  container.querySelector('#sc-shield')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('shield:toggleHost', { host }); });
+  container.querySelector('#sc-bm')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('bookmark:toggleActive'); });
+  container.querySelector('#sc-reader')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('reader:toggle'); });
+  container.querySelector('#sc-dusk')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('dusk:toggleSite'); });
+  container.querySelector('#sc-hide')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('curtain:startPicker'); });
+  container.querySelector('#sc-unveil')?.addEventListener('click', () => { unveilOpen = true; closeSiteCardNow(); renderOverlays(s); });
+  container.querySelector('#sc-z-out')?.addEventListener('click', () => void window.searchUI.action('tab:zoom', { delta: -0.1 }));
+  container.querySelector('#sc-z-in')?.addEventListener('click', () => void window.searchUI.action('tab:zoom', { delta: 0.1 }));
+  container.querySelector('#sc-split')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('command:run', { id: 'tabs.split' }); });
+  container.querySelector('#sc-copy-clean')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:copyCleanLink'); });
+  container.querySelector('#sc-devtools')?.addEventListener('click', () => { closeSiteCardNow(); void window.searchUI.action('page:devtools'); });
+  container.querySelector('#sc-perms-clear')?.addEventListener('click', () => {
+    void window.searchUI.action('permission:clearOrigin', { origin: activeTab(s)?.url });
+  });
+  container.querySelectorAll('[data-sc-perm]').forEach((el) => {
+    el.addEventListener('change', (e) => {
+      const sel = e.target as HTMLSelectElement;
+      const perm = sel.dataset.scPerm!;
+      const decision = sel.value === 'allow' || sel.value === 'deny' ? sel.value : null;
+      void window.searchUI.action('permission:set', { origin: activeTab(s)?.url, permission: perm, decision });
+    });
+  });
 
-  const newSpaceInp = overlayRoot.querySelector('#newspace-input') as HTMLInputElement | null;
-  if (newSpaceInp) {
-    newSpaceInp.focus();
-    newSpaceInp.addEventListener('input', () => { newSpaceName = newSpaceInp.value; });
-    newSpaceInp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        const name = newSpaceInp.value.trim() || `Space ${s.spaces.length + 1}`;
-        newSpaceOpen = false;
-        renderOverlays(s);
-        void window.searchUI.action('space:create', { name, colour: newSpaceColour, icon: newSpaceIcon });
-      }
+  container.querySelector('#pm-deny')?.addEventListener('click', () => {
+    void window.searchUI.action('permission:respond', { requestId: s.pendingPermissionPrompt?.requestId, allow: false, remember: true });
+  });
+  container.querySelector('#pm-allow-once')?.addEventListener('click', () => {
+    void window.searchUI.action('permission:respond', { requestId: s.pendingPermissionPrompt?.requestId, allow: true, remember: false });
+  });
+  container.querySelector('#pm-allow')?.addEventListener('click', () => {
+    void window.searchUI.action('permission:respond', { requestId: s.pendingPermissionPrompt?.requestId, allow: true, remember: true });
+  });
+
+  container.querySelector('#ea-cancel')?.addEventListener('click', () => void window.searchUI.action('externalApp:respond', { allow: false }));
+  container.querySelector('#ea-open')?.addEventListener('click', () => void window.searchUI.action('externalApp:respond', { allow: true }));
+
+  const haUser = container.querySelector('#httpauth-user') as HTMLInputElement | null;
+  const haPass = container.querySelector('#httpauth-pass') as HTMLInputElement | null;
+  if (haUser) haUser.focus();
+  container.querySelector('#ha-cancel')?.addEventListener('click', () => {
+    void window.searchUI.action('httpAuth:respond', { requestId: s.pendingHttpAuthPrompt?.requestId, submit: false });
+  });
+  const submitHttpAuth = () => {
+    void window.searchUI.action('httpAuth:respond', {
+      requestId: s.pendingHttpAuthPrompt?.requestId,
+      submit: true,
+      username: haUser?.value ?? '',
+      password: haPass?.value ?? '',
+    });
+  };
+  container.querySelector('#ha-submit')?.addEventListener('click', submitHttpAuth);
+  haPass?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitHttpAuth(); });
+
+  container.querySelector('#passkey-backdrop')?.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).id === 'passkey-backdrop') void window.searchUI.action('passkey:cancel');
+  });
+  container.querySelector('#pk-cancel')?.addEventListener('click', () => void window.searchUI.action('passkey:cancel'));
+  container.querySelector('#pk-hardware')?.addEventListener('click', () => {
+    void window.searchUI.action('passkey:useHardwareKey', { requestId: s.pendingPasskeyPrompt?.requestId });
+  });
+  container.querySelector('#pk-save')?.addEventListener('click', () => {
+    void window.searchUI.action('passkey:confirmCreate', { requestId: s.pendingPasskeyPrompt?.requestId });
+  });
+  container.querySelectorAll('[data-pk-select]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void window.searchUI.action('passkey:select', {
+        requestId: s.pendingPasskeyPrompt?.requestId,
+        credentialId: (el as HTMLElement).dataset.pkSelect,
+      });
+    });
+  });
+
+  const submitSpaceModal = () => {
+    if (editSpaceOpen) {
+      const id = editSpaceId;
+      const name = editSpaceName.trim() || 'Space';
+      const colour = editSpaceIsDefault ? 0 : editSpaceColour;
+      const icon = editSpaceIcon;
+      const sharesSignIns = editSpaceIsDefault ? false : editSpaceSharesSignIns;
+      editSpaceOpen = false;
+      renderOverlays(s);
+      void window.searchUI.action('space:update', { id, name, colour, icon, sharesSignIns });
+    } else if (newSpaceOpen) {
+      const name = newSpaceName.trim() || `Space ${s.spaces.length + 1}`;
+      newSpaceOpen = false;
+      renderOverlays(s);
+      void window.searchUI.action('space:create', { name, colour: newSpaceColour, icon: newSpaceIcon });
+    }
+  };
+  const spaceModalInp = container.querySelector('#spacemodal-input') as HTMLInputElement | null;
+  if (spaceModalInp) {
+    spaceModalInp.focus();
+    if (editSpaceOpen) spaceModalInp.select();
+    spaceModalInp.addEventListener('input', () => {
+      if (editSpaceOpen) editSpaceName = spaceModalInp.value;
+      else newSpaceName = spaceModalInp.value;
+    });
+    spaceModalInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitSpaceModal();
     });
   }
-  overlayRoot.querySelectorAll('[data-space-icon]').forEach((el) => {
+  container.querySelector('#spacemodal-sharesignin')?.addEventListener('change', (e) => {
+    editSpaceSharesSignIns = (e.target as HTMLInputElement).checked;
+  });
+  container.querySelectorAll('[data-space-icon]').forEach((el) => {
     el.addEventListener('click', () => {
-      newSpaceIcon = (el as HTMLElement).dataset.spaceIcon || 'briefcase';
+      const icon = (el as HTMLElement).dataset.spaceIcon || 'briefcase';
+      if (editSpaceOpen) editSpaceIcon = icon;
+      else newSpaceIcon = icon;
       renderOverlays(s);
     });
   });
-  overlayRoot.querySelectorAll('[data-space-colour]').forEach((el) => {
+  container.querySelectorAll('[data-space-colour]').forEach((el) => {
     el.addEventListener('click', () => {
-      newSpaceColour = Number((el as HTMLElement).dataset.spaceColour) || 1;
+      const col = Number((el as HTMLElement).dataset.spaceColour) || 1;
+      if (editSpaceOpen) editSpaceColour = col;
+      else newSpaceColour = col;
       renderOverlays(s);
     });
   });
-  overlayRoot.querySelector('#newspace-backdrop')?.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).id === 'newspace-backdrop') { newSpaceOpen = false; renderOverlays(s); }
-  });
-  overlayRoot.querySelector('#newspace-cancel')?.addEventListener('click', () => { newSpaceOpen = false; renderOverlays(s); });
-  overlayRoot.querySelector('#newspace-create')?.addEventListener('click', () => {
-    const name = newSpaceName.trim() || `Space ${s.spaces.length + 1}`;
+  const closeSpaceModal = () => {
     newSpaceOpen = false;
+    editSpaceOpen = false;
     renderOverlays(s);
-    void window.searchUI.action('space:create', { name, colour: newSpaceColour, icon: newSpaceIcon });
+  };
+  container.querySelector('#spacemodal-backdrop')?.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).id === 'spacemodal-backdrop') closeSpaceModal();
   });
+  container.querySelector('#spacemodal-cancel')?.addEventListener('click', closeSpaceModal);
+  container.querySelector('#spacemodal-submit')?.addEventListener('click', submitSpaceModal);
 
-  const renameInp = overlayRoot.querySelector('#renametab-input') as HTMLInputElement | null;
+  const renameInp = container.querySelector('#renametab-input') as HTMLInputElement | null;
   if (renameInp) {
     renameInp.focus();
     renameInp.select();
@@ -2580,17 +3169,17 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
       }
     });
   }
-  overlayRoot.querySelector('#renametab-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#renametab-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'renametab-backdrop') { renameTabId = null; renderOverlays(s); }
   });
-  overlayRoot.querySelector('#renametab-cancel')?.addEventListener('click', () => { renameTabId = null; renderOverlays(s); });
-  overlayRoot.querySelector('#renametab-reset')?.addEventListener('click', () => {
+  container.querySelector('#renametab-cancel')?.addEventListener('click', () => { renameTabId = null; renderOverlays(s); });
+  container.querySelector('#renametab-reset')?.addEventListener('click', () => {
     const id = renameTabId;
     renameTabId = null;
     renderOverlays(s);
     if (id) void window.searchUI.action('tab:rename', { id, name: null });
   });
-  overlayRoot.querySelector('#renametab-save')?.addEventListener('click', () => {
+  container.querySelector('#renametab-save')?.addEventListener('click', () => {
     const id = renameTabId;
     const name = renameTabValue.trim() || null;
     renameTabId = null;
@@ -2598,15 +3187,15 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
     if (id) void window.searchUI.action('tab:rename', { id, name });
   });
 
-  overlayRoot.querySelector('#unveil-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#unveil-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'unveil-backdrop') { unveilOpen = false; renderOverlays(s); }
   });
-  overlayRoot.querySelector('#unveil-clear')?.addEventListener('click', () => { unveilOpen = false; renderOverlays(s); void window.searchUI.action('curtain:clearHost', { host }); });
-  overlayRoot.querySelectorAll('[data-unhide]').forEach((el) => {
+  container.querySelector('#unveil-clear')?.addEventListener('click', () => { unveilOpen = false; renderOverlays(s); void window.searchUI.action('curtain:clearHost', { host }); });
+  container.querySelectorAll('[data-unhide]').forEach((el) => {
     el.addEventListener('click', () => void window.searchUI.action('curtain:unhide', { host, selector: (el as HTMLElement).dataset.unhide }));
   });
 
-  const findInput = overlayRoot.querySelector('#find-input') as HTMLInputElement | null;
+  const findInput = container.querySelector('#find-input') as HTMLInputElement | null;
   if (findInput) {
     findInput.focus();
     findInput.addEventListener('input', () => void window.searchUI.action('find:query', { query: findInput.value }));
@@ -2615,31 +3204,30 @@ function wireOverlayHandlers(s: BrowserStatePayload, host: string): void {
       if (e.key === 'Escape') void window.searchUI.action('find:close');
     });
   }
-  overlayRoot.querySelector('#find-prev')?.addEventListener('click', () => void window.searchUI.action('find:step', { forward: false }));
-  overlayRoot.querySelector('#find-next')?.addEventListener('click', () => void window.searchUI.action('find:step', { forward: true }));
-  overlayRoot.querySelector('#find-close')?.addEventListener('click', () => void window.searchUI.action('find:close'));
+  container.querySelector('#find-prev')?.addEventListener('click', () => void window.searchUI.action('find:step', { forward: false }));
+  container.querySelector('#find-next')?.addEventListener('click', () => void window.searchUI.action('find:step', { forward: true }));
+  container.querySelector('#find-close')?.addEventListener('click', () => void window.searchUI.action('find:close'));
 
-  overlayRoot.querySelector('#pw-save')?.addEventListener('click', () => void window.searchUI.action('vault:acceptPending'));
-  overlayRoot.querySelector('#pw-never')?.addEventListener('click', () => void window.searchUI.action('vault:neverPending'));
-  overlayRoot.querySelector('#pw-dismiss')?.addEventListener('click', () => void window.searchUI.action('vault:dismissPending'));
+  container.querySelector('#pw-save')?.addEventListener('click', () => void window.searchUI.action('vault:acceptPending'));
+  container.querySelector('#pw-never')?.addEventListener('click', () => void window.searchUI.action('vault:neverPending'));
+  container.querySelector('#pw-dismiss')?.addEventListener('click', () => void window.searchUI.action('vault:dismissPending'));
+  container.querySelector('#pw-fill-confirm')?.addEventListener('click', () => void window.searchUI.action('vault:confirmFill'));
+  container.querySelector('#pw-fill-dismiss')?.addEventListener('click', () => void window.searchUI.action('vault:dismissFill'));
 
-  overlayRoot.querySelector('#switcher-backdrop')?.addEventListener('click', (e) => {
+  container.querySelector('#switcher-backdrop')?.addEventListener('click', (e) => {
     if ((e.target as HTMLElement).id === 'switcher-backdrop') {
       void window.searchUI.action('switcher:cancel');
     }
   });
-  overlayRoot.querySelectorAll('[data-switch-tab]').forEach((el) => {
+  container.querySelectorAll('[data-switch-tab]').forEach((el) => {
     el.addEventListener('click', () => {
       void window.searchUI.action('switcher:select', { id: (el as HTMLElement).dataset.switchTab });
     });
   });
 
-  overlayRoot.querySelector('#peek-promote')?.addEventListener('click', () => void window.searchUI.action('peek:promote'));
-  overlayRoot.querySelector('#peek-close')?.addEventListener('click', () => void window.searchUI.action('peek:close'));
-  overlayRoot.querySelector('#hide-done')?.addEventListener('click', () => void window.searchUI.action('curtain:stopPicker'));
-  overlayRoot.querySelectorAll('[data-toast-dismiss]').forEach((el) => {
-    el.addEventListener('click', () => void window.searchUI.action('toast:dismiss', { id: (el as HTMLElement).dataset.toastDismiss }));
-  });
+  container.querySelector('#peek-promote')?.addEventListener('click', () => void window.searchUI.action('peek:promote'));
+  container.querySelector('#peek-close')?.addEventListener('click', () => void window.searchUI.action('peek:close'));
+  container.querySelector('#hide-done')?.addEventListener('click', () => void window.searchUI.action('curtain:stopPicker'));
 }
 
 function wireOmniboxInputs(container: Element): void {
@@ -2808,12 +3396,30 @@ if (APP_MODE === 'chrome') {
 }
 
 if (APP_MODE === 'overlay') {
+  overlayRoot.addEventListener('pointerdown', (e) => {
+    const t = e.target as HTMLElement;
+    if (
+      state?.floatingSidebarOpen &&
+      !t.closest('#floating-sidebar-wrap') &&
+      !t.closest('.toast-stack') &&
+      !t.closest('.modal-card') &&
+      !t.closest('.popover')
+    ) {
+      void window.searchUI.action('floatingSidebar:close');
+    }
+  });
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && (state?.siteCardOpen || unveilOpen || downloadsPopoverOpen || newSpaceOpen || renameTabId)) {
+    if (e.key === 'Escape' && state?.pendingPasskeyPrompt) {
+      e.preventDefault();
+      void window.searchUI.action('passkey:cancel');
+      return;
+    }
+    if (e.key === 'Escape' && (state?.siteCardOpen || unveilOpen || downloadsPopoverOpen || newSpaceOpen || editSpaceOpen || renameTabId)) {
       e.preventDefault();
       unveilOpen = false;
       downloadsPopoverOpen = false;
       newSpaceOpen = false;
+      editSpaceOpen = false;
       renameTabId = null;
       if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
       if (state) renderOverlays(state);
@@ -2823,6 +3429,7 @@ if (APP_MODE === 'overlay') {
     downloadsPopoverOpen = false;
     unveilOpen = false;
     newSpaceOpen = false;
+    editSpaceOpen = false;
     renameTabId = null;
     void window.searchUI.action('view:siteCard');
   });
@@ -2830,6 +3437,7 @@ if (APP_MODE === 'overlay') {
     unveilOpen = true;
     downloadsPopoverOpen = false;
     newSpaceOpen = false;
+    editSpaceOpen = false;
     renameTabId = null;
     if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
     if (state) renderOverlays(state);
@@ -2838,15 +3446,32 @@ if (APP_MODE === 'overlay') {
     downloadsPopoverOpen = !downloadsPopoverOpen;
     unveilOpen = false;
     newSpaceOpen = false;
+    editSpaceOpen = false;
     renameTabId = null;
     if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
     if (state) renderOverlays(state);
   });
   window.searchUI.onNewSpace(() => {
     newSpaceOpen = true;
+    editSpaceOpen = false;
     newSpaceName = '';
     newSpaceColour = ((state?.spaces.length ?? 0) % 5) + 1;
     newSpaceIcon = SPACE_ICON_CHOICES[(state?.spaces.length ?? 0) % SPACE_ICON_CHOICES.length];
+    downloadsPopoverOpen = false;
+    unveilOpen = false;
+    renameTabId = null;
+    if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
+    if (state) renderOverlays(state);
+  });
+  window.searchUI.onEditSpace((data) => {
+    editSpaceOpen = true;
+    newSpaceOpen = false;
+    editSpaceId = data.id;
+    editSpaceName = data.name;
+    editSpaceColour = data.isDefault ? 0 : data.colour || 1;
+    editSpaceIcon = data.icon || 'briefcase';
+    editSpaceSharesSignIns = data.sharesSignIns;
+    editSpaceIsDefault = data.isDefault;
     downloadsPopoverOpen = false;
     unveilOpen = false;
     renameTabId = null;
@@ -2859,10 +3484,27 @@ if (APP_MODE === 'overlay') {
     downloadsPopoverOpen = false;
     unveilOpen = false;
     newSpaceOpen = false;
+    editSpaceOpen = false;
     if (state?.siteCardOpen) void window.searchUI.action('siteCard:close');
     if (state) renderOverlays(state);
   });
 }
+
+document.addEventListener(
+  'error',
+  (ev) => {
+    const img = ev.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    if (img.classList.contains('tab-fav') || img.classList.contains('zen-tile-fav')) {
+      img.style.display = 'none';
+      const fallback = img.nextElementSibling;
+      if (fallback instanceof HTMLElement) {
+        fallback.style.display = 'inline-flex';
+      }
+    }
+  },
+  true
+);
 
 void Promise.all([window.searchUI.getState(), window.searchUI.getShortcuts(), window.searchUI.getThemes()]).then(
   ([s, cmds, themes]) => {

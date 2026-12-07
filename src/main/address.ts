@@ -3,7 +3,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { InternalPage, InternalPageKind } from '../shared/types';
 
-const OUR_SCHEMES = new Set(['http', 'https', 'file', 'about', 'data', 'search', 'chrome-extension']);
+const OUR_SCHEMES = new Set(['http', 'https', 'file', 'about', 'data', 'breeze', 'search', 'chrome-extension']);
+const DANGEROUS_EXTERNAL_SCHEMES = new Set([
+  'javascript',
+  'vbscript',
+  'data',
+  'blob',
+  'file',
+  'about',
+  'breeze',
+  'search',
+  'chrome-extension',
+  'devtools',
+]);
 const LAN_SUFFIXES = ['local', 'lan', 'home', 'home.arpa', 'localdomain', 'internal'];
 const INTERNAL_KINDS = new Set<InternalPageKind>([
   'settings',
@@ -19,7 +31,8 @@ const INTERNAL_KINDS = new Set<InternalPageKind>([
 export function parseInternalPage(rawUrl: string): InternalPage | null {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol.toLowerCase() !== 'search:') return null;
+    const proto = u.protocol.toLowerCase();
+    if (proto !== 'breeze:' && proto !== 'search:') return null;
     const kind = u.hostname.toLowerCase() as InternalPageKind;
     if (!INTERNAL_KINDS.has(kind)) return null;
     const detail = decodeURIComponent(u.pathname.replace(/^\/+/, ''));
@@ -30,7 +43,7 @@ export function parseInternalPage(rawUrl: string): InternalPage | null {
 }
 
 export function internalPageUrl(page: InternalPage): string {
-  const base = `search://${page.kind}`;
+  const base = `breeze://${page.kind}`;
   return page.detail ? `${base}/${encodeURIComponent(page.detail)}` : base;
 }
 
@@ -59,25 +72,51 @@ export function isPrivateIPv4(host: string): boolean {
   if (octets.some((n) => n < 0 || n > 255)) return false;
   return (
     octets[0] === 10 ||
+    octets[0] === 127 ||
+    (octets[0] === 169 && octets[1] === 254) ||
+    (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) ||
     (octets[0] === 192 && octets[1] === 168) ||
     (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
   );
 }
 
+export function isLocalOrLanHost(rawHost: string): boolean {
+  const clean = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!clean) return false;
+  return (
+    clean === 'localhost' ||
+    clean.endsWith('.localhost') ||
+    clean === '::1' ||
+    clean === '0.0.0.0' ||
+    lanName(clean) ||
+    isPrivateIPv4(clean)
+  );
+}
+
 export function looksLikeHost(host: string): boolean {
   if (!host) return false;
-  if (host === 'localhost') return true;
-  const parts = host.split('.');
+  const clean = host.toLowerCase();
+  if (clean === 'localhost' || clean.endsWith('.localhost')) return true;
+  if (clean.startsWith('[') && clean.endsWith(']')) {
+    try {
+      new URL(`http://${clean}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const parts = clean.split('.');
   if (parts.length === 4 && parts.every((p) => /^\d+$/.test(p) && Number(p) >= 0 && Number(p) <= 255)) {
     return true;
   }
   if (parts.length < 2) return false;
   for (const label of parts) {
     if (!label || label.startsWith('-') || label.endsWith('-')) return false;
-    if (!/^[a-zA-Z0-9-]+$/.test(label)) return false;
+    if (!/^[\p{L}\p{N}-]+$/u.test(label)) return false;
   }
   const tld = parts[parts.length - 1];
-  return tld.length >= 2 && /^[a-zA-Z]+$/.test(tld);
+  if (/^xn--[a-z0-9]{2,}$/i.test(tld)) return true;
+  return tld.length >= 2 && /^\p{L}+$/u.test(tld);
 }
 
 const SITE_SHORTCUTS: Record<string, { name: string; template: string; home?: string }> = {
@@ -269,20 +308,25 @@ export function resolveUrlInput(typed: string): string | null {
 
   const head = text.split(/[/?#]/, 1)[0];
   if (head.includes('@')) return null; // email address
-  if (head.startsWith('[::1]')) {
-    return `http://${text}`;
+  if (head.startsWith('[')) {
+    const bracketEnd = head.indexOf(']');
+    if (bracketEnd > 1) {
+      const ipv6Host = head.slice(0, bracketEnd + 1);
+      if (looksLikeHost(ipv6Host)) {
+        try {
+          return new URL(`http://${text}`).toString();
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
   }
 
   const host = head.split(':')[0].toLowerCase();
   if (!looksLikeHost(host)) return null;
 
-  const isLocal =
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    lanName(host) ||
-    host === '127.0.0.1' ||
-    host === '0.0.0.0' ||
-    isPrivateIPv4(host);
+  const isLocal = isLocalOrLanHost(host);
 
   const normalized = host === '0.0.0.0' ? text.replace(/^0\.0\.0\.0/, 'localhost') : text;
   try {
@@ -295,17 +339,41 @@ export function resolveUrlInput(typed: string): string | null {
 export function isExternalAppScheme(typed: string): string | null {
   const text = typed.trim();
   if (!text || /\s/.test(text)) return null;
-  const match = text.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
+  const match = text.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):(.*)$/);
   if (!match) return null;
   const scheme = match[1].toLowerCase();
-  if (OUR_SCHEMES.has(scheme) || ['javascript', 'blob'].includes(scheme)) return null;
-  return text;
+  const rest = match[2];
+  if (OUR_SCHEMES.has(scheme) || DANGEROUS_EXTERNAL_SCHEMES.has(scheme)) return null;
+  // Require either "scheme://..." or an opaque non-host:port URI (so "localhost:3000" isn't treated as scheme "localhost").
+  if (rest.startsWith('//')) return text;
+  if (/^\d+(?:[/?#]|$)/.test(rest)) return null; // host:port like localhost:3000
+  if (scheme === 'mailto' && /^[^@\s]+@[^@\s]+\.[^@\s]+/.test(rest)) return text;
+  if ((scheme === 'tel' || scheme === 'sms') && /^[+0-9][0-9().-]{2,}/.test(rest)) return text;
+  if (scheme === 'magnet' && rest.startsWith('?')) return text;
+  return null;
+}
+
+export function isAllowedWebNavigationUrl(rawUrl: string, allowData = false): boolean {
+  if (!rawUrl || rawUrl === 'about:blank') return true;
+  try {
+    const u = new URL(rawUrl);
+    const proto = u.protocol.toLowerCase();
+    return (
+      proto === 'http:' ||
+      proto === 'https:' ||
+      proto === 'about:' ||
+      proto === 'blob:' ||
+      (allowData && proto === 'data:')
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function editableAddress(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol === 'search:') return rawUrl;
+    if (u.protocol === 'breeze:' || u.protocol === 'search:') return rawUrl;
     const scheme = u.protocol.slice(0, -1).toLowerCase();
     const prefix = `${scheme}://`;
     if (!rawUrl.toLowerCase().startsWith(prefix)) return rawUrl;
@@ -332,24 +400,56 @@ export function withoutWww(host: string): string {
 }
 
 const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
-  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
-  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
-  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
-  'com.br', 'org.br', 'net.br',
-  'co.in', 'org.in', 'net.in', 'gen.in', 'ind.in',
-  'co.nz', 'org.nz', 'net.nz',
-  'co.za', 'org.za',
-  'com.cn', 'net.cn', 'org.cn', 'gov.cn',
-  'com.tw', 'com.hk', 'com.sg', 'co.kr',
-  'com.mx', 'com.ar', 'com.tr', 'co.il', 'com.pl', 'com.ua',
-  'co.id', 'com.my', 'com.ph', 'com.vn', 'co.th', 'com.eg', 'com.sa', 'com.ng',
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk', 'ltd.uk', 'plc.uk', 'nhs.uk', 'sch.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au', 'asn.au', 'id.au',
+  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp', 'ed.jp', 'gr.jp', 'lg.jp', 'ad.jp',
+  'com.br', 'org.br', 'net.br', 'gov.br', 'edu.br', 'mil.br', 'art.br',
+  'co.in', 'org.in', 'net.in', 'gen.in', 'ind.in', 'ac.in', 'edu.in', 'gov.in', 'res.in', 'nic.in',
+  'co.nz', 'org.nz', 'net.nz', 'govt.nz', 'ac.nz', 'govt.uk',
+  'co.za', 'org.za', 'gov.za', 'ac.za', 'net.za',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+  'com.tw', 'org.tw', 'edu.tw', 'gov.tw',
+  'com.hk', 'org.hk', 'edu.hk', 'gov.hk',
+  'com.sg', 'org.sg', 'edu.sg', 'gov.sg',
+  'co.kr', 'or.kr', 'ne.kr', 'go.kr', 'ac.kr',
+  'com.mx', 'org.mx', 'gob.mx', 'edu.mx',
+  'com.ar', 'org.ar', 'gob.ar', 'gov.ar', 'edu.ar',
+  'com.tr', 'org.tr', 'gov.tr', 'edu.tr', 'gen.tr', 'web.tr',
+  'co.il', 'org.il', 'ac.il', 'gov.il', 'muni.il',
+  'com.pl', 'org.pl', 'net.pl', 'gov.pl', 'edu.pl',
+  'com.ua', 'org.ua', 'net.ua', 'gov.ua', 'edu.ua', 'kiev.ua',
+  'co.id', 'or.id', 'web.id', 'go.id', 'ac.id',
+  'com.my', 'org.my', 'gov.my', 'edu.my',
+  'com.ph', 'org.ph', 'gov.ph', 'edu.ph',
+  'com.vn', 'org.vn', 'gov.vn', 'edu.vn',
+  'co.th', 'or.th', 'go.th', 'ac.th', 'in.th',
+  'com.eg', 'edu.eg', 'gov.eg',
+  'com.sa', 'org.sa', 'gov.sa', 'edu.sa',
+  'com.ng', 'org.ng', 'gov.ng', 'edu.ng',
+  'com.pk', 'org.pk', 'gov.pk', 'edu.pk',
+  'com.bd', 'org.bd', 'gov.bd', 'edu.bd',
+  'com.co', 'org.co', 'gov.co', 'edu.co',
+  'com.pe', 'org.pe', 'gob.pe', 'edu.pe',
+  'com.ve', 'org.ve', 'gob.ve', 'edu.ve',
+  'com.ec', 'org.ec', 'gob.ec', 'edu.ec',
+  'co.ke', 'or.ke', 'go.ke', 'ac.ke',
+  'com.ru', 'org.ru', 'net.ru', 'pp.ru',
+  'eu.org', 'uk.com', 'us.com', 'de.com', 'jp.net', 'za.com', 'br.com', 'cn.com',
   'github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'vercel.app', 'netlify.app',
-  'herokuapp.com', 'appspot.com', 'cloudfront.net', 's3.amazonaws.com',
+  'herokuapp.com', 'appspot.com', 'cloudfront.net', 's3.amazonaws.com', 'amazonaws.com',
+  'onrender.com', 'fly.dev', 'azurewebsites.net', 'azurestaticapps.net',
+  'firebaseapp.com', 'web.app', 'run.app', 'hf.space', 'supabase.co',
+  'blogspot.com', 'wordpress.com', 'tumblr.com', 'glitch.me', 'repl.co',
+  'pythonanywhere.com', 'ngrok-free.app', 'trycloudflare.com', 'duckdns.org', 'ddns.net',
+]);
+
+const GENERIC_CC_SECOND_LEVEL = new Set([
+  'co', 'com', 'org', 'net', 'edu', 'gov', 'govt', 'gob', 'gouv', 'ac', 'mil', 'nom',
 ]);
 
 /**
  * Extracts the registrable domain (eTLD+1) for a hostname, handling IPv4/IPv6
- * literals, localhost, and common multi-label public suffixes.
+ * literals, localhost, and public suffixes.
  */
 export function registrableDomain(host: string): string {
   const clean = host.trim().toLowerCase().replace(/^\.+|\.+$/g, '');
@@ -360,7 +460,12 @@ export function registrableDomain(host: string): string {
   if (parts.every((p) => /^\d+$/.test(p))) return clean; // IPv4
   if (parts.length === 2) return clean;
   const lastTwo = parts.slice(-2).join('.');
-  if (MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo)) {
+  const tld = parts[parts.length - 1];
+  const sld = parts[parts.length - 2];
+  if (
+    MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo) ||
+    (tld.length === 2 && GENERIC_CC_SECOND_LEVEL.has(sld))
+  ) {
     return parts.slice(-3).join('.');
   }
   return lastTwo;
@@ -380,12 +485,11 @@ export function prettyHost(rawUrl: string): string {
 }
 
 export function securityKind(rawUrl: string): 'https' | 'http' | 'local' | 'internal' | 'insecure' {
-  if (!rawUrl || rawUrl === 'about:blank' || rawUrl.startsWith('search://')) return 'internal';
+  if (!rawUrl || rawUrl === 'about:blank' || rawUrl.startsWith('breeze://') || rawUrl.startsWith('search://')) return 'internal';
   try {
     const u = new URL(rawUrl);
     const proto = u.protocol.toLowerCase();
-    const host = u.hostname.toLowerCase();
-    if (proto === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '::1' || lanName(host)) {
+    if (proto === 'file:' || isLocalOrLanHost(u.hostname)) {
       return 'local';
     }
     if (proto === 'https:') return 'https';
@@ -461,4 +565,31 @@ export function matchNearCommands(typed: string): AddressCommandSpec[] {
       !c.aliases.includes(needle) &&
       (c.title.toLowerCase().includes(needle) || c.aliases.some((a) => a.includes(needle)))
   ).slice(0, 3);
+}
+
+/**
+ * Resolves a safe target URL from process/second-instance CLI arguments while
+ * skipping the Electron default-app entrypoint (e.g. dist/main/index.js or .).
+ */
+export function resolveCliTargetUrl(
+  argv: string[],
+  opts?: { defaultApp?: boolean; appPath?: string; mainScriptPath?: string }
+): string | undefined {
+  const startIdx = opts?.defaultApp ? 2 : 1;
+  const ignorePaths = new Set<string>();
+  if (opts?.appPath) ignorePaths.add(path.resolve(opts.appPath));
+  if (opts?.mainScriptPath) ignorePaths.add(path.resolve(opts.mainScriptPath));
+  for (const arg of argv.slice(startIdx)) {
+    if (!arg || arg.startsWith('-')) continue;
+    if (/^https?:\/\//i.test(arg) || arg.startsWith('file://')) return arg;
+    try {
+      const resolved = path.resolve(arg);
+      if (ignorePaths.has(resolved)) continue;
+    } catch {
+      // ignore invalid path
+    }
+    const localFile = resolveFileInput(arg);
+    if (localFile) return localFile;
+  }
+  return undefined;
 }

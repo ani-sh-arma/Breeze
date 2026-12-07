@@ -1,7 +1,9 @@
 import fs from 'node:fs';
-import { app, ipcMain, nativeTheme, safeStorage } from 'electron';
+import path from 'node:path';
+import { Menu, app, ipcMain, nativeTheme, safeStorage } from 'electron';
 import { SHORTCUT_COMMANDS } from '../shared/shortcuts';
 import { UI_THEMES } from '../shared/themes';
+import { isAllowedWebNavigationUrl, resolveCliTargetUrl } from './address';
 import { BenchHandler, BenchServer } from './bench';
 import { BookmarksStore } from './bookmarks';
 import { SearchWindow, SharedServices } from './browser-window';
@@ -11,19 +13,28 @@ import { Dusk } from './dusk';
 import { ExtensionsManager } from './extensions';
 import { HistoryStore } from './history';
 import { logger } from './logger';
+import { PasskeyVault } from './passkeys';
 import { perfTracker } from './perf';
+import { PermissionsManager } from './permissions';
 import { PrefsStore } from './prefs';
 import { SessionStore } from './session';
-import { Shield } from './shield';
+import { Shield, cleanUserAgent } from './shield';
 import { PERSONAL_PROFILE_ID, SpacesAndProfiles } from './spaces';
 import { Store } from './store';
 import { buildSuggestions } from './suggestions';
 import { Vault } from './vault';
 
+app.setName('Breeze');
 if (process.platform === 'linux') {
-  app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform');
+  const appAny = app as unknown as { setDesktopName?: (name: string) => void };
+  appAny.setDesktopName?.('breeze-browser.desktop');
+  app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform,WebAuthenticationPermitEnterpriseAttestation');
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
-  if (process.env.SEARCH_NO_SANDBOX === '1' || process.argv.includes('--no-sandbox')) {
+  if (
+    process.env.BREEZE_NO_SANDBOX === '1' ||
+    process.env.SEARCH_NO_SANDBOX === '1' ||
+    process.argv.includes('--no-sandbox')
+  ) {
     app.commandLine.appendSwitch('no-sandbox');
   }
 }
@@ -32,6 +43,9 @@ logger.installProcessHandlers(app);
 
 const store = new Store();
 const prefs = new PrefsStore(store);
+if (!prefs.current.smoothWheel) {
+  app.commandLine.appendSwitch('disable-smooth-scrolling');
+}
 const shield = new Shield(store);
 shield.enabled = prefs.current.shieldEnabled;
 shield.stripClickIds = prefs.current.stripClickIds;
@@ -41,6 +55,8 @@ const curtain = new Curtain(store);
 const dusk = new Dusk(store);
 dusk.enabled = prefs.current.duskEnabled;
 const vault = new Vault(store, safeStorage);
+const passkeys = new PasskeyVault(store, safeStorage);
+const permissions = new PermissionsManager(store);
 const spaces = new SpacesAndProfiles(store);
 const sessionStore = new SessionStore(store);
 const extensions = new ExtensionsManager(store);
@@ -85,6 +101,8 @@ const services: SharedServices = {
   curtain,
   dusk,
   vault,
+  passkeys,
+  permissions,
   spaces,
   sessionStore,
   extensions,
@@ -95,6 +113,13 @@ const services: SharedServices = {
   getBookmarks,
   broadcastAll,
   openWindow: (opts?: { spaceId?: string; isPrivate?: boolean }) => createWindow({ ...opts, isPrimary: false }),
+  setBenchEnabled: (enabled: boolean) => {
+    if (enabled || store.testing || process.env.BREEZE_BENCH === '1' || process.env.SEARCH_BENCH === '1') {
+      benchServer.start();
+    } else {
+      benchServer.stop();
+    }
+  },
 };
 
 function createWindow(opts?: { spaceId?: string; isPrimary?: boolean; isPrivate?: boolean }): SearchWindow {
@@ -123,18 +148,59 @@ function windowForPageSender(sender: Electron.WebContents): SearchWindow | undef
   return windows.find((w) => w.ownsWebContents(sender.id));
 }
 
+const CHROME_HTML_PATH = path.resolve(__dirname, '..', 'renderer', 'index.html');
+
+function isPrivilegedChromeSender(sender: Electron.WebContents, frame?: Electron.WebFrameMain | null): boolean {
+  const owner = windows.find((w) => w.isChromeOrOverlayWebContents(sender.id));
+  if (!owner) return false;
+  const rawUrl = frame?.url || sender.getURL();
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'file:' && path.resolve(decodeURIComponent(parsed.pathname)) === CHROME_HTML_PATH;
+  } catch {
+    return false;
+  }
+}
+
+function getCliTargetUrl(argv: string[]): string | undefined {
+  return resolveCliTargetUrl(argv, {
+    defaultApp: Boolean(process.defaultApp),
+    appPath: app.getAppPath(),
+    mainScriptPath: __filename,
+  });
+}
+
 const benchHandler: BenchHandler = {
   async handle(cmd) {
-    const w = windows[0];
-    if (!w) return { ok: false, error: 'no window' };
+    const targetWindowId = cmd.windowId !== undefined ? Number(cmd.windowId) : undefined;
+    const w =
+      targetWindowId !== undefined
+        ? windows.find((win) => win.id === targetWindowId)
+        : windows[0];
     const action = String(cmd.cmd ?? '');
+    if (action === 'windows') {
+      return {
+        ok: true,
+        windows: windows.map((win) => ({
+          id: win.id,
+          isPrivate: win.isPrivate,
+          isPrimary: win.isPrimary,
+          currentSpaceId: win.currentSpaceId,
+          activeTabId: win.activeTabId,
+          tabCount: win.tabs.length,
+        })),
+      };
+    }
+    if (!w) return { ok: false, error: 'no window' };
     if (action === 'probe') {
       return { ok: true, state: w.buildState() };
     }
     if (action === 'open') {
       const id = w.openUrl(String(cmd.url ?? 'https://example.com'), {
-        foreground: Boolean(cmd.foreground),
-        bench: true,
+        foreground: cmd.foreground !== undefined ? Boolean(cmd.foreground) : false,
+        shy: Boolean(cmd.shy),
+        inActiveTab: Boolean(cmd.inActiveTab),
+        bench: cmd.bench !== undefined ? Boolean(cmd.bench) : true,
       }).snapshot.id;
       return { ok: true, id };
     }
@@ -168,6 +234,13 @@ const benchHandler: BenchHandler = {
       const targetWc = cmd.target === 'overlay' ? w.overlayView.webContents : w.win.webContents;
       const value = await targetWc.executeJavaScript(String(cmd.code ?? 'null'));
       return { ok: true, value };
+    }
+    if (action === 'pageEval') {
+      const value = await w.evalInTab(cmd.id ? String(cmd.id) : undefined, String(cmd.code ?? 'null'));
+      return { ok: true, value };
+    }
+    if (action === 'bounds') {
+      return { ok: true, bounds: w.getLayoutBounds() };
     }
     if (action === 'action') {
       const result = await w.performAction(String(cmd.name), (cmd.payload as Record<string, unknown>) ?? {});
@@ -207,8 +280,11 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
-    const targetUrl = argv.find((a) => /^https?:\/\//i.test(a) || a.startsWith('file://'));
-    const front = windows[0] ?? createWindow({ isPrimary: true });
+    const targetUrl = getCliTargetUrl(argv);
+    const wantsPrivate = argv.includes('--private');
+    const front = wantsPrivate
+      ? createWindow({ isPrimary: false, isPrivate: true })
+      : windows[0] ?? createWindow({ isPrimary: true });
     if (front.win.isMinimized()) front.win.restore();
     front.win.focus();
     if (targetUrl) front.openUrl(targetUrl, { foreground: true });
@@ -216,6 +292,8 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     perfTracker.mark('app_ready');
+    Menu.setApplicationMenu(null);
+    app.userAgentFallback = cleanUserAgent(app.userAgentFallback);
     nativeTheme.themeSource = prefs.current.look;
     nativeTheme.on('updated', () => broadcastAll());
 
@@ -229,16 +307,31 @@ if (!gotLock) {
       const active = shield.enabled && !shield.isPaused(host);
       e.returnValue = {
         enabled: active,
+        sendGpc: shield.sendGpc,
+        autoscroll: prefs.current.autoscroll,
         youtubeScript: active && Shield.YOUTUBE_HOSTS.has(host) ? Shield.youtubeScrubberScript() : '',
         cosmeticCss: active ? shield.cosmeticCssFor(pageUrl) ?? '' : '',
       };
     });
 
-    ipcMain.handle('browser:shortcuts', () => SHORTCUT_COMMANDS);
-    ipcMain.handle('browser:themes', () => UI_THEMES);
-    ipcMain.handle('browser:getState', (e) => windowForSender(e.sender)?.buildState() ?? null);
+    ipcMain.handle('browser:shortcuts', (e) => {
+      if (!isPrivilegedChromeSender(e.sender, e.senderFrame)) return [];
+      return SHORTCUT_COMMANDS;
+    });
+    ipcMain.handle('browser:themes', (e) => {
+      if (!isPrivilegedChromeSender(e.sender, e.senderFrame)) return [];
+      return UI_THEMES;
+    });
+    ipcMain.handle('browser:getState', (e) => {
+      if (!isPrivilegedChromeSender(e.sender, e.senderFrame)) return null;
+      return windowForSender(e.sender)?.buildState() ?? null;
+    });
     ipcMain.handle('browser:action', async (e, name: string, payload?: Record<string, unknown>) => {
       try {
+        if (!isPrivilegedChromeSender(e.sender, e.senderFrame)) {
+          logger.warn('ipc', `rejected unauthorized browser:action from wc=${e.sender.id}`);
+          return null;
+        }
         if (name === 'window:new') {
           const senderWin = windowForSender(e.sender);
           const w = createWindow({ isPrimary: false, isPrivate: Boolean(senderWin?.isPrivate) });
@@ -267,10 +360,12 @@ if (!gotLock) {
         focusOverlay = true,
         region: 'modal' | 'floating' | 'find' | 'password' | 'toast' | 'hiding' = 'modal'
       ) => {
+        if (!isPrivilegedChromeSender(e.sender, e.senderFrame)) return;
         windowForSender(e.sender)?.setOverlayActive(Boolean(active), Boolean(focusOverlay), region);
       }
     );
     ipcMain.handle('browser:suggest', async (e, typed: string) => {
+      if (!isPrivilegedChromeSender(e.sender, e.senderFrame)) return [];
       const w = windowForSender(e.sender);
       if (!w) return [];
       const st = w.buildState();
@@ -289,6 +384,7 @@ if (!gotLock) {
       const choice = prefs.current.peekChoice;
       if (choice === 'off') return;
       const href = typeof data === 'string' ? data : data.url;
+      if (!href || !isAllowedWebNavigationUrl(href)) return;
       const alt = typeof data === 'string' ? false : Boolean(data.alt);
       if (choice === 'altShift' && !alt) return;
       w.openPeek(href);
@@ -296,7 +392,8 @@ if (!gotLock) {
     ipcMain.on('page:altSplit', (e, data: { url: string }) => {
       const w = windowForPageSender(e.sender);
       if (!w || !prefs.current.altClickSplits || !w.activeTabId || !data?.url) return;
-      const created = w.openUrl(data.url, { foreground: false, shy: w.activeTab?.snapshot.shy || w.isPrivate });
+      if (!isAllowedWebNavigationUrl(data.url)) return;
+      const created = w.openUrl(data.url, { foreground: false, shy: w.isSenderShy(e.sender) });
       w.splitTabs(w.activeTabId, created.snapshot.id);
     });
     ipcMain.on('page:scroll', (e, y: number) => {
@@ -304,38 +401,42 @@ if (!gotLock) {
       const tab = w?.tabs.find((t) => t.view?.webContents.id === e.sender.id);
       if (tab) tab.snapshot.scrollY = Number(y) || 0;
     });
-    ipcMain.on('page:loginFocus', (e, data: { host: string; isPassword?: boolean }) => {
+    ipcMain.on('page:loginFocus', (e, _data: { host?: string; isPassword?: boolean }) => {
       const w = windowForPageSender(e.sender);
-      if (!w || w.isPrivate || !prefs.current.passwordsFill || !data?.host) return;
-      const senderUrl = e.sender.getURL();
-      const matches = vault.matching(data.host, senderUrl.startsWith('https://'));
+      if (!w || w.isPrivate || w.isSenderShy(e.sender) || !prefs.current.passwordsFill) return;
+      const frameUrl = e.senderFrame?.url || e.sender.getURL();
+      let parsed: URL;
+      try {
+        parsed = new URL(frameUrl);
+      } catch {
+        return;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      const frameHost = parsed.hostname.toLowerCase();
+      if (!frameHost) return;
+      const matches = vault.matching(frameHost, parsed.protocol === 'https:');
       if (!matches.length) return;
       const cred = matches[0];
-      const secret = vault.secret(cred.host, cred.user);
-      if (!secret) return;
-      void e.sender
-        .executeJavaScript(
-          `(function(){
-            var a = document.activeElement;
-            if (!a || a.tagName !== 'INPUT') return;
-            var f = a.form || document;
-            var u = f.querySelector('input[type="email"],input[type="text"],input[autocomplete*="user" i]');
-            var p = f.querySelector('input[type="password"]');
-            if (u && !u.value) { u.value = ${JSON.stringify(cred.user)}; u.dispatchEvent(new Event('input', {bubbles:true})); }
-            if (p && !p.value && a === p) { p.value = ${JSON.stringify(secret)}; p.dispatchEvent(new Event('input', {bubbles:true})); }
-          })()`
-        )
-        .catch(() => {});
+      w.offerPasswordFill(e.sender, e.senderFrame, cred.host, cred.user);
     });
-    ipcMain.on('page:loginSubmit', (e, data: { host: string; user: string; password: string; clear: boolean }) => {
+    ipcMain.on('page:loginSubmit', (e, data: { host?: string; user: string; password: string; clear?: boolean }) => {
       const w = windowForPageSender(e.sender);
-      if (!w || w.isPrivate || !prefs.current.passwordsSave) return;
-      if (data?.host && data?.password && !prefs.current.neverSaveHosts.includes(data.host.toLowerCase())) {
+      if (!w || w.isPrivate || w.isSenderShy(e.sender) || !prefs.current.passwordsSave) return;
+      const frameUrl = e.senderFrame?.url || e.sender.getURL();
+      let parsed: URL;
+      try {
+        parsed = new URL(frameUrl);
+      } catch {
+        return;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      const frameHost = parsed.hostname.toLowerCase();
+      if (frameHost && data?.password && !prefs.current.neverSaveHosts.includes(frameHost)) {
         w.pendingPasswordSave = {
-          host: data.host.toLowerCase(),
+          host: frameHost,
           user: data.user ?? '',
           password: data.password,
-          clear: Boolean(data.clear),
+          clear: parsed.protocol === 'http:',
         };
         w.setOverlayActive(true, false, 'password');
         w.pushState();
@@ -367,7 +468,16 @@ if (!gotLock) {
       }
     });
 
-    if (store.testing || process.env.SEARCH_BENCH === '1' || prefs.current.benchEnabled) {
+    ipcMain.handle('passkey:request', async (e, payload: Record<string, unknown>) => {
+      const w = windowForPageSender(e.sender) ?? windowForSender(e.sender);
+      if (!w) {
+        throw new Error('NotAllowedError: No active browser window');
+      }
+      const senderUrl = e.senderFrame?.url || e.sender.getURL();
+      return w.handlePasskeyRequest(e.sender, senderUrl, payload ?? {});
+    });
+
+    if (store.testing || process.env.BREEZE_BENCH === '1' || process.env.SEARCH_BENCH === '1' || prefs.current.benchEnabled) {
       benchServer.start();
     }
 
@@ -377,9 +487,10 @@ if (!gotLock) {
       sidebar: prefs.current.sidebar,
       useSystemTitlebar: prefs.current.useSystemTitlebar,
     });
-    const mainWin = createWindow({ isPrimary: true });
+    const startPrivate = process.argv.includes('--private');
+    const mainWin = createWindow({ isPrimary: !startPrivate, isPrivate: startPrivate });
     perfTracker.mark('first_window');
-    const cliUrl = process.argv.find((a) => /^https?:\/\//i.test(a) || a.startsWith('file://'));
+    const cliUrl = getCliTargetUrl(process.argv);
     if (cliUrl) mainWin.openUrl(cliUrl, { foreground: true });
   });
 

@@ -3,6 +3,12 @@ import type { ThemeTokens } from './themes';
 export type Look = 'light' | 'dark' | 'system';
 export type Glyph = 'letters' | 'icons';
 export type SidebarPosition = 'left' | 'right';
+export type SidebarWidthPreset = 'small' | 'medium' | 'large';
+export const SIDEBAR_WIDTH_PX: Record<SidebarWidthPreset, number> = {
+  small: 248,
+  medium: 288,
+  large: 336,
+};
 export type TabsLayout = 'top' | 'left' | 'right' | 'icons';
 export type SleepPace = 'never' | 'later' | 'normal' | 'sooner';
 export type TabLifeHours = 0 | 12 | 24 | 168 | 720;
@@ -55,6 +61,7 @@ export interface Prefs {
   duskMode: 'colours' | 'filter';
   sidebar: boolean;
   sidePosition: SidebarPosition;
+  sidebarWidth: SidebarWidthPreset;
   columnWidth: number;
   iconColumn: boolean;
   sidebarAutoHide: boolean; // Floating sidebar: hidden until pointer reaches edge
@@ -129,6 +136,7 @@ export interface Prefs {
   usesSpaces: boolean;
   showsSpaceButtons: boolean;
   spacesOnCommand: boolean;
+  spaceDifferentiator: boolean;
   usesTabGroups: boolean;
   pinsGoHome: boolean;
   pinsPeek: boolean;
@@ -180,6 +188,14 @@ export interface TabSplit {
   focused: string;
 }
 
+export interface TabErrorInfo {
+  code: number;
+  desc: string;
+  url: string;
+  isCertError?: boolean;
+  certHost?: string;
+}
+
 export interface TabSnapshot {
   id: string;
   url: string;
@@ -208,6 +224,7 @@ export interface TabSnapshot {
   security: 'https' | 'http' | 'local' | 'internal' | 'insecure';
   blockedPopups: string[];
   internalPage: InternalPage | null;
+  error?: TabErrorInfo | null;
   lastActiveAt: number;
   scrollY: number;
   thumbnailDataUrl: string | null;
@@ -281,6 +298,7 @@ export interface KeptLogin {
   user: string;
   used: number | null;
   clear: boolean;
+  encryptedWithKeyring?: boolean;
 }
 
 export interface InstalledExtension {
@@ -328,6 +346,59 @@ export interface PendingPasswordSave {
   clear: boolean;
 }
 
+export interface PendingPasswordFill {
+  requestId: string;
+  host: string;
+  user: string;
+}
+
+export interface PendingPermissionPrompt {
+  requestId: string;
+  origin: string;
+  permission: string;
+  label: string;
+  isShy: boolean;
+}
+
+export interface PendingExternalAppPrompt {
+  requestId: string;
+  url: string;
+  scheme: string;
+  sourceOrigin: string;
+}
+
+export interface PendingHttpAuthPrompt {
+  requestId: string;
+  host: string;
+  realm: string;
+  isProxy: boolean;
+}
+
+export interface PasskeySummary {
+  id: string;
+  rpId: string;
+  rpName: string;
+  userName: string;
+  userDisplayName: string;
+  alg: number;
+  createdAt: number;
+  lastUsedAt: number | null;
+  encryptedWithKeyring?: boolean;
+}
+
+export interface PendingPasskeyPrompt {
+  requestId: string;
+  mode: 'create' | 'get' | 'hardware-waiting';
+  hardwareOp?: 'create' | 'get';
+  rpId: string;
+  rpName: string;
+  origin: string;
+  userName?: string;
+  userDisplayName?: string;
+  candidates: PasskeySummary[];
+  excluded?: boolean;
+}
+
 export interface BrowserToast {
   id: string;
   title: string;
@@ -357,8 +428,15 @@ export interface BrowserStatePayload {
   extensions: InstalledExtension[];
   curtainByHost: Record<string, Veil[]>;
   shieldPausedHosts: string[];
+  permissionsByOrigin: Record<string, Record<string, 'allow' | 'deny'>>;
   duskSites: Record<string, boolean>;
   vaultLogins: KeptLogin[];
+  passkeys: PasskeySummary[];
+  pendingPasskeyPrompt: PendingPasskeyPrompt | null;
+  pendingPermissionPrompt: PendingPermissionPrompt | null;
+  pendingPasswordFill: PendingPasswordFill | null;
+  pendingExternalAppPrompt: PendingExternalAppPrompt | null;
+  pendingHttpAuthPrompt: PendingHttpAuthPrompt | null;
   omniboxOpen: boolean;
   omniboxOverPage: boolean;
   floatingSidebarOpen: boolean;

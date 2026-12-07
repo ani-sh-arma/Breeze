@@ -80,7 +80,8 @@ export function isValidEngineTemplate(template: string): boolean {
     const b = new URL(trimmed.replaceAll('%s', 'b'));
     const scheme = a.protocol.toLowerCase();
     if (scheme !== 'http:' && scheme !== 'https:') return false;
-    return Boolean(a.hostname) && a.hostname === b.hostname;
+    if (a.username || a.password || b.username || b.password) return false;
+    return Boolean(a.hostname) && a.origin === b.origin && a.hostname === b.hostname;
   } catch {
     return false;
   }

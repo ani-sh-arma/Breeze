@@ -8,6 +8,8 @@ const srcRenderer = path.join(root, 'src', 'renderer');
 const distRenderer = path.join(root, 'dist', 'renderer');
 const srcPreload = path.join(root, 'src', 'preload');
 const distPreload = path.join(root, 'dist', 'preload');
+const srcAssets = path.join(root, 'assets');
+const distAssets = path.join(root, 'dist', 'assets');
 
 function copyStatic(fromDir, toDir) {
   if (!fs.existsSync(fromDir)) return;
@@ -25,3 +27,4 @@ function copyStatic(fromDir, toDir) {
 
 copyStatic(srcRenderer, distRenderer);
 copyStatic(srcPreload, distPreload);
+copyStatic(srcAssets, distAssets);

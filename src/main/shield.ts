@@ -9,6 +9,34 @@ import { Store } from './store';
  * - Click-ID query parameter stripping (gclid, fbclid, etc.) & Sec-GPC: 1 header
  * - Cosmetic CSS slot hiding + YouTube player JSON/fetch/XHR scrubber + 16x muted ad skipper
  */
+export function cleanUserAgent(ua: string, chromeVersion = process.versions.chrome || '134.0.0.0'): string {
+  const cleaned = ua
+    .replace(/\s+Electron\/[^\s)]+/gi, '')
+    .replace(/\s+(?:search-linux|breeze-browser|Breeze|Search)\/[^\s)]+/gi, '');
+  if (/Chrome\/[^\s]+/i.test(cleaned)) {
+    return cleaned.replace(/\s{2,}/g, ' ').trim();
+  }
+  return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
+}
+
+export function cleanSecChUa(
+  headerVal: string,
+  chromeMajor = (process.versions.chrome || '134').split('.')[0],
+  chromeFullVersion = process.versions.chrome || `${chromeMajor}.0.0.0`
+): string {
+  const isFullList = /;\s*v="\d+\.\d+/.test(headerVal);
+  const ver = isFullList ? chromeFullVersion : chromeMajor;
+  let cleaned = headerVal
+    .replace(/"Electron";v="[^"]*"/gi, `"Google Chrome";v="${ver}"`)
+    .replace(/"(?:search-linux|breeze-browser|Breeze|Search)";v="[^"]*"/gi, `"Google Chrome";v="${ver}"`);
+  if (!/"Google Chrome"/i.test(cleaned)) {
+    cleaned = cleaned.trim()
+      ? `${cleaned.replace(/,\s*$/, '')}, "Google Chrome";v="${ver}"`
+      : `"Chromium";v="${ver}", "Not:A-Brand";v="24", "Google Chrome";v="${ver}"`;
+  }
+  return cleaned;
+}
+
 export class Shield {
   static readonly UNWANTED_DOMAINS = [
     'doubleclick.net', 'googlesyndication.com', 'googleadservices.com',
@@ -159,6 +187,30 @@ export class Shield {
     }
   }
 
+  static stripTrackingParamsForCopy(rawUrl: string): { url: string; cleaned: boolean } {
+    try {
+      const u = new URL(rawUrl);
+      let removed = false;
+      for (const k of Array.from(u.searchParams.keys())) {
+        const lower = k.toLowerCase();
+        if (
+          Shield.CLICK_TRACKING_PARAMS.has(lower) ||
+          lower.startsWith('utm_') ||
+          lower.startsWith('mc_') ||
+          lower.startsWith('_hs') ||
+          lower === 'ref' ||
+          lower === 'si'
+        ) {
+          u.searchParams.delete(k);
+          removed = true;
+        }
+      }
+      return { url: u.toString(), cleaned: removed };
+    } catch {
+      return { url: rawUrl, cleaned: false };
+    }
+  }
+
   shouldBlockRequest(requestUrl: string, firstPartyUrl: string | undefined): boolean {
     if (!this.enabled) return false;
     let req: URL;
@@ -251,7 +303,7 @@ export class Shield {
             // ignore
           }
         }
-        if (this.stripClickIds) {
+        if (this.stripClickIds && details.method === 'GET') {
           const cleaned = Shield.stripClickTrackingParams(details.url);
           if (cleaned && cleaned !== details.url) {
             callback({ redirectURL: cleaned });
@@ -262,8 +314,8 @@ export class Shield {
         return;
       }
       const det = details as Electron.OnBeforeRequestListenerDetails & { initiator?: string };
-      const initiator = det.initiator || details.referrer || details.webContents?.getURL();
-      const cancel = this.shouldBlockRequest(details.url, initiator);
+      const topOrInitiator = details.webContents?.getURL() || det.initiator || details.referrer;
+      const cancel = this.shouldBlockRequest(details.url, topOrInitiator);
       callback({ cancel });
     });
 
@@ -271,9 +323,47 @@ export class Shield {
       if (this.sendGpc) {
         details.requestHeaders['Sec-GPC'] = '1';
       }
+      // Strip Electron / app brand hints so OAuth & WebAuthn providers (Google, Microsoft, etc.)
+      // recognize Breeze as standard Chromium and do not block sign-in or hide passkeys.
+      const chromeVer = process.versions.chrome || '134.0.0.0';
+      const chromeMajor = chromeVer.split('.')[0] || '134';
+      let hasSecChUa = false;
+      let hasSecChUaMobile = false;
+      let hasSecChUaPlatform = false;
+      for (const k of Object.keys(details.requestHeaders)) {
+        const lower = k.toLowerCase();
+        if (lower === 'user-agent' && typeof details.requestHeaders[k] === 'string') {
+          details.requestHeaders[k] = cleanUserAgent(details.requestHeaders[k] as string, chromeVer);
+        } else if (
+          (lower === 'sec-ch-ua' || lower === 'sec-ch-ua-full-version-list') &&
+          typeof details.requestHeaders[k] === 'string'
+        ) {
+          if (lower === 'sec-ch-ua') hasSecChUa = true;
+          details.requestHeaders[k] = cleanSecChUa(details.requestHeaders[k] as string, chromeMajor, chromeVer);
+        } else if (lower === 'sec-ch-ua-mobile') {
+          hasSecChUaMobile = true;
+        } else if (lower === 'sec-ch-ua-platform') {
+          hasSecChUaPlatform = true;
+        }
+      }
+      // Electron's setUserAgent() suppresses default low-entropy Client Hints on HTTPS;
+      // restore standard Chrome Sec-CH-UA headers so OAuth / BotGuard checks match JS navigator.userAgentData.
+      if (details.url.startsWith('https://')) {
+        if (!hasSecChUa) {
+          details.requestHeaders['Sec-CH-UA'] = `"Chromium";v="${chromeMajor}", "Not:A-Brand";v="24", "Google Chrome";v="${chromeMajor}"`;
+        }
+        if (!hasSecChUaMobile) {
+          details.requestHeaders['Sec-CH-UA-Mobile'] = '?0';
+        }
+        if (!hasSecChUaPlatform) {
+          const plat =
+            process.platform === 'darwin' ? '"macOS"' : process.platform === 'win32' ? '"Windows"' : '"Linux"';
+          details.requestHeaders['Sec-CH-UA-Platform'] = plat;
+        }
+      }
       if (!this.keepsSignIns && details.resourceType !== 'mainFrame') {
         const det = details as Electron.OnBeforeSendHeadersListenerDetails & { initiator?: string };
-        const pageUrl = details.frame?.url || det.initiator || details.referrer || details.webContents?.getURL();
+        const pageUrl = details.webContents?.getURL() || det.initiator || details.referrer || details.frame?.url;
         if (this.shouldStripThirdPartyCookies(details.url, pageUrl)) {
           for (const k of Object.keys(details.requestHeaders)) {
             if (k.toLowerCase() === 'cookie') delete details.requestHeaders[k];
@@ -286,7 +376,7 @@ export class Shield {
     ses.webRequest.onHeadersReceived((details, callback) => {
       if (!this.keepsSignIns && details.resourceType !== 'mainFrame' && details.responseHeaders) {
         const det = details as Electron.OnHeadersReceivedListenerDetails & { initiator?: string };
-        const pageUrl = details.frame?.url || det.initiator || details.referrer || details.webContents?.getURL();
+        const pageUrl = details.webContents?.getURL() || det.initiator || details.referrer || details.frame?.url;
         if (this.shouldStripThirdPartyCookies(details.url, pageUrl)) {
           for (const k of Object.keys(details.responseHeaders)) {
             if (k.toLowerCase() === 'set-cookie') delete details.responseHeaders[k];
@@ -316,7 +406,7 @@ export class Shield {
     return `${selectors.join(', ')} { display: none !important; }`;
   }
 
-  async applyToPage(webContents: WebContents, pageUrl: string): Promise<void> {
+  async applyToPage(webContents: WebContents, pageUrl: string, videoKeys = true): Promise<void> {
     const css = this.cosmeticCssFor(pageUrl);
     if (css) {
       try {
@@ -329,7 +419,9 @@ export class Shield {
       const host = new URL(pageUrl).hostname.toLowerCase();
       if (this.enabled && !this.isPaused(host) && Shield.YOUTUBE_HOSTS.has(host)) {
         await webContents.executeJavaScript(Shield.youtubeScrubberScript()).catch(() => {});
-        await webContents.executeJavaScript(Shield.youtubeSkipperScript()).catch(() => {});
+        await webContents.executeJavaScript(Shield.youtubeSkipperScript(videoKeys)).catch(() => {});
+      } else if (videoKeys && Shield.YOUTUBE_HOSTS.has(host)) {
+        await webContents.executeJavaScript(Shield.youtubeSkipperScript(true, false)).catch(() => {});
       }
     } catch {
       // ignore
@@ -477,15 +569,16 @@ export class Shield {
   }
 
   /**
-   * Fallback 16x muted ad skipper from YouTubeAds.swift.
+   * Fallback 16x muted ad skipper & optional J/K/L video keyboard shortcuts.
    */
-  static youtubeSkipperScript(): string {
-    return `(function(){
+  static youtubeSkipperScript(enableVideoKeys = true, enableAdSkip = true): string {
+    return `(function(enableKeys, enableSkip){
       'use strict';
       if (window.__searchYtSkipper) return;
       window.__searchYtSkipper = true;
       var held = new WeakMap();
       function look(event) {
+        if (!enableSkip) return;
         var video = event.target;
         if (!(video instanceof HTMLVideoElement)) return;
         var player = video.closest('.html5-video-player');
@@ -508,9 +601,25 @@ export class Shield {
           }
         } catch (e) {}
       }
-      ['playing', 'timeupdate', 'durationchange', 'emptied'].forEach(function (type) {
-        document.addEventListener(type, look, true);
-      });
-    })();`;
+      if (enableSkip) {
+        ['playing', 'timeupdate', 'durationchange', 'emptied'].forEach(function (type) {
+          document.addEventListener(type, look, true);
+        });
+      }
+      if (enableKeys) {
+        document.addEventListener('keydown', function (e) {
+          if (e.ctrlKey || e.altKey || e.metaKey) return;
+          var active = document.activeElement;
+          if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return;
+          var k = (e.key || '').toLowerCase();
+          if (k !== 'j' && k !== 'k' && k !== 'l') return;
+          var video = document.querySelector('.html5-video-player video') || document.querySelector('video');
+          if (!video) return;
+          if (k === 'j') { video.currentTime = Math.max(0, video.currentTime - 10); }
+          else if (k === 'l') { video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10); }
+          else if (k === 'k') { if (video.paused) video.play().catch(function(){}); else video.pause(); }
+        }, false);
+      }
+    })(${JSON.stringify(enableVideoKeys)}, ${JSON.stringify(enableAdSkip)});`;
   }
 }

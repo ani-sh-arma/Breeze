@@ -25,9 +25,24 @@ export const READER_CSS = [
 
 export function toggleReaderScript(look: 'light' | 'dark' | 'system'): string {
   return `(function(){
-    if (window.__searchReaderOriginal) {
-      document.documentElement.innerHTML = window.__searchReaderOriginal;
-      delete window.__searchReaderOriginal;
+    var saved = window.__breezeReaderState;
+    if (saved) {
+      var readerEl = document.getElementById('office-reader');
+      if (readerEl) readerEl.remove();
+      var sheetEl = document.getElementById('office-reader-sheet');
+      if (sheetEl) sheetEl.remove();
+      if (saved.prevLook === null) document.documentElement.removeAttribute('data-office-look');
+      else document.documentElement.setAttribute('data-office-look', saved.prevLook);
+      for (var i = 0; i < saved.sheets.length; i++) {
+        try {
+          saved.sheets[i].el.disabled = saved.sheets[i].wasDisabled;
+        } catch (e) {}
+      }
+      for (var j = 0; j < saved.nodes.length; j++) {
+        document.body.appendChild(saved.nodes[j]);
+      }
+      window.scrollTo(0, saved.scrollY || 0);
+      delete window.__breezeReaderState;
       return false;
     }
     var candidates = Array.from(document.querySelectorAll('article, main, [role="main"], .post-content, .article-body, .entry-content, section, div'));
@@ -49,11 +64,27 @@ export function toggleReaderScript(look: 'light' | 'dark' | 'system'): string {
     var title = (document.querySelector('h1') && document.querySelector('h1').innerText.trim()) || document.title;
     var clone = best.cloneNode(true);
     clone.querySelectorAll('script, style, nav, aside, form, button, iframe[src*="ads"]').forEach(n => n.remove());
-    window.__searchReaderOriginal = document.documentElement.innerHTML;
+
+    var sheetRecords = [];
+    document.querySelectorAll('style, link[rel~="stylesheet" i]').forEach(function (s) {
+      sheetRecords.push({ el: s, wasDisabled: Boolean(s.disabled) });
+      try { s.disabled = true; } catch (e) {}
+    });
+    var origNodes = Array.from(document.body.childNodes);
+    window.__breezeReaderState = {
+      nodes: origNodes,
+      sheets: sheetRecords,
+      prevLook: document.documentElement.getAttribute('data-office-look'),
+      scrollY: window.scrollY || 0,
+    };
+
     var chosen = ${JSON.stringify(look)};
     if (chosen === 'system') document.documentElement.removeAttribute('data-office-look');
     else document.documentElement.setAttribute('data-office-look', chosen);
-    document.querySelectorAll('style, link[rel~="stylesheet" i]').forEach(s => s.remove());
+
+    for (var k = 0; k < origNodes.length; k++) {
+      if (origNodes[k].parentNode === document.body) document.body.removeChild(origNodes[k]);
+    }
     var style = document.createElement('style');
     style.id = 'office-reader-sheet';
     style.textContent = ${JSON.stringify(READER_CSS)};
@@ -68,7 +99,6 @@ export function toggleReaderScript(look: 'light' | 'dark' | 'system'): string {
     wrap.appendChild(h1);
     wrap.appendChild(from);
     while (clone.firstChild) wrap.appendChild(clone.firstChild);
-    document.body.innerHTML = '';
     document.body.appendChild(wrap);
     window.scrollTo(0, 0);
     return true;

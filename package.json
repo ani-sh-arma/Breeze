@@ -1,7 +1,8 @@
 {
-  "name": "search-linux",
+  "name": "breeze-browser",
+  "productName": "Breeze",
   "version": "1.0.0",
-  "description": "Search browser ported to Linux (Ubuntu 26 LTS) on Chromium via Electron",
+  "description": "Breeze web browser for Linux (Ubuntu 26 LTS) on Chromium via Electron",
   "main": "dist/main/index.js",
   "license": "MIT",
   "scripts": {
@@ -9,6 +10,10 @@
     "start": "npm run build && electron .",
     "start:dev": "npm run build && electron . --no-sandbox",
     "test": "npm run build && npx tsc -p tsconfig.tests.json && node --test dist-tests/tests/*.test.js",
+    "test:unit": "npm run build && npx tsc -p tsconfig.tests.json && node --test dist-tests/tests/core.test.js dist-tests/tests/unit-*.test.js",
+    "test:standards": "npm run build && npx tsc -p tsconfig.tests.json && node --test dist-tests/tests/standards-conformance.test.js",
+    "test:fuzz": "npm run build && npx tsc -p tsconfig.tests.json && node --test dist-tests/tests/fuzz-and-perf.test.js",
+    "test:e2e": "npm run build && npx tsc -p tsconfig.tests.json && node --test dist-tests/tests/browser-e2e.test.js",
     "bench": "npm run build && node scripts/bench-perf.mjs",
     "pack:deb": "npm run build && node scripts/build-deb.mjs"
   },

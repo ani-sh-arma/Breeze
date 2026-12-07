@@ -7,9 +7,13 @@ export type LogLevel = 'INFO' | 'WARN' | 'ERROR' | 'CRASH';
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
 
 function resolveLogFilePath(): string {
-  if (process.env.SEARCH_LOG_FILE) return process.env.SEARCH_LOG_FILE;
-  if (process.env.SEARCH_PROBE) return path.join(os.tmpdir(), 'search-browser-probe.log');
-  return path.join(os.tmpdir(), 'search-browser.log');
+  if (process.env.BREEZE_LOG_FILE || process.env.SEARCH_LOG_FILE) {
+    return process.env.BREEZE_LOG_FILE || process.env.SEARCH_LOG_FILE!;
+  }
+  if (process.env.BREEZE_PROBE || process.env.SEARCH_PROBE) {
+    return path.join(os.tmpdir(), 'breeze-browser-probe.log');
+  }
+  return path.join(os.tmpdir(), 'breeze-browser.log');
 }
 
 function safeSerialize(data: unknown): string {
@@ -50,7 +54,7 @@ export class BrowserLogger {
       }
       const header = [
         '============================================================',
-        `Search session start: ${new Date().toISOString()} pid=${process.pid}`,
+        `Breeze session start: ${new Date().toISOString()} pid=${process.pid}`,
         `Platform=${process.platform} arch=${process.arch} node=${process.version} electron=${process.versions.electron ?? 'n/a'} chrome=${process.versions.chrome ?? 'n/a'}`,
         `Env: XDG_SESSION_TYPE=${process.env.XDG_SESSION_TYPE ?? ''} WAYLAND_DISPLAY=${process.env.WAYLAND_DISPLAY ?? ''} DISPLAY=${process.env.DISPLAY ?? ''} XDG_CURRENT_DESKTOP=${process.env.XDG_CURRENT_DESKTOP ?? ''}`,
         `Args: ${JSON.stringify(process.argv)}`,
