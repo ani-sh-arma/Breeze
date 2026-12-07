@@ -70,15 +70,22 @@ export class Dusk {
         if (existing) existing.remove();
         return false;
       }
-      var bg = getComputedStyle(document.documentElement).backgroundColor || getComputedStyle(document.body || document.documentElement).backgroundColor;
-      var m = bg && bg.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
-      if (m) {
+      function parseOpaqueBg(el) {
+        if (!el) return null;
+        var bg = getComputedStyle(el).backgroundColor;
+        var m = bg && bg.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+        if (!m) return null;
         var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
-        var lum = (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
-        if (a > 0.2 && lum < 0.35) {
-          if (existing) existing.remove();
-          return false;
-        }
+        if (a <= 0.15) return null;
+        return (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
+      }
+      var lum = parseOpaqueBg(document.body);
+      if (lum === null) lum = parseOpaqueBg(document.documentElement);
+      var cs = (getComputedStyle(document.documentElement).colorScheme || '').toLowerCase();
+      var declaredDarkOnly = cs.indexOf('dark') >= 0 && cs.indexOf('light') < 0;
+      if ((lum !== null && lum < 0.35) || (lum === null && declaredDarkOnly)) {
+        if (existing) existing.remove();
+        return false;
       }
       if (!existing) {
         existing = document.createElement('style');

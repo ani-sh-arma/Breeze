@@ -353,12 +353,18 @@ export function isExternalAppScheme(typed: string): string | null {
   return null;
 }
 
-export function isAllowedWebNavigationUrl(rawUrl: string): boolean {
+export function isAllowedWebNavigationUrl(rawUrl: string, allowData = false): boolean {
   if (!rawUrl || rawUrl === 'about:blank') return true;
   try {
     const u = new URL(rawUrl);
     const proto = u.protocol.toLowerCase();
-    return proto === 'http:' || proto === 'https:' || proto === 'about:' || proto === 'data:' || proto === 'blob:';
+    return (
+      proto === 'http:' ||
+      proto === 'https:' ||
+      proto === 'about:' ||
+      proto === 'blob:' ||
+      (allowData && proto === 'data:')
+    );
   } catch {
     return false;
   }
@@ -394,24 +400,56 @@ export function withoutWww(host: string): string {
 }
 
 const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
-  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
-  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
-  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp',
-  'com.br', 'org.br', 'net.br',
-  'co.in', 'org.in', 'net.in', 'gen.in', 'ind.in',
-  'co.nz', 'org.nz', 'net.nz',
-  'co.za', 'org.za',
-  'com.cn', 'net.cn', 'org.cn', 'gov.cn',
-  'com.tw', 'com.hk', 'com.sg', 'co.kr',
-  'com.mx', 'com.ar', 'com.tr', 'co.il', 'com.pl', 'com.ua',
-  'co.id', 'com.my', 'com.ph', 'com.vn', 'co.th', 'com.eg', 'com.sa', 'com.ng',
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk', 'ltd.uk', 'plc.uk', 'nhs.uk', 'sch.uk',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au', 'asn.au', 'id.au',
+  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp', 'ed.jp', 'gr.jp', 'lg.jp', 'ad.jp',
+  'com.br', 'org.br', 'net.br', 'gov.br', 'edu.br', 'mil.br', 'art.br',
+  'co.in', 'org.in', 'net.in', 'gen.in', 'ind.in', 'ac.in', 'edu.in', 'gov.in', 'res.in', 'nic.in',
+  'co.nz', 'org.nz', 'net.nz', 'govt.nz', 'ac.nz', 'govt.uk',
+  'co.za', 'org.za', 'gov.za', 'ac.za', 'net.za',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+  'com.tw', 'org.tw', 'edu.tw', 'gov.tw',
+  'com.hk', 'org.hk', 'edu.hk', 'gov.hk',
+  'com.sg', 'org.sg', 'edu.sg', 'gov.sg',
+  'co.kr', 'or.kr', 'ne.kr', 'go.kr', 'ac.kr',
+  'com.mx', 'org.mx', 'gob.mx', 'edu.mx',
+  'com.ar', 'org.ar', 'gob.ar', 'gov.ar', 'edu.ar',
+  'com.tr', 'org.tr', 'gov.tr', 'edu.tr', 'gen.tr', 'web.tr',
+  'co.il', 'org.il', 'ac.il', 'gov.il', 'muni.il',
+  'com.pl', 'org.pl', 'net.pl', 'gov.pl', 'edu.pl',
+  'com.ua', 'org.ua', 'net.ua', 'gov.ua', 'edu.ua', 'kiev.ua',
+  'co.id', 'or.id', 'web.id', 'go.id', 'ac.id',
+  'com.my', 'org.my', 'gov.my', 'edu.my',
+  'com.ph', 'org.ph', 'gov.ph', 'edu.ph',
+  'com.vn', 'org.vn', 'gov.vn', 'edu.vn',
+  'co.th', 'or.th', 'go.th', 'ac.th', 'in.th',
+  'com.eg', 'edu.eg', 'gov.eg',
+  'com.sa', 'org.sa', 'gov.sa', 'edu.sa',
+  'com.ng', 'org.ng', 'gov.ng', 'edu.ng',
+  'com.pk', 'org.pk', 'gov.pk', 'edu.pk',
+  'com.bd', 'org.bd', 'gov.bd', 'edu.bd',
+  'com.co', 'org.co', 'gov.co', 'edu.co',
+  'com.pe', 'org.pe', 'gob.pe', 'edu.pe',
+  'com.ve', 'org.ve', 'gob.ve', 'edu.ve',
+  'com.ec', 'org.ec', 'gob.ec', 'edu.ec',
+  'co.ke', 'or.ke', 'go.ke', 'ac.ke',
+  'com.ru', 'org.ru', 'net.ru', 'pp.ru',
+  'eu.org', 'uk.com', 'us.com', 'de.com', 'jp.net', 'za.com', 'br.com', 'cn.com',
   'github.io', 'gitlab.io', 'pages.dev', 'workers.dev', 'vercel.app', 'netlify.app',
-  'herokuapp.com', 'appspot.com', 'cloudfront.net', 's3.amazonaws.com',
+  'herokuapp.com', 'appspot.com', 'cloudfront.net', 's3.amazonaws.com', 'amazonaws.com',
+  'onrender.com', 'fly.dev', 'azurewebsites.net', 'azurestaticapps.net',
+  'firebaseapp.com', 'web.app', 'run.app', 'hf.space', 'supabase.co',
+  'blogspot.com', 'wordpress.com', 'tumblr.com', 'glitch.me', 'repl.co',
+  'pythonanywhere.com', 'ngrok-free.app', 'trycloudflare.com', 'duckdns.org', 'ddns.net',
+]);
+
+const GENERIC_CC_SECOND_LEVEL = new Set([
+  'co', 'com', 'org', 'net', 'edu', 'gov', 'govt', 'gob', 'gouv', 'ac', 'mil', 'nom',
 ]);
 
 /**
  * Extracts the registrable domain (eTLD+1) for a hostname, handling IPv4/IPv6
- * literals, localhost, and common multi-label public suffixes.
+ * literals, localhost, and public suffixes.
  */
 export function registrableDomain(host: string): string {
   const clean = host.trim().toLowerCase().replace(/^\.+|\.+$/g, '');
@@ -422,7 +460,12 @@ export function registrableDomain(host: string): string {
   if (parts.every((p) => /^\d+$/.test(p))) return clean; // IPv4
   if (parts.length === 2) return clean;
   const lastTwo = parts.slice(-2).join('.');
-  if (MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo)) {
+  const tld = parts[parts.length - 1];
+  const sld = parts[parts.length - 2];
+  if (
+    MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo) ||
+    (tld.length === 2 && GENERIC_CC_SECOND_LEVEL.has(sld))
+  ) {
     return parts.slice(-3).join('.');
   }
   return lastTwo;
@@ -522,4 +565,31 @@ export function matchNearCommands(typed: string): AddressCommandSpec[] {
       !c.aliases.includes(needle) &&
       (c.title.toLowerCase().includes(needle) || c.aliases.some((a) => a.includes(needle)))
   ).slice(0, 3);
+}
+
+/**
+ * Resolves a safe target URL from process/second-instance CLI arguments while
+ * skipping the Electron default-app entrypoint (e.g. dist/main/index.js or .).
+ */
+export function resolveCliTargetUrl(
+  argv: string[],
+  opts?: { defaultApp?: boolean; appPath?: string; mainScriptPath?: string }
+): string | undefined {
+  const startIdx = opts?.defaultApp ? 2 : 1;
+  const ignorePaths = new Set<string>();
+  if (opts?.appPath) ignorePaths.add(path.resolve(opts.appPath));
+  if (opts?.mainScriptPath) ignorePaths.add(path.resolve(opts.mainScriptPath));
+  for (const arg of argv.slice(startIdx)) {
+    if (!arg || arg.startsWith('-')) continue;
+    if (/^https?:\/\//i.test(arg) || arg.startsWith('file://')) return arg;
+    try {
+      const resolved = path.resolve(arg);
+      if (ignorePaths.has(resolved)) continue;
+    } catch {
+      // ignore invalid path
+    }
+    const localFile = resolveFileInput(arg);
+    if (localFile) return localFile;
+  }
+  return undefined;
 }

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DownloadItem, Session, dialog, shell } from 'electron';
+import { BrowserWindow, DownloadItem, Session, dialog, shell } from 'electron';
 import { ActiveDownload, KeepDownload } from '../shared/types';
 import { prettyHost } from './address';
 import { Store } from './store';
@@ -84,10 +84,14 @@ export class DownloadsStore {
       const targetDir = this.getDownloadsDir();
       let savePath = this.uniqueTargetPath(targetDir, item.getFilename() || 'download');
       if (this.getDownloadsAsk()) {
-        const picked = dialog.showSaveDialogSync({
+        const parentWin = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+        const dialogOpts = {
           title: 'Save File As',
           defaultPath: savePath,
-        });
+        };
+        const picked = parentWin
+          ? dialog.showSaveDialogSync(parentWin, dialogOpts)
+          : dialog.showSaveDialogSync(dialogOpts);
         if (!picked) {
           item.cancel();
           return;

@@ -314,8 +314,8 @@ export class Shield {
         return;
       }
       const det = details as Electron.OnBeforeRequestListenerDetails & { initiator?: string };
-      const initiator = det.initiator || details.referrer || details.webContents?.getURL();
-      const cancel = this.shouldBlockRequest(details.url, initiator);
+      const topOrInitiator = details.webContents?.getURL() || det.initiator || details.referrer;
+      const cancel = this.shouldBlockRequest(details.url, topOrInitiator);
       callback({ cancel });
     });
 
@@ -363,7 +363,7 @@ export class Shield {
       }
       if (!this.keepsSignIns && details.resourceType !== 'mainFrame') {
         const det = details as Electron.OnBeforeSendHeadersListenerDetails & { initiator?: string };
-        const pageUrl = details.frame?.url || det.initiator || details.referrer || details.webContents?.getURL();
+        const pageUrl = details.webContents?.getURL() || det.initiator || details.referrer || details.frame?.url;
         if (this.shouldStripThirdPartyCookies(details.url, pageUrl)) {
           for (const k of Object.keys(details.requestHeaders)) {
             if (k.toLowerCase() === 'cookie') delete details.requestHeaders[k];
@@ -376,7 +376,7 @@ export class Shield {
     ses.webRequest.onHeadersReceived((details, callback) => {
       if (!this.keepsSignIns && details.resourceType !== 'mainFrame' && details.responseHeaders) {
         const det = details as Electron.OnHeadersReceivedListenerDetails & { initiator?: string };
-        const pageUrl = details.frame?.url || det.initiator || details.referrer || details.webContents?.getURL();
+        const pageUrl = details.webContents?.getURL() || det.initiator || details.referrer || details.frame?.url;
         if (this.shouldStripThirdPartyCookies(details.url, pageUrl)) {
           for (const k of Object.keys(details.responseHeaders)) {
             if (k.toLowerCase() === 'set-cookie') delete details.responseHeaders[k];
@@ -406,7 +406,7 @@ export class Shield {
     return `${selectors.join(', ')} { display: none !important; }`;
   }
 
-  async applyToPage(webContents: WebContents, pageUrl: string): Promise<void> {
+  async applyToPage(webContents: WebContents, pageUrl: string, videoKeys = true): Promise<void> {
     const css = this.cosmeticCssFor(pageUrl);
     if (css) {
       try {
@@ -419,7 +419,9 @@ export class Shield {
       const host = new URL(pageUrl).hostname.toLowerCase();
       if (this.enabled && !this.isPaused(host) && Shield.YOUTUBE_HOSTS.has(host)) {
         await webContents.executeJavaScript(Shield.youtubeScrubberScript()).catch(() => {});
-        await webContents.executeJavaScript(Shield.youtubeSkipperScript()).catch(() => {});
+        await webContents.executeJavaScript(Shield.youtubeSkipperScript(videoKeys)).catch(() => {});
+      } else if (videoKeys && Shield.YOUTUBE_HOSTS.has(host)) {
+        await webContents.executeJavaScript(Shield.youtubeSkipperScript(true, false)).catch(() => {});
       }
     } catch {
       // ignore
@@ -567,15 +569,16 @@ export class Shield {
   }
 
   /**
-   * Fallback 16x muted ad skipper from YouTubeAds.swift.
+   * Fallback 16x muted ad skipper & optional J/K/L video keyboard shortcuts.
    */
-  static youtubeSkipperScript(): string {
-    return `(function(){
+  static youtubeSkipperScript(enableVideoKeys = true, enableAdSkip = true): string {
+    return `(function(enableKeys, enableSkip){
       'use strict';
       if (window.__searchYtSkipper) return;
       window.__searchYtSkipper = true;
       var held = new WeakMap();
       function look(event) {
+        if (!enableSkip) return;
         var video = event.target;
         if (!(video instanceof HTMLVideoElement)) return;
         var player = video.closest('.html5-video-player');
@@ -598,9 +601,25 @@ export class Shield {
           }
         } catch (e) {}
       }
-      ['playing', 'timeupdate', 'durationchange', 'emptied'].forEach(function (type) {
-        document.addEventListener(type, look, true);
-      });
-    })();`;
+      if (enableSkip) {
+        ['playing', 'timeupdate', 'durationchange', 'emptied'].forEach(function (type) {
+          document.addEventListener(type, look, true);
+        });
+      }
+      if (enableKeys) {
+        document.addEventListener('keydown', function (e) {
+          if (e.ctrlKey || e.altKey || e.metaKey) return;
+          var active = document.activeElement;
+          if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return;
+          var k = (e.key || '').toLowerCase();
+          if (k !== 'j' && k !== 'k' && k !== 'l') return;
+          var video = document.querySelector('.html5-video-player video') || document.querySelector('video');
+          if (!video) return;
+          if (k === 'j') { video.currentTime = Math.max(0, video.currentTime - 10); }
+          else if (k === 'l') { video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10); }
+          else if (k === 'k') { if (video.paused) video.play().catch(function(){}); else video.pause(); }
+        }, false);
+      }
+    })(${JSON.stringify(enableVideoKeys)}, ${JSON.stringify(enableAdSkip)});`;
   }
 }

@@ -66,16 +66,57 @@ const POWERFUL_PERMISSIONS = new Set([
   'top-level-storage-access',
 ]);
 
-const EXPLICIT_CONSENT_ONLY = new Set([
-  'display-capture',
+const AUTO_ALLOW_PERMISSIONS = new Set([
+  'fullscreen',
+  'clipboard-sanitized-write',
+]);
+
+const PROMPTABLE_PERMISSIONS = new Set([
+  'notifications',
+  'geolocation',
+  'media',
+  'mediaKeySystem',
+  'midi',
   'midiSysex',
   'clipboard-read',
+  'display-capture',
+  'idle-detection',
+  'speaker-selection',
+  'window-management',
+  'keyboardLock',
+  'pointerLock',
   'hid',
   'usb',
   'serial',
   'bluetooth',
-  'openExternal',
+  'storage-access',
+  'top-level-storage-access',
 ]);
+
+export function permissionLabel(permission: string): string {
+  switch (permission) {
+    case 'media': return 'Camera & Microphone';
+    case 'geolocation': return 'Location';
+    case 'notifications': return 'Notifications';
+    case 'display-capture': return 'Screen Sharing';
+    case 'clipboard-read': return 'Clipboard Read';
+    case 'midi':
+    case 'midiSysex': return 'MIDI Devices';
+    case 'hid': return 'HID Devices';
+    case 'usb': return 'USB Devices';
+    case 'serial': return 'Serial Ports';
+    case 'bluetooth': return 'Bluetooth Devices';
+    case 'window-management': return 'Window Management';
+    case 'idle-detection': return 'Idle Detection';
+    case 'speaker-selection': return 'Audio Output Selection';
+    case 'keyboardLock': return 'Keyboard Lock';
+    case 'pointerLock': return 'Pointer Lock';
+    case 'storage-access':
+    case 'top-level-storage-access': return 'Cross-Site Storage Access';
+    case 'openExternal': return 'External Application';
+    default: return permission;
+  }
+}
 
 /**
  * Per-origin W3C Permissions & Device Access Policy Manager.
@@ -125,51 +166,60 @@ export class PermissionsManager {
     this.store.writeJson('permissions.json', this.byOrigin);
   }
 
+  /**
+   * Synchronous permission check (used by setPermissionCheckHandler):
+   * Never silently grants powerful capabilities unless the user has explicitly
+   * allowed the origin, or the permission is a benign standard capability.
+   */
   evaluate(opts: {
     originUrl: string;
     permission: string;
     isShy: boolean;
     notificationsAsk: boolean;
   }): boolean {
+    return this.resolveRequest(opts) === 'allow';
+  }
+
+  /**
+   * Resolves a permission request to 'allow', 'deny', or 'prompt'.
+   */
+  resolveRequest(opts: {
+    originUrl: string;
+    permission: string;
+    isShy: boolean;
+    notificationsAsk: boolean;
+  }): 'allow' | 'deny' | 'prompt' {
     const { originUrl, permission, isShy, notificationsAsk } = opts;
 
     // Powerful features strictly require a W3C Secure Context (HTTPS or loopback).
     if (POWERFUL_PERMISSIONS.has(permission) && !isSecureOrigin(originUrl)) {
-      return false;
+      return 'deny';
     }
 
-    // Never leak notifications or persistent hardware prompts in Private/Shy tabs unless explicitly allowed.
+    // Never allow notifications in Private/Shy tabs.
     if (isShy && permission === 'notifications') {
-      return false;
+      return 'deny';
+    }
+
+    if (permission === 'notifications' && !notificationsAsk) {
+      return 'deny';
     }
 
     const key = originKey(originUrl);
     const saved = key ? this.byOrigin[key]?.[permission] : undefined;
-    if (saved === 'deny') return false;
-    if (saved === 'allow') {
-      if (permission === 'notifications' && !notificationsAsk) return false;
-      return true;
+    if (saved === 'deny') return 'deny';
+    if (saved === 'allow') return 'allow';
+
+    if (AUTO_ALLOW_PERMISSIONS.has(permission)) {
+      return isSecureOrigin(originUrl) ? 'allow' : 'deny';
     }
 
-    if (permission === 'notifications') {
-      return notificationsAsk;
+    if (PROMPTABLE_PERMISSIONS.has(permission)) {
+      return 'prompt';
     }
 
-    // High-risk capabilities (screen capture, raw clipboard read, WebHID/WebUSB/Serial/Bluetooth,
-    // SysEx MIDI, external app launch) must never be silently auto-granted to arbitrary sites.
-    if (EXPLICIT_CONSENT_ONLY.has(permission)) {
-      return false;
-    }
-
-    // Allow standard capabilities (fullscreen, mediaKeySystem, pointerLock, local/HTTPS geolocation/media)
-    // on secure contexts when not explicitly denied.
-    if (permission === 'fullscreen' || permission === 'clipboard-sanitized-write') {
-      return true;
-    }
-
-    // Local/LAN sites cannot get powerful permissions unless they were already in a secure context above.
     void isLocalOrLanHost;
-    return isSecureOrigin(originUrl);
+    return 'deny';
   }
 
   evaluateDevice(opts: {

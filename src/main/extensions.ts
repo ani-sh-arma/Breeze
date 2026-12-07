@@ -1,13 +1,96 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import { Session } from 'electron';
 import { InstalledExtension } from '../shared/types';
 import { Store } from './store';
 
-const execFileAsync = promisify(execFile);
+/**
+ * Pure-Node ZIP extraction using Central Directory headers with Zip Slip &
+ * zip-bomb limits (no external python3 / unzip dependency).
+ */
+export function extractZipSafe(zipBuf: Buffer, destDir: string): void {
+  const MAX_ENTRIES = 5000;
+  const MAX_TOTAL_BYTES = 128 * 1024 * 1024;
+  const resolvedRoot = path.resolve(destDir);
+  fs.mkdirSync(resolvedRoot, { recursive: true });
+
+  // Locate End of Central Directory (EOCD) signature 0x06054b50
+  let eocdOffset = -1;
+  const minOff = Math.max(0, zipBuf.length - 65557);
+  for (let i = zipBuf.length - 22; i >= minOff; i--) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) throw new Error('Invalid ZIP archive: EOCD not found');
+
+  const entryCount = zipBuf.readUInt16LE(eocdOffset + 10);
+  const cdOffset = zipBuf.readUInt32LE(eocdOffset + 16);
+  if (entryCount > MAX_ENTRIES) throw new Error('Extension archive exceeds maximum file count');
+
+  let pos = cdOffset;
+  let totalWritten = 0;
+  for (let i = 0; i < entryCount; i++) {
+    if (pos + 46 > zipBuf.length || zipBuf.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error('Malformed ZIP central directory');
+    }
+    const method = zipBuf.readUInt16LE(pos + 10);
+    const compSize = zipBuf.readUInt32LE(pos + 20);
+    const uncompSize = zipBuf.readUInt32LE(pos + 24);
+    const nameLen = zipBuf.readUInt16LE(pos + 28);
+    const extraLen = zipBuf.readUInt16LE(pos + 30);
+    const commentLen = zipBuf.readUInt16LE(pos + 32);
+    const externalAttr = zipBuf.readUInt32LE(pos + 38);
+    const localHeaderOff = zipBuf.readUInt32LE(pos + 42);
+    const rawName = zipBuf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+    pos += 46 + nameLen + extraLen + commentLen;
+
+    if (!rawName || rawName.includes('\0')) continue;
+    // Skip POSIX symlinks (S_IFLNK = 0o120000)
+    if (((externalAttr >>> 16) & 0o170000) === 0o120000) continue;
+
+    const cleanRel = rawName.replace(/^\/+/, '');
+    const targetPath = path.resolve(resolvedRoot, cleanRel);
+    if (targetPath !== resolvedRoot && !targetPath.startsWith(`${resolvedRoot}${path.sep}`)) {
+      throw new Error(`Blocked unsafe ZIP entry path: ${rawName}`);
+    }
+
+    if (rawName.endsWith('/')) {
+      fs.mkdirSync(targetPath, { recursive: true });
+      continue;
+    }
+
+    if (localHeaderOff + 30 > zipBuf.length || zipBuf.readUInt32LE(localHeaderOff) !== 0x04034b50) {
+      throw new Error('Malformed ZIP local file header');
+    }
+    const localNameLen = zipBuf.readUInt16LE(localHeaderOff + 26);
+    const localExtraLen = zipBuf.readUInt16LE(localHeaderOff + 28);
+    const dataStart = localHeaderOff + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > zipBuf.length) throw new Error('Truncated ZIP entry data');
+
+    const compSlice = zipBuf.subarray(dataStart, dataEnd);
+    let outData: Buffer;
+    if (method === 0) {
+      outData = compSlice;
+    } else if (method === 8) {
+      outData = zlib.inflateRawSync(compSlice, { maxOutputLength: MAX_TOTAL_BYTES });
+    } else {
+      throw new Error(`Unsupported ZIP compression method ${method}`);
+    }
+
+    totalWritten += outData.length;
+    if (totalWritten > MAX_TOTAL_BYTES || (uncompSize > 0 && outData.length > MAX_TOTAL_BYTES)) {
+      throw new Error('Extension archive exceeds maximum unpacked size');
+    }
+
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, outData);
+  }
+}
 
 /**
  * Chrome extensions on Linux Chromium (Extensions.swift + Crx.swift port).
@@ -15,7 +98,7 @@ const execFileAsync = promisify(execFile);
  * and verifies CRX3 downloads from Chrome Web Store by SHA-256 public key -> 32-char [a-p] ID.
  */
 export class ExtensionsManager {
-  static readonly CHROME_VERSION = '136.0.0.0';
+  static readonly CHROME_VERSION = process.versions.chrome || '134.0.0.0';
   private installed: InstalledExtension[] = [];
   private loadedBySession = new WeakMap<Session, Map<string, string>>(); // extId -> chromium runtime id
 
@@ -182,19 +265,13 @@ export class ExtensionsManager {
     const extRoot = this.store.subdir('extensions');
     const targetDir = path.join(extRoot, id);
     const stagingDir = path.join(extRoot, `.staging-${id}-${Date.now()}`);
-    const zipPath = path.join(extRoot, `.tmp-${id}-${Date.now()}.zip`);
     fs.mkdirSync(stagingDir, { recursive: true });
-    fs.writeFileSync(zipPath, zip);
 
     try {
-      await execFileAsync('python3', [
-        '-c',
-        'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])',
-        zipPath,
-        stagingDir,
-      ]);
-    } finally {
-      if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+      extractZipSafe(zip, stagingDir);
+    } catch (err) {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      throw err;
     }
 
     const manifestPath = path.join(stagingDir, 'manifest.json');
@@ -303,7 +380,8 @@ export class ExtensionsManager {
   async remove(id: string, sessions: Session[]): Promise<void> {
     await this.setEnabled(id, false, sessions);
     const target = this.installed.find((e) => e.id === id);
-    if (target?.fromStore && target.path.startsWith(this.store.subdir('extensions'))) {
+    const resolvedRoot = path.resolve(this.store.subdir('extensions'));
+    if (target?.fromStore && path.resolve(target.path).startsWith(`${resolvedRoot}${path.sep}`)) {
       fs.rmSync(target.path, { recursive: true, force: true });
     }
     this.installed = this.installed.filter((e) => e.id !== id);
@@ -322,11 +400,23 @@ export class ExtensionsManager {
     if (!icons) return null;
     const picked = icons['48'] || icons['32'] || icons['128'] || icons['16'] || Object.values(icons)[0];
     if (!picked) return null;
-    const full = path.join(dir, picked);
+    const resolvedDir = path.resolve(dir);
+    const full = path.resolve(resolvedDir, picked);
+    if (!full.startsWith(`${resolvedDir}${path.sep}`)) return null;
     if (!fs.existsSync(full)) return null;
     try {
-      const ext = path.extname(full).toLowerCase() === '.svg' ? 'image/svg+xml' : 'image/png';
-      return `data:${ext};base64,${fs.readFileSync(full).toString('base64')}`;
+      const lowerExt = path.extname(full).toLowerCase();
+      const mime =
+        lowerExt === '.svg'
+          ? 'image/svg+xml'
+          : lowerExt === '.jpg' || lowerExt === '.jpeg'
+            ? 'image/jpeg'
+            : lowerExt === '.webp'
+              ? 'image/webp'
+              : lowerExt === '.ico'
+                ? 'image/x-icon'
+                : 'image/png';
+      return `data:${mime};base64,${fs.readFileSync(full).toString('base64')}`;
     } catch {
       return null;
     }
