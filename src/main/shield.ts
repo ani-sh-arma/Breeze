@@ -187,6 +187,30 @@ export class Shield {
     }
   }
 
+  static stripTrackingParamsForCopy(rawUrl: string): { url: string; cleaned: boolean } {
+    try {
+      const u = new URL(rawUrl);
+      let removed = false;
+      for (const k of Array.from(u.searchParams.keys())) {
+        const lower = k.toLowerCase();
+        if (
+          Shield.CLICK_TRACKING_PARAMS.has(lower) ||
+          lower.startsWith('utm_') ||
+          lower.startsWith('mc_') ||
+          lower.startsWith('_hs') ||
+          lower === 'ref' ||
+          lower === 'si'
+        ) {
+          u.searchParams.delete(k);
+          removed = true;
+        }
+      }
+      return { url: u.toString(), cleaned: removed };
+    } catch {
+      return { url: rawUrl, cleaned: false };
+    }
+  }
+
   shouldBlockRequest(requestUrl: string, firstPartyUrl: string | undefined): boolean {
     if (!this.enabled) return false;
     let req: URL;

@@ -402,7 +402,7 @@ function renderTabVisual(
   const letter = (t.name || t.title || t.url || 'B').replace(/^https?:\/\//, '').charAt(0).toUpperCase() || 'B';
   const icon =
     t.favicon && s.prefs.glyph === 'icons'
-      ? `<img class="tab-fav" src="${esc(t.favicon)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span class="tab-monogram" style="display:none">${esc(letter)}</span>`
+      ? `<img class="tab-fav" src="${esc(t.favicon)}" alt="" /><span class="tab-monogram" style="display:none">${esc(letter)}</span>`
       : `<span class="tab-monogram">${esc(letter)}</span>`;
   const rawTitle = t.name || t.title || 'New Tab';
   const text = s.prefs.showAddressOnActiveTab && t.id === s.activeTabId && t.url !== 'about:blank'
@@ -484,7 +484,7 @@ function renderSidebarContent(s: BrowserStatePayload, cur: TabSnapshot | null, i
       <div class="zen-tile ${kind === 'essential' ? 'essential' : 'pin'} ${t.id === s.activeTabId ? 'active' : ''} ${t.sleeping ? 'sleeping' : ''}" data-tab-id="${esc(t.id)}" data-list-kind="${kind}" title="${esc(t.name || t.title || t.url)}">
         ${
           t.favicon && s.prefs.glyph === 'icons'
-            ? `<img class="zen-tile-fav" src="${esc(t.favicon)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span class="zen-tile-letter" style="display:none">${esc(letter)}</span>`
+            ? `<img class="zen-tile-fav" src="${esc(t.favicon)}" alt="" /><span class="zen-tile-letter" style="display:none">${esc(letter)}</span>`
             : `<span class="zen-tile-letter">${esc(letter)}</span>`
         }
       </div>
@@ -3150,6 +3150,22 @@ if (APP_MODE === 'overlay') {
     if (state) renderOverlays(state);
   });
 }
+
+document.addEventListener(
+  'error',
+  (ev) => {
+    const img = ev.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    if (img.classList.contains('tab-fav') || img.classList.contains('zen-tile-fav')) {
+      img.style.display = 'none';
+      const fallback = img.nextElementSibling;
+      if (fallback instanceof HTMLElement) {
+        fallback.style.display = 'inline-flex';
+      }
+    }
+  },
+  true
+);
 
 void Promise.all([window.searchUI.getState(), window.searchUI.getShortcuts(), window.searchUI.getThemes()]).then(
   ([s, cmds, themes]) => {

@@ -30,13 +30,18 @@ const ytHosts = new Set([
   'www.youtube-nocookie.com',
 ]);
 
-// Run document-start Shield cosmetic CSS + YouTube ad scrubber across all frames
+// Run document-start Shield cosmetic CSS, W3C Global Privacy Control, & YouTube ad scrubber across all frames
+let sendGpcEnabled = true;
 try {
   const shouldProtect = ipcRenderer.sendSync('shield:shouldProtectPage', location.href) as {
     enabled: boolean;
+    sendGpc?: boolean;
     youtubeScript: string;
     cosmeticCss?: string;
   };
+  if (typeof shouldProtect?.sendGpc === 'boolean') {
+    sendGpcEnabled = shouldProtect.sendGpc;
+  }
   if (shouldProtect?.enabled) {
     if (shouldProtect.cosmeticCss) {
       void webFrame.insertCSS(shouldProtect.cosmeticCss);
@@ -45,6 +50,26 @@ try {
       void webFrame.executeJavaScript(shouldProtect.youtubeScript, true).catch(() => {});
     }
   }
+} catch {
+  // ignore
+}
+
+// W3C Global Privacy Control (https://w3c.github.io/gpc/) DOM signal
+try {
+  void webFrame
+    .executeJavaScript(
+      `(function(gpc){
+        try {
+          Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', {
+            get: function(){ return gpc; },
+            configurable: true,
+            enumerable: true
+          });
+        } catch (e) {}
+      })(${JSON.stringify(sendGpcEnabled)});`,
+      true
+    )
+    .catch(() => {});
 } catch {
   // ignore
 }

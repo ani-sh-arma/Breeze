@@ -146,12 +146,12 @@ export function validateWebAuthnRpId(
   }
 
   const cleanHost = host.replace(/^\[|\]$/g, '');
+  const isIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(cleanHost) || cleanHost.includes(':');
   const rpId = (requestedRpId ?? cleanHost).trim().toLowerCase();
-  if (!rpId || rpId.includes('/') || rpId.includes(':')) {
+  if (!rpId || rpId.includes('/') || (!isIp && rpId.includes(':')) || rpId.startsWith('.') || rpId.endsWith('.') || rpId.includes('..')) {
     throw new Error('SecurityError: Invalid Relying Party ID');
   }
 
-  const isIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(cleanHost) || cleanHost.includes(':');
   if (isIp) {
     if (rpId !== cleanHost) {
       throw new Error('SecurityError: RP ID must match IP host');
@@ -312,6 +312,9 @@ export class PasskeyVault {
 
     const cosePublicKey = cborEncode(coseMap);
     const challenge = Buffer.from(input.challengeB64, 'base64');
+    if (challenge.length === 0) {
+      throw new Error('TypeError: WebAuthn challenge must not be empty');
+    }
     const clientDataJSON = Buffer.from(
       JSON.stringify({
         type: 'webauthn.create',
@@ -416,6 +419,9 @@ export class PasskeyVault {
     }
 
     const challenge = Buffer.from(input.challengeB64, 'base64');
+    if (challenge.length === 0) {
+      throw new Error('TypeError: WebAuthn challenge must not be empty');
+    }
     const clientDataJSON = Buffer.from(
       JSON.stringify({
         type: 'webauthn.get',

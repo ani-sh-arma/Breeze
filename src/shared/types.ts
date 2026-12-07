@@ -388,6 +388,7 @@ export interface BrowserStatePayload {
   extensions: InstalledExtension[];
   curtainByHost: Record<string, Veil[]>;
   shieldPausedHosts: string[];
+  permissionsByOrigin: Record<string, Record<string, 'allow' | 'deny'>>;
   duskSites: Record<string, boolean>;
   vaultLogins: KeptLogin[];
   passkeys: PasskeySummary[];

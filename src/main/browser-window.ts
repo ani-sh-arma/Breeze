@@ -42,7 +42,9 @@ import {
   editableAddress,
   internalPageTitle,
   internalPageUrl,
+  isAllowedWebNavigationUrl,
   isExternalAppScheme,
+  isLocalOrLanHost,
   matchExactCommand,
   parseInternalPage,
   prettyHost,
@@ -63,6 +65,7 @@ import { logger } from './logger';
 import { TabNavigationStack } from './nav-stack';
 import { PasskeyVault, validateWebAuthnRpId } from './passkeys';
 import { perfTracker } from './perf';
+import { PermissionDecision, PermissionsManager } from './permissions';
 import { PrefsStore } from './prefs';
 import { toggleReaderScript } from './reader';
 import { SessionEntry, SessionStore } from './session';
@@ -97,6 +100,7 @@ export interface SharedServices {
   dusk: Dusk;
   vault: Vault;
   passkeys: PasskeyVault;
+  permissions: PermissionsManager;
   spaces: SpacesAndProfiles;
   sessionStore: SessionStore;
   extensions: ExtensionsManager;
@@ -243,6 +247,22 @@ export class SearchWindow {
     this.win.contentView.addChildView(this.overlayView);
 
     const rendererHtml = path.join(__dirname, '..', 'renderer', 'index.html');
+    const lockChromeWebContents = (wc: Electron.WebContents) => {
+      wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+      wc.on('will-navigate', (event, targetUrl) => {
+        try {
+          const parsed = new URL(targetUrl);
+          if (parsed.protocol === 'file:' && path.resolve(decodeURIComponent(parsed.pathname)) === path.resolve(rendererHtml)) {
+            return;
+          }
+        } catch {
+          // block malformed URL
+        }
+        event.preventDefault();
+      });
+    };
+    lockChromeWebContents(this.win.webContents);
+    lockChromeWebContents(this.overlayView.webContents);
     void this.win.loadFile(rendererHtml, { query: { mode: 'chrome' } });
     void this.overlayView.webContents.loadFile(rendererHtml, { query: { mode: 'overlay' } });
 
@@ -964,23 +984,41 @@ export class SearchWindow {
     ses.setUserAgent(cleanUserAgent(ses.getUserAgent()));
     if (!SearchWindow.configuredSessions.has(ses)) {
       SearchWindow.configuredSessions.add(ses);
-      ses.setPermissionRequestHandler((_wc, permission, callback) => {
-        if (permission === 'notifications') {
-          callback(this.services.prefs.current.notificationsAsk);
-          return;
-        }
-        callback(true);
+      ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+        const originUrl = details?.requestingUrl || wc?.getURL() || '';
+        callback(
+          this.services.permissions.evaluate({
+            originUrl,
+            permission,
+            isShy,
+            notificationsAsk: this.services.prefs.current.notificationsAsk,
+          })
+        );
       });
-      ses.setPermissionCheckHandler((_wc, permission) => {
-        if (permission === 'notifications') {
-          return this.services.prefs.current.notificationsAsk;
-        }
-        return true;
+      ses.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
+        const originUrl = requestingOrigin || wc?.getURL() || '';
+        return this.services.permissions.evaluate({
+          originUrl,
+          permission,
+          isShy,
+          notificationsAsk: this.services.prefs.current.notificationsAsk,
+        });
       });
-      ses.setDevicePermissionHandler((details) => details.deviceType === 'hid' || details.deviceType === 'usb');
+      ses.setDevicePermissionHandler((details) =>
+        this.services.permissions.evaluateDevice({
+          originUrl: details.origin,
+          deviceType: details.deviceType,
+          isShy,
+        })
+      );
       ses.on('select-hid-device', (event, details, callback) => {
         event.preventDefault();
-        if (details.deviceList && details.deviceList.length > 0) {
+        const allowed = this.services.permissions.evaluateDevice({
+          originUrl: details.frame?.url || '',
+          deviceType: 'hid',
+          isShy,
+        });
+        if (allowed && details.deviceList && details.deviceList.length > 0) {
           callback(details.deviceList[0].deviceId);
         } else {
           callback();
@@ -988,7 +1026,12 @@ export class SearchWindow {
       });
       ses.on('select-usb-device', (event, details, callback) => {
         event.preventDefault();
-        if (details.deviceList && details.deviceList.length > 0) {
+        const allowed = this.services.permissions.evaluateDevice({
+          originUrl: details.frame?.url || '',
+          deviceType: 'usb',
+          isShy,
+        });
+        if (allowed && details.deviceList && details.deviceList.length > 0) {
           callback(details.deviceList[0].deviceId);
         } else {
           callback();
@@ -1068,6 +1111,21 @@ export class SearchWindow {
     shy: boolean,
     ownerTab?: ManagedTab
   ): Electron.WindowOpenHandlerResponse {
+    if (details.url && !isAllowedWebNavigationUrl(details.url)) {
+      const extUrl = isExternalAppScheme(details.url);
+      if (extUrl) {
+        if (extUrl.startsWith('mailto:')) {
+          const composed = this.webmailUrlForMailto(extUrl, this.services.prefs.current.webmail);
+          if (composed) {
+            this.openUrl(composed, { foreground: true, shy });
+            return { action: 'deny' };
+          }
+        }
+        void shell.openExternal(extUrl);
+      }
+      return { action: 'deny' };
+    }
+
     if (this.services.shield.enabled && details.url && details.url !== 'about:blank') {
       try {
         const h = new URL(details.url).hostname.toLowerCase();
@@ -1180,6 +1238,14 @@ export class SearchWindow {
         } else {
           event.preventDefault();
           void shell.openExternal(targetUrl);
+        }
+        return;
+      }
+      if (!isAllowedWebNavigationUrl(targetUrl)) {
+        event.preventDefault();
+        const extUrl = isExternalAppScheme(targetUrl);
+        if (extUrl) {
+          void shell.openExternal(extUrl);
         }
       }
     });
@@ -1331,9 +1397,7 @@ export class SearchWindow {
     if (this.services.prefs.current.httpsFirst && target.startsWith('http://')) {
       try {
         const u = new URL(target);
-        const h = u.hostname.toLowerCase();
-        const isLocal = h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.endsWith('.local');
-        if (!isLocal) {
+        if (!isLocalOrLanHost(u.hostname)) {
           const upgraded = `https://${target.slice('http://'.length)}`;
           try {
             await wc.loadURL(upgraded);
@@ -1723,7 +1787,7 @@ export class SearchWindow {
       })
       .filter((s): s is TabSplit => s !== null);
 
-    this.destroyTabView(tab);
+    this.destroyTabView(tab, true);
     this.tabs.splice(idx, 1);
     this.mruIds = this.mruIds.filter((x) => x !== id);
 
@@ -2340,6 +2404,12 @@ export class SearchWindow {
     return false;
   }
 
+  isChromeOrOverlayWebContents(webContentsId: number): boolean {
+    if (!this.win.isDestroyed() && this.win.webContents.id === webContentsId) return true;
+    if (!this.overlayView.webContents.isDestroyed() && this.overlayView.webContents.id === webContentsId) return true;
+    return false;
+  }
+
   private allActiveSessions(): Session[] {
     const out = new Set<Session>();
     if (this.isPrivate && this.privatePartition) {
@@ -2532,6 +2602,35 @@ export class SearchWindow {
     return img.toPNG();
   }
 
+  async evalInTab(tabId: string | undefined, code: string): Promise<unknown> {
+    const tab = tabId ? this.tabs.find((t) => t.snapshot.id === tabId) : this.activeTab;
+    if (!tab?.view || tab.view.webContents.isDestroyed()) return null;
+    return tab.view.webContents.executeJavaScript(code);
+  }
+
+  getLayoutBounds(): {
+    window: Electron.Rectangle;
+    overlay: Electron.Rectangle | null;
+    peek: Electron.Rectangle | null;
+    sidePanel: Electron.Rectangle | null;
+    tabs: Array<{ id: string; visible: boolean; bounds: Electron.Rectangle }>;
+  } {
+    const tabs = this.tabs
+      .filter((t) => Boolean(t.view))
+      .map((t) => ({
+        id: t.snapshot.id,
+        visible: t.view!.getVisible(),
+        bounds: t.view!.getBounds(),
+      }));
+    return {
+      window: this.win.getContentBounds(),
+      overlay: this.overlayActive ? this.overlayView.getBounds() : null,
+      peek: this.peekView ? this.peekView.getBounds() : null,
+      sidePanel: this.sidePanelView ? this.sidePanelView.getBounds() : null,
+      tabs,
+    };
+  }
+
   async readPageText(tabId?: string): Promise<string> {
     const tab = tabId ? this.tabs.find((t) => t.snapshot.id === tabId) : this.activeTab;
     if (!tab?.view) return '';
@@ -2633,19 +2732,7 @@ export class SearchWindow {
 
   /** Strip known tracking parameters from a URL when copying clean links. */
   private cleanTrackingUrl(rawUrl: string): { url: string; cleaned: boolean } {
-    try {
-      const u = new URL(rawUrl);
-      let removed = false;
-      for (const k of Array.from(u.searchParams.keys())) {
-        if (/^(utm_|fbclid|gclid|dclid|mc_|igshid|_hs|ref$)/i.test(k)) {
-          u.searchParams.delete(k);
-          removed = true;
-        }
-      }
-      return { url: u.toString(), cleaned: removed };
-    } catch {
-      return { url: rawUrl, cleaned: false };
-    }
+    return Shield.stripTrackingParamsForCopy(rawUrl);
   }
 
   private copyCleanLink(rawUrl: string): void {
@@ -2712,7 +2799,7 @@ export class SearchWindow {
           closedAt: Date.now(),
         });
       }
-      this.destroyTabView(tab);
+      this.destroyTabView(tab, true);
     }
     this.closedTabs = this.closedTabs.slice(0, 30);
 
@@ -3186,7 +3273,7 @@ export class SearchWindow {
     });
   }
 
-  private destroyTabView(tab: ManagedTab): void {
+  private destroyTabView(tab: ManagedTab, purgeShySession = false): void {
     if (!tab.view) return;
     try {
       this.win.contentView.removeChildView(tab.view);
@@ -3199,6 +3286,11 @@ export class SearchWindow {
       // ignore
     }
     tab.view = null;
+    if (purgeShySession && tab.snapshot.shy && !this.isPrivate) {
+      const ses = session.fromPartition(tab.partition);
+      void ses.clearStorageData().catch(() => {});
+      void ses.clearCache().catch(() => {});
+    }
   }
 
   private destroyAllViews(): void {
@@ -3250,6 +3342,7 @@ export class SearchWindow {
       extensions: this.services.extensions.list(),
       curtainByHost: this.services.curtain.snapshot(),
       shieldPausedHosts: this.services.shield.pausedHosts,
+      permissionsByOrigin: this.services.permissions.snapshot(),
       duskSites: this.services.dusk.snapshotSites(),
       vaultLogins: this.services.vault.all(),
       passkeys: this.services.passkeys.all(),
@@ -4082,6 +4175,29 @@ export class SearchWindow {
         this.activeTab?.view?.webContents.reload();
         this.pushState();
         return true;
+      }
+
+      case 'permission:set': {
+        const originUrl = String(payload.origin ?? this.activeTab?.snapshot.url ?? '');
+        const perm = String(payload.permission ?? '');
+        const rawDecision = payload.decision;
+        const decision: PermissionDecision | null =
+          rawDecision === 'allow' || rawDecision === 'deny' ? rawDecision : null;
+        if (originUrl && perm) {
+          this.services.permissions.setPermission(originUrl, perm, decision);
+          this.pushState();
+          return true;
+        }
+        return false;
+      }
+      case 'permission:clearOrigin': {
+        const originUrl = String(payload.origin ?? this.activeTab?.snapshot.url ?? '');
+        if (originUrl) {
+          this.services.permissions.clearOrigin(originUrl);
+          this.pushState();
+          return true;
+        }
+        return false;
       }
 
       case 'curtain:startPicker': this.startHideElementPicker(); return true;

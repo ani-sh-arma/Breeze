@@ -42,14 +42,34 @@ export class DownloadsStore {
     return Array.from(this.active.values()).map((v) => ({ ...v.info }));
   }
 
+  static sanitizeFilename(rawName: string): string {
+    // Strip path segments across both POSIX and Windows separators, NULs, and control chars.
+    const stripped = rawName
+      .replace(/\0/g, '')
+      .replace(/[\x01-\x1f\x7f]/g, '')
+      .split(/[/\\]/)
+      .pop()
+      ?.trim() ?? '';
+    const cleaned = stripped.replace(/^\.+/, '').trim();
+    if (!cleaned || cleaned === '.' || cleaned === '..') {
+      return 'download';
+    }
+    return cleaned.slice(0, 200);
+  }
+
   private uniqueTargetPath(dir: string, filename: string): string {
-    fs.mkdirSync(dir, { recursive: true });
-    const ext = path.extname(filename);
-    const stem = path.basename(filename, ext);
-    let candidate = path.join(dir, filename);
+    const resolvedDir = path.resolve(dir);
+    fs.mkdirSync(resolvedDir, { recursive: true });
+    const safeName = DownloadsStore.sanitizeFilename(filename);
+    const ext = path.extname(safeName);
+    const stem = path.basename(safeName, ext) || 'download';
+    let candidate = path.resolve(resolvedDir, safeName);
+    if (!candidate.startsWith(`${resolvedDir}${path.sep}`)) {
+      candidate = path.resolve(resolvedDir, 'download');
+    }
     let n = 2;
     while (fs.existsSync(candidate)) {
-      candidate = path.join(dir, `${stem} ${n}${ext}`);
+      candidate = path.resolve(resolvedDir, `${stem} ${n}${ext}`);
       n++;
     }
     return candidate;

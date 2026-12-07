@@ -4,6 +4,18 @@ import path from 'node:path';
 import { InternalPage, InternalPageKind } from '../shared/types';
 
 const OUR_SCHEMES = new Set(['http', 'https', 'file', 'about', 'data', 'breeze', 'search', 'chrome-extension']);
+const DANGEROUS_EXTERNAL_SCHEMES = new Set([
+  'javascript',
+  'vbscript',
+  'data',
+  'blob',
+  'file',
+  'about',
+  'breeze',
+  'search',
+  'chrome-extension',
+  'devtools',
+]);
 const LAN_SUFFIXES = ['local', 'lan', 'home', 'home.arpa', 'localdomain', 'internal'];
 const INTERNAL_KINDS = new Set<InternalPageKind>([
   'settings',
@@ -60,25 +72,51 @@ export function isPrivateIPv4(host: string): boolean {
   if (octets.some((n) => n < 0 || n > 255)) return false;
   return (
     octets[0] === 10 ||
+    octets[0] === 127 ||
+    (octets[0] === 169 && octets[1] === 254) ||
+    (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) ||
     (octets[0] === 192 && octets[1] === 168) ||
     (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
   );
 }
 
+export function isLocalOrLanHost(rawHost: string): boolean {
+  const clean = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!clean) return false;
+  return (
+    clean === 'localhost' ||
+    clean.endsWith('.localhost') ||
+    clean === '::1' ||
+    clean === '0.0.0.0' ||
+    lanName(clean) ||
+    isPrivateIPv4(clean)
+  );
+}
+
 export function looksLikeHost(host: string): boolean {
   if (!host) return false;
-  if (host === 'localhost') return true;
-  const parts = host.split('.');
+  const clean = host.toLowerCase();
+  if (clean === 'localhost' || clean.endsWith('.localhost')) return true;
+  if (clean.startsWith('[') && clean.endsWith(']')) {
+    try {
+      new URL(`http://${clean}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const parts = clean.split('.');
   if (parts.length === 4 && parts.every((p) => /^\d+$/.test(p) && Number(p) >= 0 && Number(p) <= 255)) {
     return true;
   }
   if (parts.length < 2) return false;
   for (const label of parts) {
     if (!label || label.startsWith('-') || label.endsWith('-')) return false;
-    if (!/^[a-zA-Z0-9-]+$/.test(label)) return false;
+    if (!/^[\p{L}\p{N}-]+$/u.test(label)) return false;
   }
   const tld = parts[parts.length - 1];
-  return tld.length >= 2 && /^[a-zA-Z]+$/.test(tld);
+  if (/^xn--[a-z0-9]{2,}$/i.test(tld)) return true;
+  return tld.length >= 2 && /^\p{L}+$/u.test(tld);
 }
 
 const SITE_SHORTCUTS: Record<string, { name: string; template: string; home?: string }> = {
@@ -270,20 +308,25 @@ export function resolveUrlInput(typed: string): string | null {
 
   const head = text.split(/[/?#]/, 1)[0];
   if (head.includes('@')) return null; // email address
-  if (head.startsWith('[::1]')) {
-    return `http://${text}`;
+  if (head.startsWith('[')) {
+    const bracketEnd = head.indexOf(']');
+    if (bracketEnd > 1) {
+      const ipv6Host = head.slice(0, bracketEnd + 1);
+      if (looksLikeHost(ipv6Host)) {
+        try {
+          return new URL(`http://${text}`).toString();
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
   }
 
   const host = head.split(':')[0].toLowerCase();
   if (!looksLikeHost(host)) return null;
 
-  const isLocal =
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    lanName(host) ||
-    host === '127.0.0.1' ||
-    host === '0.0.0.0' ||
-    isPrivateIPv4(host);
+  const isLocal = isLocalOrLanHost(host);
 
   const normalized = host === '0.0.0.0' ? text.replace(/^0\.0\.0\.0/, 'localhost') : text;
   try {
@@ -296,11 +339,29 @@ export function resolveUrlInput(typed: string): string | null {
 export function isExternalAppScheme(typed: string): string | null {
   const text = typed.trim();
   if (!text || /\s/.test(text)) return null;
-  const match = text.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
+  const match = text.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):(.*)$/);
   if (!match) return null;
   const scheme = match[1].toLowerCase();
-  if (OUR_SCHEMES.has(scheme) || ['javascript', 'blob'].includes(scheme)) return null;
-  return text;
+  const rest = match[2];
+  if (OUR_SCHEMES.has(scheme) || DANGEROUS_EXTERNAL_SCHEMES.has(scheme)) return null;
+  // Require either "scheme://..." or an opaque non-host:port URI (so "localhost:3000" isn't treated as scheme "localhost").
+  if (rest.startsWith('//')) return text;
+  if (/^\d+(?:[/?#]|$)/.test(rest)) return null; // host:port like localhost:3000
+  if (scheme === 'mailto' && /^[^@\s]+@[^@\s]+\.[^@\s]+/.test(rest)) return text;
+  if ((scheme === 'tel' || scheme === 'sms') && /^[+0-9][0-9().-]{2,}/.test(rest)) return text;
+  if (scheme === 'magnet' && rest.startsWith('?')) return text;
+  return null;
+}
+
+export function isAllowedWebNavigationUrl(rawUrl: string): boolean {
+  if (!rawUrl || rawUrl === 'about:blank') return true;
+  try {
+    const u = new URL(rawUrl);
+    const proto = u.protocol.toLowerCase();
+    return proto === 'http:' || proto === 'https:' || proto === 'about:' || proto === 'data:' || proto === 'blob:';
+  } catch {
+    return false;
+  }
 }
 
 export function editableAddress(rawUrl: string): string {
@@ -385,8 +446,7 @@ export function securityKind(rawUrl: string): 'https' | 'http' | 'local' | 'inte
   try {
     const u = new URL(rawUrl);
     const proto = u.protocol.toLowerCase();
-    const host = u.hostname.toLowerCase();
-    if (proto === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '::1' || lanName(host)) {
+    if (proto === 'file:' || isLocalOrLanHost(u.hostname)) {
       return 'local';
     }
     if (proto === 'https:') return 'https';
