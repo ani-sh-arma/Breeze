@@ -1,0 +1,536 @@
+/* Breeze Chrome Stylesheet — Zen-Grade Sleek Minimalism on Native Firefox 162+
+ *
+ * Inspired by Zen Browser's calm proportions & legacy Breeze's refined surfaces,
+ * while strictly obeying EVERY Anti-Zen WebRender rule (enforced by Layer 0 & Layer 2):
+ *  - ZERO backdrop-filter / OS translucency / Mica
+ *  - ZERO continuous 60fps chrome animations
+ *  - Compositor-only transitions (opacity, transform <= 120ms)
+ *  - ZERO border-radius / clip-path masks on #tabbrowser-tabpanels or <browser>
+ */
+
+:root[breeze-theme] {
+  font-family: "Inter", "Ubuntu Sans", system-ui, -apple-system, sans-serif;
+  background-color: var(--breeze-frame);
+  color: var(--breeze-ink);
+  --breeze-space-accent: transparent;
+  --breeze-space-pip: #737885;
+  --tab-border-radius: 9px;
+  --toolbarbutton-border-radius: 8px;
+  --urlbar-icon-border-radius: 7px;
+}
+
+/* ============================================================================
+ * 1. SLEEK FRAMELESS TOP TOOLBAR & PILL ADDRESS BAR
+ * ============================================================================ */
+
+:root[breeze-theme] #navigator-toolbox {
+  background-color: var(--breeze-frame) !important;
+  color: var(--breeze-ink) !important;
+  border-bottom: 1px solid var(--breeze-hairline) !important;
+}
+
+:root[breeze-theme] #nav-bar {
+  min-height: 40px !important;
+  padding-inline: 8px !important;
+  background-color: var(--breeze-frame) !important;
+  color: var(--breeze-ink) !important;
+  border-color: var(--breeze-hairline) !important;
+  box-shadow: none !important;
+}
+
+:root[breeze-theme] #TabsToolbar,
+:root[breeze-theme] #PersonalToolbar {
+  background-color: var(--breeze-frame) !important;
+  color: var(--breeze-ink) !important;
+  border-color: var(--breeze-hairline) !important;
+  box-shadow: none !important;
+}
+
+/* Clean centered-feel pill URL bar matching legacy Breeze .zen-url-bar */
+:root[breeze-theme] #urlbar-container {
+  padding-block: 3px !important;
+}
+
+:root[breeze-theme] #urlbar {
+  color: var(--breeze-ink) !important;
+  font-size: 12.5px !important;
+}
+
+:root[breeze-theme] #urlbar .urlbar-background {
+  background-color: var(--breeze-url-bg) !important;
+  border: 1px solid var(--breeze-card-border) !important;
+  border-radius: 9px !important;
+  box-shadow: none !important;
+}
+
+:root[breeze-theme] #urlbar:hover:not([focused="true"]) .urlbar-background {
+  background-color: var(--breeze-tile) !important;
+  border-color: var(--breeze-faint) !important;
+}
+
+:root[breeze-theme] #urlbar[focused="true"] .urlbar-background,
+:root[breeze-theme] #urlbar[open] .urlbar-background {
+  background-color: var(--breeze-ground) !important;
+  border-color: var(--breeze-accent) !important;
+  outline: 2px solid var(--breeze-accent-soft) !important;
+  outline-offset: -1px;
+}
+
+:root[breeze-theme] #urlbar-input,
+:root[breeze-theme] .urlbar-input-box {
+  color: var(--breeze-ink) !important;
+  font-weight: 450;
+}
+
+:root[breeze-theme] #urlbar-input::placeholder {
+  color: var(--breeze-muted) !important;
+}
+
+:root[breeze-theme] .urlbarView {
+  background-color: var(--breeze-card-bg) !important;
+  color: var(--breeze-ink) !important;
+  border-top: 1px solid var(--breeze-hairline) !important;
+  border-bottom-left-radius: 10px !important;
+  border-bottom-right-radius: 10px !important;
+}
+
+:root[breeze-theme] .urlbarView-row {
+  border-radius: 7px !important;
+  margin-inline: 6px !important;
+}
+
+:root[breeze-theme] .urlbarView-row[selected] {
+  background-color: var(--breeze-accent-soft) !important;
+  color: var(--breeze-ink) !important;
+}
+
+/* Breeze Shield toolbar pill inside URL bar page actions */
+:root[breeze-theme] #breeze-shield-indicator {
+  appearance: none;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--breeze-safe);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  padding: 0;
+  margin-inline: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 100ms ease;
+}
+
+:root[breeze-theme] #breeze-shield-indicator:hover {
+  background-color: var(--breeze-hover);
+}
+
+:root[breeze-theme] #breeze-shield-indicator[data-shield-state="paused"] {
+  color: var(--breeze-unsafe);
+  opacity: 0.85;
+}
+
+:root[breeze-theme] #breeze-shield-indicator[data-shield-state="internal"] {
+  color: var(--breeze-muted);
+  opacity: 0.7;
+}
+
+/* Crisp toolbar icon buttons */
+:root[breeze-theme] .toolbarbutton-1 {
+  color: var(--breeze-muted) !important;
+  fill: var(--breeze-muted) !important;
+}
+
+:root[breeze-theme] .toolbarbutton-1:hover,
+:root[breeze-theme] .toolbarbutton-1[open="true"] {
+  color: var(--breeze-ink) !important;
+  fill: var(--breeze-ink) !important;
+}
+
+:root[breeze-theme] .toolbarbutton-1 > .toolbarbutton-icon,
+:root[breeze-theme] .toolbarbutton-1 > .toolbarbutton-badge-stack {
+  border-radius: 8px !important;
+}
+
+:root[breeze-theme] .toolbarbutton-1:hover > .toolbarbutton-icon,
+:root[breeze-theme] .toolbarbutton-1:hover > .toolbarbutton-badge-stack {
+  background-color: var(--breeze-hover) !important;
+}
+
+/* ============================================================================
+ * 2. SLEEK ZEN-GRADE VERTICAL SIDEBAR & REFINED TAB CARDS
+ * ============================================================================ */
+
+:root[breeze-theme] #sidebar-container {
+  background-color: var(--breeze-sidebar-bg) !important;
+  color: var(--breeze-ink) !important;
+  border-inline-start: 2px solid var(--breeze-space-accent) !important;
+  border-inline-end: 1px solid var(--breeze-hairline) !important;
+  display: flex;
+  flex-direction: column;
+}
+
+:root[breeze-theme] sidebar-main,
+:root[breeze-theme] #vertical-tabs,
+:root[breeze-theme] #sidebar-box {
+  background-color: var(--breeze-sidebar-bg) !important;
+  color: var(--breeze-ink) !important;
+  border-inline-end: none !important;
+}
+
+:root[breeze-theme] #sidebar-container > sidebar-main {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+}
+
+/* Refined vertical & horizontal tab cards matching legacy Breeze .tab-row */
+:root[breeze-theme] .tabbrowser-tab {
+  color: var(--breeze-muted) !important;
+  padding-inline: 6px !important;
+  padding-block: 1.5px !important;
+}
+
+:root[breeze-theme] .tabbrowser-tab[selected="true"],
+:root[breeze-theme] .tabbrowser-tab[visuallyselected="true"] {
+  color: var(--breeze-ink) !important;
+  font-weight: 500;
+}
+
+:root[breeze-theme] .tabbrowser-tab .tab-background {
+  border-radius: 9px !important;
+  box-shadow: none !important;
+  border: 1px solid transparent !important;
+  transition: opacity 110ms ease;
+}
+
+:root[breeze-theme] .tabbrowser-tab:hover:not([selected="true"]) .tab-background {
+  background-color: var(--breeze-hover) !important;
+}
+
+:root[breeze-theme] .tabbrowser-tab[selected="true"] .tab-background,
+:root[breeze-theme] .tabbrowser-tab[visuallyselected="true"] .tab-background {
+  background-color: var(--breeze-tab-active-bg) !important;
+  border-color: var(--breeze-card-border) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14) !important;
+}
+
+/* Pinned / Essential tabs — clean Zen tile elevation */
+:root[breeze-theme] .tabbrowser-tab[pinned="true"] .tab-background {
+  border-radius: 10px !important;
+  background-color: var(--breeze-card-bg) !important;
+  border: 1px solid var(--breeze-card-border) !important;
+}
+
+:root[breeze-theme] .tabbrowser-tab[pinned="true"][selected="true"] .tab-background {
+  background-color: var(--breeze-tab-active-bg) !important;
+  border-color: var(--breeze-accent) !important;
+}
+
+/* Sleeping / discarded tabs subtly dimmed for instant RAM-savings clarity */
+:root[breeze-theme][breeze-dim-sleeping="true"] .tabbrowser-tab[pending="true"],
+:root[breeze-theme][breeze-dim-sleeping="true"] .tabbrowser-tab[breeze-sleeping="true"],
+:root[breeze-theme]:not([breeze-dim-sleeping="false"]) .tabbrowser-tab[pending="true"] {
+  opacity: 0.48 !important;
+}
+
+:root[breeze-theme] .tabbrowser-tab[breeze-keep-awake="true"] .tab-label-container::after {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  margin-inline-start: 6px;
+  background-color: var(--breeze-safe);
+  vertical-align: middle;
+}
+
+/* Kill Firefox's idle infinite pulse animation on inactive tab sharing icons */
+:root[breeze-theme] .tab-sharing-icon-overlay:not([sharing]) {
+  animation: none !important;
+}
+
+/* ============================================================================
+ * 3. ZEN-STYLE BREEZE SPACE HEADER & BOTTOM SPACE DOCK
+ * ============================================================================ */
+
+:root[breeze-theme] #breeze-space-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 6px 12px 4px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--breeze-hairline);
+  background-color: var(--breeze-sidebar-bg);
+  color: var(--breeze-ink);
+  box-sizing: border-box;
+}
+
+:root[breeze-theme] .breeze-space-header-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+:root[breeze-theme] .breeze-space-header-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--breeze-muted);
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] .breeze-space-header-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--breeze-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[breeze-theme] .breeze-space-header-pip {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] .breeze-space-tab-count {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--breeze-muted);
+  background-color: var(--breeze-wash);
+  border-radius: 999px;
+  padding: 1px 7px;
+  line-height: 16px;
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] #breeze-space-dock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 44px;
+  padding: 7px 10px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--breeze-hairline);
+  background-color: var(--breeze-sidebar-bg);
+  box-sizing: border-box;
+}
+
+:root[breeze-theme] .breeze-space-dot {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--breeze-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+
+:root[breeze-theme] .breeze-space-dot:hover {
+  background-color: var(--breeze-hover);
+  color: var(--breeze-ink);
+}
+
+:root[breeze-theme] .breeze-space-dot.active {
+  background-color: var(--breeze-tab-active-bg);
+  border-color: var(--breeze-card-border);
+  color: var(--breeze-ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+}
+
+:root[breeze-theme] .breeze-space-dot-pip {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+:root[breeze-theme] .breeze-space-svg {
+  display: block;
+  pointer-events: none;
+}
+
+/* ============================================================================
+ * 4. SOLID-SURFACE FLOATING UNVEIL CARD (CURTAIN — ZERO BLUR)
+ * ============================================================================ */
+
+:root[breeze-theme] .breeze-floating-card {
+  position: fixed;
+  top: 50px;
+  right: 16px;
+  width: 320px;
+  max-height: 420px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--breeze-card-bg);
+  color: var(--breeze-ink);
+  border: 1px solid var(--breeze-card-border);
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+:root[breeze-theme] .breeze-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--breeze-hairline);
+  background-color: var(--breeze-sidebar-bg);
+}
+
+:root[breeze-theme] .breeze-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--breeze-ink);
+}
+
+:root[breeze-theme] .breeze-card-close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--breeze-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+:root[breeze-theme] .breeze-card-close:hover {
+  background-color: var(--breeze-hover);
+  color: var(--breeze-ink);
+}
+
+:root[breeze-theme] .breeze-card-list {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+}
+
+:root[breeze-theme] .breeze-card-empty {
+  padding: 12px 6px;
+  font-size: 12px;
+  color: var(--breeze-muted);
+  text-align: center;
+}
+
+:root[breeze-theme] .breeze-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background-color: var(--breeze-tile);
+  border: 1px solid var(--breeze-hairline);
+}
+
+:root[breeze-theme] .breeze-card-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+:root[breeze-theme] .breeze-card-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--breeze-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[breeze-theme] .breeze-card-sub {
+  font-size: 11px;
+  color: var(--breeze-muted);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[breeze-theme] .breeze-card-action,
+:root[breeze-theme] .breeze-card-danger {
+  appearance: none;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] .breeze-card-action {
+  background-color: var(--breeze-tab-active-bg);
+  border: 1px solid var(--breeze-card-border);
+  color: var(--breeze-ink);
+}
+
+:root[breeze-theme] .breeze-card-danger {
+  background-color: transparent;
+  border: 1px solid var(--breeze-danger);
+  color: var(--breeze-danger);
+  width: 100%;
+}
+
+:root[breeze-theme] .breeze-card-foot {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--breeze-hairline);
+}
+
+/* ============================================================================
+ * 5. STAGE & REDUCED MOTION
+ * ============================================================================ */
+
+/* Stage background (strictly NO border-radius or clip-path on live viewport!) */
+:root[breeze-theme] #tabbrowser-tabbox,
+:root[breeze-theme] #tabbrowser-tabpanels {
+  background-color: var(--breeze-ground) !important;
+}
+
+/* Clean crisp panels / popovers */
+:root[breeze-theme] panel[type="arrow"] {
+  --panel-background: var(--breeze-card-bg);
+  --panel-color: var(--breeze-ink);
+  --panel-border-color: var(--breeze-card-border);
+  --panel-border-radius: 10px;
+}
+
+/* Reduced motion / explicit animation kill switch */
+:root[breeze-reduce-animations="true"] *,
+:root[breeze-reduce-animations="true"] *::before,
+:root[breeze-reduce-animations="true"] *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root *,
+  :root *::before,
+  :root *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

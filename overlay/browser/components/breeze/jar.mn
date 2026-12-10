@@ -1,0 +1,7 @@
+browser.jar:
+% content breeze %content/breeze/
+  content/breeze/breeze-chrome.css (content/breeze/breeze-chrome.css)
+  content/breeze/breeze-content.css (content/breeze/breeze-content.css)
+  content/breeze/breeze-preferences.xhtml (content/breeze/breeze-preferences.xhtml)
+  content/breeze/breeze-preferences.css (content/breeze/breeze-preferences.css)
+  content/breeze/breeze-preferences.js (content/breeze/breeze-preferences.js)

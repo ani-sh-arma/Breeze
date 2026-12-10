@@ -1,0 +1,20 @@
+# Breeze Browser Component Definition
+JAR_MANIFESTS += ["jar.mn"]
+
+EXTRA_JS_MODULES.breeze += [
+    "BreezeCurtainChild.sys.mjs",
+    "BreezeCurtainParent.sys.mjs",
+    "BreezeDuskChild.sys.mjs",
+    "BreezeDuskParent.sys.mjs",
+    "BreezeInit.sys.mjs",
+    "BreezeLayout.sys.mjs",
+    "BreezePrefs.sys.mjs",
+    "BreezeShield.sys.mjs",
+    "BreezeShortcuts.sys.mjs",
+    "BreezeSpaces.sys.mjs",
+    "BreezeTabSleep.sys.mjs",
+    "BreezeThemes.sys.mjs",
+]
+
+XPCSHELL_TESTS_MANIFESTS += ["test/unit/xpcshell.toml"]
+BROWSER_CHROME_MANIFESTS += ["test/browser/browser.toml"]
