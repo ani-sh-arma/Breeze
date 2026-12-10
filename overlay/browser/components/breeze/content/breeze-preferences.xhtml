@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" breeze-theme="github" breeze-look="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src chrome: resource:; object-src 'none'; script-src chrome: resource:; style-src chrome: resource:; img-src chrome: resource: data:;"
+    />
+    <title>Breeze Settings</title>
+    <link rel="stylesheet" href="breeze-preferences.css" />
+    <script type="module" src="breeze-preferences.js"></script>
+  </head>
+  <body>
+    <div id="breeze-settings-shell" class="settings-shell">
+      <aside class="settings-rail" aria-label="Settings Categories">
+        <div class="rail-brand">
+          <div class="rail-brand-mark" aria-hidden="true">B</div>
+          <div class="rail-brand-copy">
+            <h1 class="rail-brand-title">Breeze</h1>
+            <span class="rail-brand-sub">Native Gecko Settings</span>
+          </div>
+        </div>
+        <nav id="settings-nav" class="rail-nav"></nav>
+        <div class="rail-footer">
+          <button id="open-native-prefs-btn" type="button" class="btn-subtle btn-full">
+            Firefox Settings…
+          </button>
+        </div>
+      </aside>
+
+      <main id="settings-main" class="settings-main" tabindex="-1">
+        <header class="settings-header">
+          <div>
+            <h2 id="section-title" class="section-title">Appearance &amp; Layout</h2>
+            <p id="section-subtitle" class="section-subtitle">
+              Solid-surface palettes, crisp geometry, and zero-blur WebRender chrome.
+            </p>
+          </div>
+          <div id="settings-status-pill" class="status-pill" aria-live="polite">Saved</div>
+        </header>
+
+        <div id="settings-sections" class="settings-sections">
+          <!-- Populated cleanly via safe DOM APIs in breeze-preferences.js -->
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

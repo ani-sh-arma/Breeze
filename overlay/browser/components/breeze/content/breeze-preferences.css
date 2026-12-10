@@ -1,0 +1,598 @@
+/* Breeze Native Settings Stylesheet — Zen-Grade Sleek Minimalism
+ * Strictly Anti-Zen compliant:
+ *  - ZERO backdrop-filter / blur / translucency
+ *  - ZERO infinite animations
+ *  - Compositor-only transitions (opacity, transform <= 120ms)
+ */
+
+:root {
+  color-scheme: dark;
+  font-family: "Inter", "Ubuntu Sans", system-ui, -apple-system, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.5;
+  --breeze-ground: #0d1117;
+  --breeze-ink: #e6edf3;
+  --breeze-muted: #8b949e;
+  --breeze-faint: #30363d;
+  --breeze-hairline: #21262d;
+  --breeze-wash: rgba(177, 186, 196, 0.12);
+  --breeze-hover: rgba(177, 186, 196, 0.08);
+  --breeze-tile: #161b22;
+  --breeze-frame: #010409;
+  --breeze-sidebar-bg: #090d13;
+  --breeze-url-bg: #161b22;
+  --breeze-card-bg: #161b22;
+  --breeze-card-border: #30363d;
+  --breeze-tab-active-bg: #21262d;
+  --breeze-accent: #2f81f7;
+  --breeze-accent-soft: rgba(47, 129, 247, 0.18);
+  --breeze-safe: #3fb950;
+  --breeze-unsafe: #d29922;
+  --breeze-danger: #f85149;
+}
+
+:root[breeze-look="light"] {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background-color: var(--breeze-ground);
+  color: var(--breeze-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+.settings-shell {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  min-height: 100vh;
+  background-color: var(--breeze-ground);
+}
+
+/* ==========================================================================
+ * Left Navigation Rail
+ * ========================================================================== */
+
+.settings-rail {
+  background-color: var(--breeze-sidebar-bg);
+  border-inline-end: 1px solid var(--breeze-hairline);
+  padding: 20px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+.rail-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 6px 10px;
+  border-bottom: 1px solid var(--breeze-hairline);
+}
+
+.rail-brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background-color: var(--breeze-accent-soft);
+  border: 1px solid var(--breeze-accent);
+  color: var(--breeze-accent);
+  font-weight: 700;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rail-brand-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rail-brand-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--breeze-ink);
+  line-height: 1.2;
+}
+
+.rail-brand-sub {
+  font-size: 11px;
+  color: var(--breeze-muted);
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+}
+
+.rail-item {
+  appearance: none;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--breeze-muted);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+  transition: opacity 110ms ease;
+}
+
+.rail-item:hover {
+  background-color: var(--breeze-hover);
+  color: var(--breeze-ink);
+}
+
+.rail-item.active {
+  background-color: var(--breeze-tab-active-bg);
+  border-color: var(--breeze-card-border);
+  color: var(--breeze-ink);
+  font-weight: 600;
+}
+
+.rail-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rail-footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--breeze-hairline);
+}
+
+/* ==========================================================================
+ * Main Content Stage
+ * ========================================================================== */
+
+.settings-main {
+  padding: 28px 40px 56px;
+  max-width: 920px;
+  width: 100%;
+  outline: none;
+}
+
+.settings-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 18px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--breeze-hairline);
+}
+
+.section-title {
+  margin: 0 0 4px;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--breeze-ink);
+}
+
+.section-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--breeze-muted);
+}
+
+.status-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: var(--breeze-tile);
+  border: 1px solid var(--breeze-card-border);
+  color: var(--breeze-safe);
+  opacity: 0;
+  transition: opacity 120ms ease;
+  flex-shrink: 0;
+}
+
+.status-pill.visible {
+  opacity: 1;
+}
+
+.settings-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.settings-section[hidden] {
+  display: none;
+}
+
+.settings-card {
+  background-color: var(--breeze-card-bg);
+  border: 1px solid var(--breeze-card-border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card-heading {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--breeze-muted);
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 6px;
+}
+
+.setting-row + .setting-row {
+  border-top: 1px solid var(--breeze-hairline);
+  padding-top: 12px;
+}
+
+.setting-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setting-label {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--breeze-ink);
+}
+
+.setting-desc {
+  font-size: 12px;
+  color: var(--breeze-muted);
+}
+
+/* ==========================================================================
+ * Theme Swatch Grid
+ * ========================================================================== */
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.theme-card {
+  appearance: none;
+  background-color: var(--breeze-tile);
+  border: 1.5px solid var(--breeze-card-border);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  text-align: start;
+  color: var(--breeze-ink);
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+
+.theme-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--breeze-faint);
+}
+
+.theme-card.active {
+  border-color: var(--breeze-accent);
+  background-color: var(--breeze-accent-soft);
+}
+
+.theme-preview {
+  height: 44px;
+  border-radius: 7px;
+  border: 1px solid rgba(128, 128, 128, 0.22);
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  overflow: hidden;
+}
+
+.theme-preview-rail {
+  height: 100%;
+}
+
+.theme-preview-stage {
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 6px;
+}
+
+.theme-preview-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+}
+
+.theme-card-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--breeze-ink);
+}
+
+/* ==========================================================================
+ * Segmented Controls, Switches, Inputs & Chips
+ * ========================================================================== */
+
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background-color: var(--breeze-ground);
+  border: 1px solid var(--breeze-card-border);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.seg-btn {
+  appearance: none;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 550;
+  background-color: transparent;
+  color: var(--breeze-muted);
+  cursor: pointer;
+  transition: opacity 100ms ease;
+}
+
+.seg-btn:hover {
+  color: var(--breeze-ink);
+}
+
+.seg-btn.active {
+  background-color: var(--breeze-tab-active-bg);
+  color: var(--breeze-ink);
+}
+
+.switch {
+  appearance: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background-color: var(--breeze-faint);
+  border: 1px solid var(--breeze-card-border);
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background-color: var(--breeze-ink);
+  transform: translateX(0);
+  transition: transform 110ms ease;
+}
+
+.switch:checked {
+  background-color: var(--breeze-accent);
+  border-color: var(--breeze-accent);
+}
+
+.switch:checked::after {
+  transform: translateX(16px);
+  background-color: #ffffff;
+}
+
+.text-input,
+.select-input {
+  background-color: var(--breeze-url-bg);
+  color: var(--breeze-ink);
+  border: 1px solid var(--breeze-card-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  min-width: 160px;
+}
+
+.text-input:focus,
+.select-input:focus {
+  outline: 2px solid var(--breeze-accent-soft);
+  border-color: var(--breeze-accent);
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-primary,
+.btn-subtle,
+.btn-danger {
+  appearance: none;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: opacity 100ms ease;
+}
+
+.btn-primary {
+  background-color: var(--breeze-accent);
+  border: 1px solid var(--breeze-accent);
+  color: #ffffff;
+}
+
+.btn-subtle {
+  background-color: var(--breeze-tile);
+  border: 1px solid var(--breeze-card-border);
+  color: var(--breeze-ink);
+}
+
+.btn-danger {
+  background-color: transparent;
+  border: 1px solid var(--breeze-danger);
+  color: var(--breeze-danger);
+}
+
+.btn-primary:hover,
+.btn-subtle:hover,
+.btn-danger:hover {
+  opacity: 0.88;
+}
+
+.btn-full {
+  width: 100%;
+}
+
+.chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background-color: var(--breeze-tile);
+  border: 1px solid var(--breeze-card-border);
+  font-size: 12px;
+  color: var(--breeze-ink);
+}
+
+.chip-remove {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--breeze-muted);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.chip-remove:hover {
+  color: var(--breeze-danger);
+}
+
+.empty-note {
+  font-size: 12px;
+  color: var(--breeze-muted);
+  padding: 4px 0;
+}
+
+/* ==========================================================================
+ * Space & Rule Lists + Shortcut Table
+ * ========================================================================== */
+
+.item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background-color: var(--breeze-tile);
+  border: 1px solid var(--breeze-hairline);
+}
+
+.list-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.space-dot-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.badge-muted {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: var(--breeze-wash);
+  color: var(--breeze-muted);
+}
+
+.shortcut-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.shortcut-table tr + tr td {
+  border-top: 1px solid var(--breeze-hairline);
+}
+
+.shortcut-table td {
+  padding: 8px 4px;
+  font-size: 13px;
+}
+
+.shortcut-table td:last-child {
+  text-align: end;
+}
+
+kbd.keycap {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background-color: var(--breeze-tile);
+  border: 1px solid var(--breeze-card-border);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 11.5px;
+  color: var(--breeze-ink);
+}
+
+:root[breeze-reduce-animations="true"] * {
+  transition: none !important;
+  animation: none !important;
+}
