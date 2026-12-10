@@ -1,0 +1,157 @@
+// Breeze Browser — Anti-Zen Efficiency, Privacy & Native-Minimalism Defaults
+// Loaded into Firefox's default profile preferences (overlay/browser/app/profile/breeze-prefs.js).
+// Every invariant here is statically enforced by scripts/audit-anti-zen.mjs (Layer 0)
+// and runtime-verified inside live Gecko by Layer 2 & Layer 5 tests.
+
+// ============================================================================
+// 1. ANTI-ZEN MEMORY, CACHE & PROCESS EFFICIENCY (NEVER HOARD RAM)
+// ============================================================================
+
+// NEVER disable disk cache (Zen/Betterfox disables disk cache and balloons RAM).
+pref("browser.cache.disk.enable", true);
+pref("browser.cache.disk.smart_size.enabled", true);
+
+// Cap in-memory object & media caches sensibly so video/social feeds stay lean.
+pref("browser.cache.memory.enable", true);
+pref("browser.cache.memory.capacity", 65536); // 64 MB max
+pref("media.memory_cache_max_size", 65536); // 64 MB max
+pref("media.memory_caches_combined_limit_kb", 262144); // 256 MB combined ceiling
+
+// Trim Fission idle process overhead without weakening site isolation.
+pref("dom.ipc.processPrelaunch.fission.number", 1); // Stock is 3 idle processes
+pref("dom.ipc.processCount.webIsolated", 2); // Stock is 4 per-origin processes
+pref("browser.sessionhistory.max_total_viewers", 4); // Bound bfcache pages in RAM
+
+// Native lazy session restore & tab unloading (eliminates long-session RAM creep).
+pref("browser.sessionstore.restore_on_demand", true);
+pref("browser.sessionstore.restore_pinned_tabs_on_demand", true);
+pref("browser.tabs.unloadOnLowMemory", true);
+pref("browser.tabs.unloadTabInContextMenu", true);
+pref("browser.tabs.min_inactive_duration_before_unload", 600000); // 10 min floor
+pref("browser.tabs.fadeOutUnloadedTabs", true);
+pref("browser.tabs.fadeOutExplicitlyUnloadedTabs", true);
+
+// ============================================================================
+// 2. WEBRENDER & LINUX HARDWARE EFFICIENCY (ZERO GPU-TAXING CHROME)
+// ============================================================================
+
+// Keep native Linux hardware video decode (VA-API + DMA-BUF + Vulkan Video).
+pref("media.ffmpeg.vaapi.enabled", true);
+pref("media.hardware-video-decoding.enabled", true);
+pref("gfx.webrender.all", false); // Respect safe HW detection; never force software
+pref("widget.gtk.rounded-bottom-corners.enabled", false); // Avoid Linux WebRender scroll chop
+
+// Fast, restrained sidebar behavior (no slow continuous animations).
+pref("sidebar.animation.enabled", false);
+pref("sidebar.animation.duration-ms", 0);
+pref("sidebar.animation.expand-on-hover.duration-ms", 80);
+pref("ui.prefersReducedMotion", 0); // Defer to OS unless user enables breeze.ui.reduceAnimations
+
+// ============================================================================
+// 3. NATIVE 2026 FIREFOX UX PRIMITIVES (ZERO RE-IMPLEMENTATION BLOAT)
+// ============================================================================
+
+// Native Vertical Tabs + Revamped Sidebar + Split View + Manual Tab Groups + Containers
+pref("sidebar.revamp", true);
+pref("sidebar.verticalTabs", true);
+pref("sidebar.position_start", true);
+pref("sidebar.visibility", "always-show");
+pref("browser.tabs.splitView.enabled", true);
+pref("browser.tabs.groups.enabled", true);
+pref("browser.tabs.groups.hoverPreview.enabled", false); // Minimalist; avoids preview repaint cost
+pref("privacy.userContext.enabled", true); // Native Containers backing Breeze Spaces
+pref("privacy.userContext.ui.enabled", true);
+pref("browser.tabs.allowTabDetach", true);
+pref("browser.compactmode.show", true);
+pref("browser.uidensity", 1); // Compact density
+
+// Clean New Tab & URL Bar (zero sponsored tiles, zero Pocket, zero clutter)
+pref("browser.newtabpage.activity-stream.feeds.topsites", false);
+pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
+pref("browser.newtabpage.activity-stream.showSponsored", false);
+pref("browser.newtabpage.activity-stream.showSponsoredTopSites", false);
+pref("browser.newtabpage.activity-stream.showSponsoredCheckboxes", false);
+pref("browser.newtabpage.activity-stream.showWeather", false);
+pref("browser.urlbar.suggest.quicksuggest.sponsored", false);
+pref("browser.urlbar.suggest.quicksuggest.nonsponsored", false);
+pref("browser.urlbar.suggest.trending", false);
+pref("browser.urlbar.suggest.weather", false);
+
+// ============================================================================
+// 4. STRIP MOZILLA AI/ML, TELEMETRY, STUDIES & BACKGROUND BLOAT
+// ============================================================================
+
+// Disable local AI/ML runtime, AI chat sidebar, and AI Smart Tab Groups
+pref("browser.ml.enable", false);
+pref("browser.ml.chat.enabled", false);
+pref("browser.ml.chat.sidebar", false);
+pref("browser.ml.linkPreview.enabled", false);
+pref("browser.tabs.groups.smart.enabled", false);
+pref("browser.tabs.groups.smart.userEnabled", false);
+pref("browser.tabs.groups.smart.optin", false);
+
+// Disable Telemetry, Studies/Normandy, Pocket, Shopping/Review Checker, VPN promos
+pref("toolkit.telemetry.enabled", false);
+pref("toolkit.telemetry.unified", false);
+pref("toolkit.telemetry.archive.enabled", false);
+pref("toolkit.telemetry.server", "data:,");
+pref("datareporting.healthreport.uploadEnabled", false);
+pref("datareporting.policy.dataSubmissionEnabled", false);
+pref("app.normandy.enabled", false);
+pref("app.shield.optoutstudies.enabled", false);
+pref("extensions.pocket.enabled", false);
+pref("browser.shopping.experience2023.enabled", false);
+pref("browser.vpn_promo.enabled", false);
+pref("browser.discovery.enabled", false);
+pref("browser.ping-centre.telemetry", false);
+pref("browser.newtabpage.activity-stream.telemetry", false);
+
+// ============================================================================
+// 5. PRIVACY & SECURITY INVARIANTS (NEVER WEAKEN GECKO SANDBOX OR FISSION)
+// ============================================================================
+
+pref("fission.autostart", true);
+pref("dom.security.https_only_mode", true);
+pref("privacy.globalprivacycontrol.enabled", true);
+pref("browser.contentblocking.category", "strict");
+pref("network.cookie.cookieBehavior", 5); // Total Cookie Protection (dFPI)
+pref("privacy.query_stripping.enabled", true);
+pref("privacy.query_stripping.enabled.pbmode", true);
+pref("privacy.trackingprotection.enabled", true);
+pref("privacy.trackingprotection.socialtracking.enabled", true);
+pref("security.tls.version.min", 3); // TLS 1.2+ floor
+pref("network.prefetch-next", false); // Save bandwidth & RAM
+pref("network.dns.disablePrefetch", true);
+
+// ============================================================================
+// 6. BREEZE-SPECIFIC PREFS (breeze.* NAMESPACE)
+// ============================================================================
+
+pref("breeze.theme.id", "github"); // github | ocean-slate | tokyo-night | nord | rose-pine
+pref("breeze.theme.look", "dark"); // dark | light | system
+pref("layout.css.prefers-color-scheme.content-override", 0); // 0=dark, 1=light, 2=system (prevents white newtab flash)
+pref("breeze.ui.reduceAnimations", false);
+pref("breeze.ui.roomyTabs", false);
+pref("breeze.shortcuts.overrides", "{}");
+
+// Phase 2: Tab Sleep Engine (ports legacy sleepPace, dimSleepingTabs, tabLife, keepAwakeHosts)
+pref("breeze.sleep.pace", "normal"); // never | later | normal | sooner
+pref("breeze.sleep.dimSleepingTabs", true);
+pref("breeze.sleep.lazyBackgroundTabs", true);
+pref("breeze.sleep.tabLifeHours", 0); // 0 = never auto-close; >0 = hours before closing idle tabs
+pref("breeze.sleep.keepAwakeHosts", "");
+
+// Phase 2: Container-backed Spaces (ports legacy Spaces & differentiators)
+pref("breeze.spaces.enabled", true);
+pref("breeze.spaces.differentiator", true);
+pref("breeze.spaces.list", ""); // JSON array of Space records; empty initializes default Personal Space
+
+// Phase 3: Shield, Element Curtain & Dusk Smart Darkener
+pref("breeze.shield.enabled", true);
+pref("breeze.shield.pausedHosts", "");
+pref("breeze.curtain.rules", "{}");
+pref("breeze.dusk.enabled", false);
+pref("breeze.dusk.mode", "colours"); // colours | filter
+pref("breeze.dusk.sites", "{}");
+
+pref("breeze.log.level", "Warn");

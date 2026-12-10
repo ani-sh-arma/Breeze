@@ -2,4 +2,8 @@ node_modules/
 dist/
 dist-tests/
 build/
+engine/
+obj-*/
+.mozbuild/
+*.tar.xz
 *.log

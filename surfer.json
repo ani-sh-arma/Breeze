@@ -1,0 +1,37 @@
+{
+  "name": "Breeze",
+  "vendor": "Breeze",
+  "appId": "org.breezebrowser.Breeze",
+  "binaryName": "breeze",
+  "version": {
+    "product": "firefox",
+    "version": "162.0",
+    "candidate": null,
+    "upstreamRepo": "https://github.com/mozilla-firefox/firefox.git",
+    "sourceTarballUrl": "https://ftp.mozilla.org/pub/firefox/releases/162.0/source/firefox-162.0.source.tar.xz"
+  },
+  "buildOptions": {
+    "generateBranding": false,
+    "brandingDir": "browser/branding/breeze",
+    "artifactMozconfig": "configs/mozconfig.artifact",
+    "releaseMozconfig": "configs/mozconfig.release"
+  },
+  "brands": {
+    "release": {
+      "backgroundColor": "#0d1117",
+      "brandShorterName": "Breeze",
+      "brandShortName": "Breeze",
+      "brandFullName": "Breeze Browser",
+      "release": {
+        "displayVersion": "0.1.0-gecko",
+        "github": {
+          "repo": "breeze-browser/breeze"
+        }
+      }
+    }
+  },
+  "addons": {},
+  "license": {
+    "licenseType": "MPL-2.0"
+  }
+}

@@ -2,7 +2,7 @@
   "name": "breeze-browser",
   "productName": "Breeze",
   "version": "1.0.0",
-  "description": "Breeze web browser for Linux (Ubuntu 26 LTS) on Chromium via Electron",
+  "description": "Breeze web browser for Linux (Ubuntu 26 LTS) migrating to a lean, performance-first Gecko fork",
   "main": "dist/main/index.js",
   "license": "MIT",
   "scripts": {
@@ -15,7 +15,20 @@
     "test:fuzz": "npm run build && npx tsc -p tsconfig.tests.json && node --test dist-tests/tests/fuzz-and-perf.test.js",
     "test:e2e": "npm run build && npx tsc -p tsconfig.tests.json && node --test dist-tests/tests/browser-e2e.test.js",
     "bench": "npm run build && node scripts/bench-perf.mjs",
-    "pack:deb": "npm run build && node scripts/build-deb.mjs"
+    "pack:deb": "npm run build && node scripts/build-deb.mjs",
+    "gecko:status": "node scripts/breeze-gecko.mjs status",
+    "gecko:fetch": "node scripts/breeze-gecko.mjs fetch",
+    "gecko:apply": "node scripts/breeze-gecko.mjs apply",
+    "gecko:build": "node scripts/breeze-gecko.mjs build",
+    "gecko:build:faster": "node scripts/breeze-gecko.mjs build-faster",
+    "gecko:run": "node scripts/breeze-gecko.mjs run",
+    "audit:static": "node scripts/audit-anti-zen.mjs",
+    "verify:unit:gecko": "node scripts/verify-layer1-unit.mjs",
+    "verify:chrome:gecko": "node scripts/verify-layer2-chrome.mjs",
+    "test:e2e:gecko": "node scripts/verify-layer3-e2e-visual.mjs",
+    "verify:perf:gecko": "node scripts/verify-perf-gecko.mjs",
+    "verify:compliance": "node scripts/verify-layer5-compliance.mjs",
+    "verify:gecko": "node scripts/verify-all-gecko.mjs"
   },
   "dependencies": {},
   "devDependencies": {

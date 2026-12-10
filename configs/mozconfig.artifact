@@ -1,0 +1,22 @@
+# Breeze Local Development Artifact Build Config
+# Safe for 14-16 GiB RAM / 8-core Ubuntu 26.04 dev machines.
+# Downloads precompiled C++/Rust binaries from Mozilla CI;
+# rebuilds JS/CSS/XHTML/tests in 2-10 seconds via `./mach build faster`.
+
+ac_add_options --enable-artifact-builds
+ac_add_options --enable-application=browser
+ac_add_options --with-branding=browser/branding/breeze
+ac_add_options --with-app-name=breeze
+ac_add_options --with-app-basename=Breeze
+ac_add_options --with-distribution-id=org.breezebrowser
+
+# Strip Mozilla telemetry & crash reporting submission
+export MOZ_TELEMETRY_REPORTING=
+export MOZ_DATA_REPORTING=
+export MOZ_SERVICES_HEALTHREPORT=
+export MOZ_CRASHREPORTER=
+ac_add_options --disable-crashreporter
+ac_add_options --disable-updater
+
+# Keep objdir outside source paths and predictable for Breeze scripts
+mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-breeze-artifact
