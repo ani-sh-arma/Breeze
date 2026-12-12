@@ -1,6 +1,8 @@
 # Breeze Official CI Release Build Config (GitHub Actions Linux x86_64)
-# Full native C++/Rust compilation with LTO + PGO optimization.
+# Full native C++/Rust compilation with cross-LTO + PGO optimization.
 # DO NOT run locally on 14-16 GiB RAM laptops without explicit approval.
+
+mk_add_options AUTOCLOBBER=1
 
 ac_add_options --enable-application=browser
 ac_add_options --enable-release
@@ -26,5 +28,38 @@ ac_add_options --disable-updater
 
 # Linux Wayland + X11 native backend with ALSA/PulseAudio/PipeWire
 ac_add_options --enable-default-toolkit=cairo-gtk3-wayland
+
+# Profile-Guided Optimization (PGO) — CI-controlled
+# Default (when BREEZE_PGO_STAGE is unset and MOZ_PGO != 0):
+#   Runs Firefox's 2-pass PGO workflow in `./mach build` (instrumented pass,
+#   build/pgo/profileserver.py under Xvfb, then profile-use + cross-LTO pass).
+# Explicit 2-stage CI split (enables C++ & Rust cross-language PGO):
+#   BREEZE_PGO_STAGE=generate -> --enable-profile-generate=cross
+#   BREEZE_PGO_STAGE=use      -> --enable-profile-use=cross
+#                                (optional BREEZE_PGO_PROFILE_PATH / BREEZE_PGO_JARLOG)
+#   BREEZE_PGO_STAGE=none     -> LTO-only build without PGO instrumentation
+case "${BREEZE_PGO_STAGE:-auto}" in
+  generate)
+    ac_add_options --enable-profile-generate=cross
+    ;;
+  use)
+    ac_add_options --enable-profile-use=cross
+    if [ -n "${BREEZE_PGO_PROFILE_PATH:-}" ]; then
+      ac_add_options --with-pgo-profile-path="${BREEZE_PGO_PROFILE_PATH}"
+    fi
+    if [ -n "${BREEZE_PGO_JARLOG:-}" ]; then
+      ac_add_options --with-pgo-jarlog="${BREEZE_PGO_JARLOG}"
+    fi
+    ;;
+  none|off|0)
+    export MOZ_PGO=
+    ;;
+  auto|*)
+    if [ "${MOZ_PGO:-1}" != "0" ]; then
+      export MOZ_PGO=1
+      ac_add_options MOZ_PGO=1
+    fi
+    ;;
+esac
 
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-breeze-release

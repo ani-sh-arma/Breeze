@@ -1,0 +1,262 @@
+name: Release Builds (Linux LTO+PGO & Cross-Platform)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      include_cross_platform:
+        description: 'Run optional macOS & Windows cross-platform release jobs'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    name: Linux x86_64 (Cross-LTO + PGO Release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      MOZ_PGO: '1'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Read pinned Firefox version from surfer.json
+        id: pin
+        run: |
+          VER=$(node -p "require('./surfer.json').version.version")
+          SHA=$(node -p "require('./surfer.json').version.sourceTarballSha256")
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=${SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache pinned Firefox source tarball
+        uses: actions/cache@v4
+        with:
+          path: build/firefox-*.source.tar.xz
+          key: firefox-source-${{ steps.pin.outputs.version }}-${{ steps.pin.outputs.sha256 }}
+
+      - name: Install Linux release build & packaging prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            apparmor \
+            build-essential \
+            curl \
+            desktop-file-utils \
+            dpkg-dev \
+            libasound2-dev \
+            libdbus-glib-1-dev \
+            libgtk-3-dev \
+            libnss3-dev \
+            libpulse-dev \
+            libxt-dev \
+            make \
+            pkg-config \
+            python3 \
+            python3-dev \
+            python3-venv \
+            xvfb \
+            xz-utils \
+            zstd
+
+      - name: Fetch & verify pinned Firefox source (SHA-256)
+        run: npm run gecko:fetch
+
+      - name: Bootstrap full C++/Rust Gecko release toolchain
+        working-directory: engine
+        run: ./mach --no-interactive bootstrap --application-choice="browser" --no-agentic-tools
+
+      - name: Apply Breeze overlay, patches & configs/mozconfig.release
+        run: node scripts/breeze-gecko.mjs apply --release
+
+      - name: Run Layer 0 static audit before native build
+        run: npm run audit:static
+
+      - name: Compile full Cross-LTO + PGO release build & package
+        working-directory: engine
+        run: |
+          xvfb-run -a ./mach build
+          ./mach package
+
+      - name: Package Ubuntu 26.04 .deb, .tar.xz & AppDir/AppImage
+        run: |
+          export PATH="/usr/sbin:/sbin:${PATH}"
+          node scripts/package-gecko-linux.mjs --dist=engine/obj-breeze-release/dist/breeze
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: build/release
+        run: |
+          rm -f SHA256SUMS.txt
+          shopt -s nullglob
+          files=(*.deb *.tar.xz *.AppImage)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "Error: no packaged release artifacts found in build/release/" >&2
+            exit 1
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: breeze-linux-x86_64
+          path: |
+            build/release/*.deb
+            build/release/*.tar.xz
+            build/release/*.AppImage
+            build/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          artifacts=(build/release/*.deb build/release/*.tar.xz build/release/*.AppImage build/release/SHA256SUMS.txt)
+          gh release create "${GITHUB_REF_NAME}" "${artifacts[@]}" \
+            --title "Breeze ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag || gh release upload "${GITHUB_REF_NAME}" "${artifacts[@]}" --clobber
+
+  macos:
+    name: macOS arm64 (Cross-Platform Readiness)
+    if: ${{ inputs.include_cross_platform == true }}
+    runs-on: macos-latest
+    timeout-minutes: 360
+    env:
+      BREEZE_MACOS_ARCH: arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install npm dependencies & run Layer 0 audit
+        run: |
+          npm ci
+          npm run audit:static
+
+      - name: Read pinned Firefox version from surfer.json
+        id: pin
+        run: |
+          VER=$(node -p "require('./surfer.json').version.version")
+          SHA=$(node -p "require('./surfer.json').version.sourceTarballSha256")
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=${SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache pinned Firefox source tarball
+        uses: actions/cache@v4
+        with:
+          path: build/firefox-*.source.tar.xz
+          key: firefox-source-${{ steps.pin.outputs.version }}-${{ steps.pin.outputs.sha256 }}
+
+      - name: Fetch pinned Firefox & apply Breeze overlay + configs/mozconfig.macos
+        run: |
+          npm run gecko:fetch
+          node scripts/breeze-gecko.mjs apply
+          cp configs/mozconfig.macos engine/mozconfig
+
+      - name: Bootstrap macOS Gecko toolchain
+        working-directory: engine
+        run: ./mach --no-interactive bootstrap --application-choice="browser" --no-agentic-tools
+
+      - name: Build & package macOS release
+        # Note: Full .dmg packaging requires macOS .icns/Assets.car assets under overlay/browser/branding/breeze/.
+        working-directory: engine
+        run: |
+          ./mach build
+          ./mach package
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: breeze-macos-arm64
+          path: |
+            engine/obj-breeze-macos-*/dist/*.dmg
+            engine/obj-breeze-macos-*/dist/*.tar.*
+          if-no-files-found: warn
+
+  windows:
+    name: Windows x86_64 (Cross-Platform Readiness)
+    if: ${{ inputs.include_cross_platform == true }}
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install npm dependencies & run Layer 0 audit
+        shell: bash
+        run: |
+          npm ci
+          npm run audit:static
+
+      - name: Read pinned Firefox version from surfer.json
+        id: pin
+        shell: bash
+        run: |
+          VER=$(node -p "require('./surfer.json').version.version")
+          SHA=$(node -p "require('./surfer.json').version.sourceTarballSha256")
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=${SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache pinned Firefox source tarball
+        uses: actions/cache@v4
+        with:
+          path: build/firefox-*.source.tar.xz
+          key: firefox-source-${{ steps.pin.outputs.version }}-${{ steps.pin.outputs.sha256 }}
+
+      - name: Fetch pinned Firefox & apply Breeze overlay + configs/mozconfig.windows
+        shell: bash
+        run: |
+          npm run gecko:fetch
+          node scripts/breeze-gecko.mjs apply
+          cp configs/mozconfig.windows engine/mozconfig
+
+      - name: Install MozillaBuild toolchain
+        shell: powershell
+        run: |
+          if (-not (Test-Path "C:\mozilla-build\msys2\usr\bin\bash.exe")) {
+            choco install -y mozillabuild
+          }
+
+      - name: Bootstrap, build & package Windows x86_64 release
+        # Note: Full Windows installer packaging requires .ico/.nsi assets under overlay/browser/branding/breeze/.
+        shell: cmd
+        run: |
+          set MSYSTEM=MINGW64
+          C:\mozilla-build\msys2\usr\bin\bash.exe -lc "cd engine && ./mach --no-interactive bootstrap --application-choice=browser --no-agentic-tools && ./mach build && ./mach package"
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: breeze-windows-x86_64
+          path: |
+            engine/obj-breeze-windows/dist/*.zip
+            engine/obj-breeze-windows/dist/install/sea/*.exe
+          if-no-files-found: warn

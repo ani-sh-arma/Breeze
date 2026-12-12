@@ -1,0 +1,77 @@
+# Breeze Cross-Platform CI Release Build Config (macOS arm64 / Universal)
+# Matches surfer.json branding & Anti-Zen telemetry stripping.
+#
+# Local development shortcut:
+#   Uncomment the line below on macOS laptops to use fast prebuilt Artifact Builds
+#   (and comment out --enable-release / --enable-lto=cross / --enable-optimize):
+# ac_add_options --enable-artifact-builds
+#
+# Packaging note:
+#   Before running `./mach package` (.dmg) on macOS, ensure macOS bundle assets
+#   (firefox.icns, disk.icns, document.icns, Assets.car, dsstore, background.png)
+#   are populated under overlay/browser/branding/breeze/.
+
+mk_add_options AUTOCLOBBER=1
+
+ac_add_options --enable-application=browser
+ac_add_options --enable-default-toolkit=cairo-cocoa
+ac_add_options --enable-release
+ac_add_options --enable-optimize
+ac_add_options --disable-debug
+ac_add_options --disable-debug-symbols
+ac_add_options --disable-tests
+ac_add_options --enable-lto=cross
+ac_add_options --enable-rust-simd
+
+# Required by Firefox configure when combining --enable-lto=cross with Apple ld64
+export MOZ_LD64_KNOWN_GOOD=1
+
+# Architecture target: Apple Silicon (arm64) by default.
+# For macOS Universal builds, run once with BREEZE_MACOS_ARCH=arm64 and once with
+# BREEZE_MACOS_ARCH=x86_64, then unify both .app bundles with
+# `toolkit/mozapps/installer/unify.py` + `lipo`.
+case "${BREEZE_MACOS_ARCH:-arm64}" in
+  x86_64|amd64|x64)
+    ac_add_options --target=x86_64-apple-darwin
+    mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-breeze-macos-x86_64
+    ;;
+  arm64|aarch64|*)
+    ac_add_options --target=aarch64-apple-darwin
+    export CFLAGS="${CFLAGS:-} -mcpu=apple-m1"
+    export CXXFLAGS="${CXXFLAGS:-} -mcpu=apple-m1"
+    mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-breeze-macos-arm64
+    ;;
+esac
+
+# Breeze branding (matches surfer.json)
+ac_add_options --with-branding=browser/branding/breeze
+ac_add_options --with-app-name=breeze
+ac_add_options --with-app-basename=Breeze
+ac_add_options --with-distribution-id=org.breezebrowser
+
+# Strip Mozilla telemetry, crash reporting, and upstream updater
+export MOZ_TELEMETRY_REPORTING=
+export MOZ_DATA_REPORTING=
+export MOZ_SERVICES_HEALTHREPORT=
+export MOZ_CRASHREPORTER=
+ac_add_options --disable-crashreporter
+ac_add_options --disable-updater
+
+# Optional CI PGO (set MOZ_PGO=1 or BREEZE_PGO_STAGE=generate|use in runner env)
+case "${BREEZE_PGO_STAGE:-auto}" in
+  generate)
+    ac_add_options --enable-profile-generate=cross
+    ;;
+  use)
+    ac_add_options --enable-profile-use=cross
+    if [ -n "${BREEZE_PGO_PROFILE_PATH:-}" ]; then
+      ac_add_options --with-pgo-profile-path="${BREEZE_PGO_PROFILE_PATH}"
+    fi
+    ;;
+  auto|*)
+    if [ "${MOZ_PGO:-0}" = "1" ]; then
+      export MOZ_PGO=1
+      ac_add_options MOZ_PGO=1
+    fi
+    ;;
+esac
