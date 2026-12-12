@@ -9,8 +9,8 @@
  * Firefox primitives:
  *  - ContextualIdentityService (Firefox Containers) for true C++ OriginAttributes
  *    cookie/localStorage/IndexedDB isolation per Space (with `sharesSignIns` option).
- *  - Native `gBrowser.hideTab()` / `gBrowser.showTab()` for zero-overhead tab filtering.
- *  - Native `SessionStore.setTabValue()` / `setWindowValue()` for crash-safe persistence.
+ *  - Native `gBrowser.hideTab()` / `gBrowser.showTab()` + `addTab` container inheritance.
+ *  - Native `SessionStore` tab/window values with restart-safe restoration & partitioning.
  *
  * Anti-Zen & Security Guarantees:
  *  - ZERO `innerHTML` / `outerHTML` — all DOM & SVG icons built via safe DOM APIs.
@@ -83,6 +83,14 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const TAB_SPACE_VALUE_KEY = "breeze-space-id";
 const WIN_SPACE_VALUE_KEY = "breeze-active-space";
 
+const lazy = {};
+if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
+  ChromeUtils.defineESModuleGetters(lazy, {
+    ContextualIdentityService: "resource://gre/modules/ContextualIdentityService.sys.mjs",
+    PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+  });
+}
+
 export function createDefaultSpace() {
   return {
     id: DEFAULT_SPACE_ID,
@@ -136,7 +144,7 @@ export function normalizeSpacesList(raw) {
       colour,
       icon,
       sharesSignIns,
-      userContextId: sharesSignIns ? 0 : userContextId,
+      userContextId: id === DEFAULT_SPACE_ID || sharesSignIns ? 0 : userContextId,
     });
   }
 
@@ -161,13 +169,15 @@ export function createSpaceRecord(list, opts = {}) {
       : (normalized.length % (SPACE_COLORS.length - 1)) + 1;
   const icon = SPACE_ICONS.includes(opts.icon) ? opts.icon : "briefcase";
   const sharesSignIns = Boolean(opts.sharesSignIns);
+  const rawCid = Number.isInteger(opts.userContextId) && opts.userContextId >= 0 ? opts.userContextId : 0;
+  const id = opts.id || generateSpaceId();
   const space = {
-    id: opts.id || generateSpaceId(),
+    id,
     name: String(opts.name || `Space ${normalized.length + 1}`).trim().slice(0, 40) || "Space",
     colour: nextColour,
     icon,
     sharesSignIns,
-    userContextId: sharesSignIns ? 0 : Number.isInteger(opts.userContextId) ? opts.userContextId : 0,
+    userContextId: id === DEFAULT_SPACE_ID || sharesSignIns ? 0 : rawCid,
   };
   return { space, list: [...normalized, space] };
 }
@@ -195,7 +205,7 @@ export function updateSpaceRecord(list, id, patch = {}) {
         ? patch.userContextId
         : existing.userContextId,
   };
-  if (next.sharesSignIns) next.userContextId = 0;
+  if (next.id === DEFAULT_SPACE_ID || next.sharesSignIns) next.userContextId = 0;
   const updated = normalized.slice();
   updated[idx] = next;
   return { space: next, list: updated };
@@ -227,10 +237,11 @@ export function moveSpaceRecord(list, id, delta) {
 
 export function cycleSpaceId(list, currentId, delta = 1) {
   const normalized = normalizeSpacesList(list);
-  if (normalized.length === 0) return DEFAULT_SPACE_ID;
+  const len = normalized.length;
+  if (len === 0) return DEFAULT_SPACE_ID;
   const idx = normalized.findIndex((s) => s.id === currentId);
   const start = idx >= 0 ? idx : 0;
-  const nextIdx = (start + delta + normalized.length) % normalized.length;
+  const nextIdx = (((start + delta) % len) + len) % len;
   return normalized[nextIdx].id;
 }
 
@@ -246,13 +257,32 @@ export function ensureSpaceContainer(space, contextualIdentityService) {
     return space.userContextId || 0;
   }
 
-  if (space.userContextId > 0) {
-    const existing = contextualIdentityService.getPublicIdentityFromId?.(space.userContextId);
-    if (existing) return space.userContextId;
-  }
-
   const containerColor = CONTAINER_COLOR_MAP[space.colour] || "blue";
   const containerIcon = CONTAINER_ICON_MAP[space.icon] || "briefcase";
+
+  if (space.userContextId > 0) {
+    const existing = contextualIdentityService.getPublicIdentityFromId?.(space.userContextId);
+    if (existing) {
+      const expectedName = `Breeze: ${space.name}`;
+      if (
+        typeof contextualIdentityService.update === "function" &&
+        existing.name !== expectedName
+      ) {
+        try {
+          contextualIdentityService.update(
+            space.userContextId,
+            expectedName,
+            containerIcon,
+            containerColor
+          );
+        } catch {
+          // Non-fatal if container update is unavailable
+        }
+      }
+      return space.userContextId;
+    }
+  }
+
   try {
     const created = contextualIdentityService.create(
       `Breeze: ${space.name}`,
@@ -265,9 +295,29 @@ export function ensureSpaceContainer(space, contextualIdentityService) {
   }
 }
 
+function removeSpaceContainer(userContextId, contextualIdentityService) {
+  if (!Number.isInteger(userContextId) || userContextId <= 0 || !contextualIdentityService) {
+    return false;
+  }
+  try {
+    if (typeof contextualIdentityService.remove === "function") {
+      contextualIdentityService.remove(userContextId);
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 // ============================================================================
 // Pref Persistence Helpers
 // ============================================================================
+
+export function isSpacesEnabled(prefsBranch = typeof Services !== "undefined" ? Services.prefs : null) {
+  if (!prefsBranch) return true;
+  return prefsBranch.getBoolPref("breeze.spaces.enabled", true);
+}
 
 export function loadSpaces(prefsBranch = typeof Services !== "undefined" ? Services.prefs : null) {
   if (!prefsBranch) return [createDefaultSpace()];
@@ -288,6 +338,25 @@ export function saveSpaces(list, prefsBranch = typeof Services !== "undefined" ?
 // ============================================================================
 
 const windowStates = new WeakMap();
+
+function isPrivateWin(win) {
+  if (!win) return false;
+  try {
+    return Boolean(lazy.PrivateBrowsingUtils?.isWindowPrivate?.(win));
+  } catch {
+    return false;
+  }
+}
+
+function getContextualIdentityService(win) {
+  if (win?.ContextualIdentityService) return win.ContextualIdentityService;
+  if (typeof ContextualIdentityService !== "undefined") return ContextualIdentityService;
+  try {
+    return lazy.ContextualIdentityService || null;
+  } catch {
+    return null;
+  }
+}
 
 function buildSvgIcon(doc, iconName) {
   const svg = doc.createElementNS(SVG_NS, "svg");
@@ -315,11 +384,16 @@ export function getTabSpaceId(win, tab, fallbackSpaceId = DEFAULT_SPACE_ID) {
   if (!tab) return fallbackSpaceId;
   const attr = tab.getAttribute?.(TAB_SPACE_VALUE_KEY);
   if (attr) return attr;
+  const extVal = tab.__SS_extdata?.[TAB_SPACE_VALUE_KEY];
+  if (extVal) {
+    tab.setAttribute?.(TAB_SPACE_VALUE_KEY, extVal);
+    return extVal;
+  }
   if (typeof win?.SessionStore?.getTabValue === "function") {
     try {
       const val = win.SessionStore.getTabValue(tab, TAB_SPACE_VALUE_KEY);
       if (val) {
-        tab.setAttribute(TAB_SPACE_VALUE_KEY, val);
+        tab.setAttribute?.(TAB_SPACE_VALUE_KEY, val);
         return val;
       }
     } catch {
@@ -332,19 +406,13 @@ export function getTabSpaceId(win, tab, fallbackSpaceId = DEFAULT_SPACE_ID) {
 export function setTabSpaceId(win, tab, spaceId) {
   if (!tab || !spaceId) return;
   tab.setAttribute?.(TAB_SPACE_VALUE_KEY, spaceId);
-  if (typeof win?.SessionStore?.setTabValue === "function") {
+  if (!isPrivateWin(win) && typeof win?.SessionStore?.setTabValue === "function") {
     try {
       win.SessionStore.setTabValue(tab, TAB_SPACE_VALUE_KEY, spaceId);
     } catch {
       // ignore
     }
   }
-}
-
-function getContextualIdentityService(win) {
-  if (win?.ContextualIdentityService) return win.ContextualIdentityService;
-  if (typeof ContextualIdentityService !== "undefined") return ContextualIdentityService;
-  return null;
 }
 
 function applySpaceAccentToWindow(win, space) {
@@ -361,9 +429,43 @@ function applySpaceAccentToWindow(win, space) {
   root.style.setProperty("--breeze-space-pip", accent);
 }
 
+function clearSpaceChrome(win) {
+  const doc = win?.document;
+  if (!doc) return;
+  doc.getElementById("breeze-space-header")?.remove();
+  doc.getElementById("breeze-space-dock")?.remove();
+  const root = doc.documentElement;
+  if (root) {
+    root.removeAttribute("breeze-space-id");
+    root.removeAttribute("breeze-space-colour");
+    root.style.setProperty("--breeze-space-accent", "transparent");
+  }
+}
+
+function computeVisibleTabCount(win) {
+  let count = 0;
+  for (const tab of win?.gBrowser?.tabs || []) {
+    if (!tab.hidden && !tab.closing) count++;
+  }
+  return count;
+}
+
+function updateSpaceCountBadge(win) {
+  const countPill = win?.document?.querySelector("#breeze-space-header .breeze-space-tab-count");
+  if (countPill) {
+    countPill.textContent = String(computeVisibleTabCount(win));
+  }
+}
+
 function renderSpaceChrome(win) {
   const state = windowStates.get(win);
   if (!state) return;
+
+  if (!isSpacesEnabled() || state.isPrivate) {
+    clearSpaceChrome(win);
+    return;
+  }
+
   const doc = win.document;
   const sidebarContainer = doc.getElementById("sidebar-container");
   if (!sidebarContainer) return;
@@ -373,12 +475,7 @@ function renderSpaceChrome(win) {
   state.activeSpaceId = activeSpace.id;
 
   applySpaceAccentToWindow(win, activeSpace);
-
-  // Count visible tabs in active space
-  let visibleCount = 0;
-  for (const tab of win.gBrowser?.tabs || []) {
-    if (!tab.hidden) visibleCount++;
-  }
+  const visibleCount = computeVisibleTabCount(win);
 
   // 1. Sleek Zen-style Space Header at top of #sidebar-container
   let header = doc.getElementById("breeze-space-header");
@@ -388,7 +485,6 @@ function renderSpaceChrome(win) {
     header.className = "breeze-space-header";
     sidebarContainer.prepend(header);
   }
-  const headerChildren = [];
   const badge = doc.createElement("div");
   badge.className = "breeze-space-header-main";
 
@@ -407,38 +503,55 @@ function renderSpaceChrome(win) {
   badge.appendChild(iconWrap);
   badge.appendChild(titleEl);
   badge.appendChild(pip);
-  headerChildren.push(badge);
 
   const countPill = doc.createElement("span");
   countPill.className = "breeze-space-tab-count";
   countPill.textContent = String(visibleCount);
-  headerChildren.push(countPill);
 
-  header.replaceChildren(...headerChildren);
+  header.replaceChildren(badge, countPill);
 
   // 2. Sleek Zen-style Space Dock at bottom of #sidebar-container
+  // Strict ARIA structure: ONLY role="tab" buttons live inside role="tablist"; New Space is sibling.
   let dock = doc.getElementById("breeze-space-dock");
   if (!dock) {
     dock = doc.createElement("div");
     dock.id = "breeze-space-dock";
     dock.className = "breeze-space-dock";
-    dock.setAttribute("role", "tablist");
-    dock.setAttribute("aria-label", "Breeze Spaces");
+    dock.addEventListener(
+      "keydown",
+      (ev) => {
+        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+        const tabBtns = Array.from(dock.querySelectorAll('.breeze-space-tablist [role="tab"]'));
+        const curIdx = tabBtns.indexOf(doc.activeElement);
+        if (curIdx < 0 || tabBtns.length <= 1) return;
+        ev.preventDefault();
+        const nextIdx =
+          ev.key === "ArrowRight"
+            ? (curIdx + 1) % tabBtns.length
+            : (curIdx - 1 + tabBtns.length) % tabBtns.length;
+        tabBtns[nextIdx]?.focus();
+      },
+      { signal: state.ac.signal }
+    );
     sidebarContainer.appendChild(dock);
   }
 
-  const dockButtons = [];
+  const tablist = doc.createElement("div");
+  tablist.className = "breeze-space-tablist";
+  tablist.setAttribute("role", "tablist");
+  tablist.setAttribute("aria-label", "Breeze Spaces");
+
   for (const space of spaces) {
     const btn = doc.createElement("button");
     btn.type = "button";
     btn.className = "breeze-space-dot";
-    if (space.id === activeSpace.id) {
+    const isActive = space.id === activeSpace.id;
+    if (isActive) {
       btn.classList.add("active");
-      btn.setAttribute("aria-selected", "true");
-    } else {
-      btn.setAttribute("aria-selected", "false");
     }
     btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", isActive ? "true" : "false");
+    btn.setAttribute("tabindex", isActive ? "0" : "-1");
     btn.setAttribute("data-space-id", space.id);
     btn.setAttribute("title", space.name);
     btn.setAttribute("aria-label", space.name);
@@ -450,7 +563,7 @@ function renderSpaceChrome(win) {
     dotPip.style.backgroundColor = getSpaceAccentHex(space);
     btn.appendChild(dotPip);
 
-    dockButtons.push(btn);
+    tablist.appendChild(btn);
   }
 
   const addBtn = doc.createElement("button");
@@ -460,26 +573,62 @@ function renderSpaceChrome(win) {
   addBtn.setAttribute("title", "New Space");
   addBtn.setAttribute("aria-label", "New Space");
   addBtn.appendChild(buildSvgIcon(doc, "plus"));
-  dockButtons.push(addBtn);
 
-  dock.replaceChildren(...dockButtons);
+  dock.replaceChildren(tablist, addBtn);
+}
+
+function partitionWindowTabs(win, activeSpaceId) {
+  if (!win?.gBrowser) return;
+  for (const tab of win.gBrowser.tabs) {
+    if (tab.pinned) {
+      if (tab.hidden && typeof win.gBrowser.showTab === "function") {
+        win.gBrowser.showTab(tab);
+      }
+      continue;
+    }
+    const sid = getTabSpaceId(win, tab, DEFAULT_SPACE_ID);
+    if (sid === activeSpaceId || tab === win.gBrowser.selectedTab) {
+      if (tab.hidden && typeof win.gBrowser.showTab === "function") {
+        win.gBrowser.showTab(tab);
+      }
+    } else if (!tab.hidden && typeof win.gBrowser.hideTab === "function") {
+      win.gBrowser.hideTab(tab);
+    }
+  }
+}
+
+function unhideAllWindowTabs(win) {
+  if (!win?.gBrowser) return;
+  for (const tab of win.gBrowser.tabs) {
+    if (tab.hidden && typeof win.gBrowser.showTab === "function") {
+      win.gBrowser.showTab(tab);
+    }
+  }
 }
 
 export function openTabInSpace(win, space, url = "about:newtab") {
   if (!win?.gBrowser) return null;
+  const state = windowStates.get(win);
+  const isPriv = isPrivateWin(win);
   const cis = getContextualIdentityService(win);
-  const userContextId = ensureSpaceContainer(space, cis);
+  const userContextId = isPriv ? 0 : ensureSpaceContainer(space, cis);
 
   let tab = null;
   const triggeringPrincipal =
     typeof Services !== "undefined" ? Services.scriptSecurityManager.getSystemPrincipal() : undefined;
 
   if (typeof win.gBrowser.addTab === "function") {
-    tab = win.gBrowser.addTab(url, {
-      userContextId,
-      triggeringPrincipal,
-      skipAnimation: true,
-    });
+    const prevExplicit = state ? state.explicitSpaceId : undefined;
+    if (state) state.explicitSpaceId = space.id;
+    try {
+      tab = win.gBrowser.addTab(url, {
+        userContextId,
+        triggeringPrincipal,
+        skipAnimation: true,
+      });
+    } finally {
+      if (state) state.explicitSpaceId = prevExplicit;
+    }
   }
   if (tab) {
     setTabSpaceId(win, tab, space.id);
@@ -487,86 +636,91 @@ export function openTabInSpace(win, space, url = "about:newtab") {
   return tab;
 }
 
-export function switchSpace(win, targetSpaceId) {
+export function switchSpace(win, targetSpaceId, { preserveSelectedTab = false, forceCreateNewTab = false } = {}) {
   const state = windowStates.get(win);
-  if (!state || !win?.gBrowser) return null;
+  if (!state || !win?.gBrowser || state.isPrivate || !isSpacesEnabled()) return null;
 
-  let spaces = loadSpaces();
-  const idx = spaces.findIndex((s) => s.id === targetSpaceId);
-  if (idx < 0) return null;
+  state.switching = true;
+  try {
+    let spaces = loadSpaces();
+    const idx = spaces.findIndex((s) => s.id === targetSpaceId);
+    if (idx < 0) return null;
 
-  const targetSpace = spaces[idx];
-  const cis = getContextualIdentityService(win);
-  const resolvedContextId = ensureSpaceContainer(targetSpace, cis);
-  if (resolvedContextId !== targetSpace.userContextId) {
-    const res = updateSpaceRecord(spaces, targetSpace.id, { userContextId: resolvedContextId });
-    spaces = saveSpaces(res.list);
-  }
-
-  // Remember currently selected tab for outgoing space
-  if (win.gBrowser.selectedTab) {
-    state.lastTabBySpace.set(state.activeSpaceId, new WeakRef(win.gBrowser.selectedTab));
-  }
-
-  state.activeSpaceId = targetSpace.id;
-  if (typeof win.SessionStore?.setWindowValue === "function") {
-    try {
-      win.SessionStore.setWindowValue(win, WIN_SPACE_VALUE_KEY, targetSpace.id);
-    } catch {
-      // ignore
+    let targetSpace = spaces[idx];
+    const cis = getContextualIdentityService(win);
+    const resolvedContextId = ensureSpaceContainer(targetSpace, cis);
+    if (resolvedContextId !== targetSpace.userContextId) {
+      const res = updateSpaceRecord(spaces, targetSpace.id, { userContextId: resolvedContextId });
+      spaces = saveSpaces(res.list);
+      targetSpace = res.space || targetSpace;
     }
-  }
 
-  // Partition tabs: show tabs in target space (and pinned tabs), hide others
-  const targetTabs = [];
-  const otherTabs = [];
-  for (const tab of win.gBrowser.tabs) {
-    if (tab.pinned) {
-      targetTabs.push(tab);
-      continue;
+    if (win.gBrowser.selectedTab) {
+      state.lastTabBySpace.set(state.activeSpaceId, new WeakRef(win.gBrowser.selectedTab));
     }
-    const sid = getTabSpaceId(win, tab, DEFAULT_SPACE_ID);
-    if (sid === targetSpace.id) {
-      targetTabs.push(tab);
-    } else {
-      otherTabs.push(tab);
+
+    state.activeSpaceId = targetSpace.id;
+    if (typeof win.SessionStore?.setWindowValue === "function") {
+      try {
+        win.SessionStore.setWindowValue(win, WIN_SPACE_VALUE_KEY, targetSpace.id);
+      } catch {
+        // ignore
+      }
     }
-  }
 
-  // Show target tabs first so Firefox always has a visible tab to focus
-  for (const tab of targetTabs) {
-    if (tab.hidden && typeof win.gBrowser.showTab === "function") {
-      win.gBrowser.showTab(tab);
+    const targetTabs = [];
+    const otherTabs = [];
+    for (const tab of win.gBrowser.tabs) {
+      if (tab.closing) continue;
+      if (tab.pinned) {
+        targetTabs.push(tab);
+        continue;
+      }
+      const sid = getTabSpaceId(win, tab, DEFAULT_SPACE_ID);
+      if (sid === targetSpace.id) {
+        targetTabs.push(tab);
+      } else {
+        otherTabs.push(tab);
+      }
     }
-  }
 
-  // Pick or create a tab to focus in target space before hiding outgoing tabs
-  let nextSelected = state.lastTabBySpace.get(targetSpace.id)?.deref() || null;
-  if (!nextSelected || nextSelected.closing || !targetTabs.includes(nextSelected)) {
-    nextSelected = targetTabs.find((t) => !t.pinned) || targetTabs[0] || null;
-  }
-  if (!nextSelected) {
-    nextSelected = openTabInSpace(win, targetSpace, "about:newtab");
-  }
-  if (nextSelected && win.gBrowser.selectedTab !== nextSelected) {
-    win.gBrowser.selectedTab = nextSelected;
-  }
-
-  // Now hide tabs belonging to other spaces
-  for (const tab of otherTabs) {
-    if (tab === win.gBrowser.selectedTab) continue;
-    if (!tab.hidden && typeof win.gBrowser.hideTab === "function") {
-      win.gBrowser.hideTab(tab);
+    for (const tab of targetTabs) {
+      if (tab.hidden && typeof win.gBrowser.showTab === "function") {
+        win.gBrowser.showTab(tab);
+      }
     }
-  }
 
-  renderSpaceChrome(win);
-  return spaces.find((s) => s.id === targetSpace.id) || targetSpace;
+    const hasUnpinnedInTarget = targetTabs.some((t) => !t.pinned);
+    if (!preserveSelectedTab) {
+      let nextSelected = state.lastTabBySpace.get(targetSpace.id)?.deref() || null;
+      if (!nextSelected || nextSelected.closing || !targetTabs.includes(nextSelected)) {
+        nextSelected = targetTabs.find((t) => !t.pinned) || null;
+      }
+      if (!hasUnpinnedInTarget || forceCreateNewTab || !nextSelected) {
+        nextSelected = openTabInSpace(win, targetSpace, "about:newtab");
+      }
+      if (nextSelected && win.gBrowser.selectedTab !== nextSelected) {
+        win.gBrowser.selectedTab = nextSelected;
+      }
+    }
+
+    for (const tab of otherTabs) {
+      if (tab === win.gBrowser.selectedTab) continue;
+      if (!tab.hidden && typeof win.gBrowser.hideTab === "function") {
+        win.gBrowser.hideTab(tab);
+      }
+    }
+
+    renderSpaceChrome(win);
+    return spaces.find((s) => s.id === targetSpace.id) || targetSpace;
+  } finally {
+    state.switching = false;
+  }
 }
 
 export function cycleSpace(win, delta = 1) {
   const state = windowStates.get(win);
-  if (!state) return null;
+  if (!state || state.isPrivate || !isSpacesEnabled()) return null;
   const spaces = loadSpaces();
   if (spaces.length <= 1) return spaces[0] || null;
   const nextId = cycleSpaceId(spaces, state.activeSpaceId, delta);
@@ -577,9 +731,85 @@ export function createAndSwitchSpace(win, opts = {}) {
   const spaces = loadSpaces();
   const { space, list } = createSpaceRecord(spaces, opts);
   const cis = getContextualIdentityService(win);
-  space.userContextId = ensureSpaceContainer(space, cis);
+  if (!isPrivateWin(win)) {
+    space.userContextId = ensureSpaceContainer(space, cis);
+  }
   saveSpaces(list);
-  return switchSpace(win, space.id);
+  return switchSpace(win, space.id, { forceCreateNewTab: true });
+}
+
+export function updateSpace(win, id, patch = {}) {
+  const spaces = loadSpaces();
+  const prev = spaces.find((s) => s.id === id);
+  if (!prev) return null;
+  const res = updateSpaceRecord(spaces, id, patch);
+  if (!res.space) return null;
+
+  const cis = getContextualIdentityService(win);
+  // If toggling sharesSignIns from false -> true, remove orphaned container
+  if (!prev.sharesSignIns && res.space.sharesSignIns && prev.userContextId > 0) {
+    removeSpaceContainer(prev.userContextId, cis);
+  } else if (!res.space.sharesSignIns && res.space.id !== DEFAULT_SPACE_ID) {
+    const cid = ensureSpaceContainer(res.space, cis);
+    if (cid !== res.space.userContextId) {
+      const updatedRes = updateSpaceRecord(res.list, id, { userContextId: cid });
+      saveSpaces(updatedRes.list);
+      return updatedRes.space;
+    }
+  }
+  saveSpaces(res.list);
+  return res.space;
+}
+
+/**
+ * Safely deletes a non-default Space across ALL open windows:
+ * migrates any tabs tagged with `spaceId` to DEFAULT_SPACE_ID, switches away
+ * from `spaceId`, removes its backing Firefox Container, and persists the list.
+ */
+export function deleteSpace(spaceId, win = null) {
+  const spaces = loadSpaces();
+  const victim = spaces.find((s) => s.id === spaceId);
+  const res = deleteSpaceRecord(spaces, spaceId);
+  if (!res.deleted) return false;
+
+  saveSpaces(res.list);
+
+  // Reconcile all open browser windows so zero orphan/hidden zombie tabs remain
+  const wins = [];
+  if (typeof Services !== "undefined" && Services.wm?.getEnumerator) {
+    const enumWins = Services.wm.getEnumerator("navigator:browser");
+    while (enumWins.hasMoreElements()) {
+      wins.push(enumWins.getNext());
+    }
+  } else if (win) {
+    wins.push(win);
+  }
+
+  let cis = getContextualIdentityService(win);
+  for (const w of wins) {
+    if (!cis) cis = getContextualIdentityService(w);
+    const st = windowStates.get(w);
+    for (const tab of w.gBrowser?.tabs || []) {
+      if (getTabSpaceId(w, tab, null) === spaceId) {
+        setTabSpaceId(w, tab, DEFAULT_SPACE_ID);
+        if (tab.hidden && (!st || st.activeSpaceId === DEFAULT_SPACE_ID)) {
+          w.gBrowser.showTab?.(tab);
+        }
+      }
+    }
+    if (st) {
+      if (st.activeSpaceId === spaceId) {
+        switchSpace(w, DEFAULT_SPACE_ID);
+      } else {
+        renderSpaceChrome(w);
+      }
+    }
+  }
+
+  if (victim?.userContextId > 0) {
+    removeSpaceContainer(victim.userContextId, cis);
+  }
+  return true;
 }
 
 export function getActiveSpace(win) {
@@ -593,6 +823,7 @@ export function attachSpacesController(win) {
   if (!win || windowStates.has(win)) return;
 
   const ac = new AbortController();
+  const priv = isPrivateWin(win);
   let spaces = loadSpaces();
   if (
     typeof Services !== "undefined" &&
@@ -602,7 +833,7 @@ export function attachSpacesController(win) {
   }
 
   let initialSpaceId = spaces[0].id;
-  if (typeof win.SessionStore?.getWindowValue === "function") {
+  if (!priv && typeof win.SessionStore?.getWindowValue === "function") {
     try {
       const savedWinSpace = win.SessionStore.getWindowValue(win, WIN_SPACE_VALUE_KEY);
       if (savedWinSpace && spaces.some((s) => s.id === savedWinSpace)) {
@@ -615,27 +846,73 @@ export function attachSpacesController(win) {
 
   const state = {
     ac,
+    isPrivate: priv,
     activeSpaceId: initialSpaceId,
+    explicitSpaceId: undefined,
+    switching: false,
+    disabled: false,
+    origAddTab: null,
     lastTabBySpace: new Map(),
     cleanup: null,
   };
   windowStates.set(win, state);
 
-  // Tag untagged existing tabs with active space
-  for (const tab of win.gBrowser?.tabs || []) {
-    if (!tab.getAttribute(TAB_SPACE_VALUE_KEY)) {
-      setTabSpaceId(win, tab, initialSpaceId);
-    }
+  // Wrap gBrowser.addTab so Ctrl+T, '+', links & bookmarks automatically inherit active Space Container
+  if (!priv && typeof win.gBrowser?.addTab === "function") {
+    const origAddTab = win.gBrowser.addTab.bind(win.gBrowser);
+    state.origAddTab = win.gBrowser.addTab;
+    win.gBrowser.addTab = (uriString, options = {}) => {
+      if (
+        !state.disabled &&
+        !state.isPrivate &&
+        isSpacesEnabled() &&
+        options?.userContextId === undefined
+      ) {
+        const active = loadSpaces().find((s) => s.id === state.activeSpaceId);
+        if (active && !active.sharesSignIns && active.id !== DEFAULT_SPACE_ID) {
+          const cis = getContextualIdentityService(win);
+          const cid = ensureSpaceContainer(active, cis);
+          if (cid > 0) {
+            options = { ...options, userContextId: cid };
+          }
+        }
+      }
+      return origAddTab(uriString, options);
+    };
   }
 
-  renderSpaceChrome(win);
+  const reconcileRestoredWindow = () => {
+    if (state.disabled || state.isPrivate || !isSpacesEnabled()) return;
+    const currentSpaces = loadSpaces();
+    try {
+      const restoredWinSpace = win.SessionStore?.getWindowValue?.(win, WIN_SPACE_VALUE_KEY);
+      if (restoredWinSpace && currentSpaces.some((s) => s.id === restoredWinSpace)) {
+        state.activeSpaceId = restoredWinSpace;
+      }
+    } catch {
+      // ignore
+    }
+    for (const tab of win.gBrowser?.tabs || []) {
+      const existing = getTabSpaceId(win, tab, null);
+      if (!existing) {
+        setTabSpaceId(win, tab, state.activeSpaceId);
+      }
+    }
+    partitionWindowTabs(win, state.activeSpaceId);
+    renderSpaceChrome(win);
+  };
+
+  if (!priv) {
+    reconcileRestoredWindow();
+  }
 
   // Event delegation on #sidebar-container for Space Dock clicks (single listener!)
-  const sidebarContainer = win.document.getElementById("sidebar-container");
+  const sidebarContainer = win.document?.getElementById("sidebar-container");
   if (sidebarContainer) {
     sidebarContainer.addEventListener(
       "click",
       (ev) => {
+        if (!isSpacesEnabled() || state.isPrivate) return;
         const btn = ev.target?.closest?.(".breeze-space-dot");
         if (!btn) return;
         if (btn.getAttribute("data-action") === "add-space") {
@@ -649,30 +926,102 @@ export function attachSpacesController(win) {
     );
   }
 
+  win.addEventListener("SSWindowStateReady", reconcileRestoredWindow, { signal: ac.signal });
+
   const tabContainer = win.gBrowser?.tabContainer;
   if (tabContainer) {
     tabContainer.addEventListener(
       "TabOpen",
       (ev) => {
+        if (state.isPrivate || !isSpacesEnabled()) return;
         const tab = ev?.target;
-        if (tab && !tab.getAttribute(TAB_SPACE_VALUE_KEY)) {
-          setTabSpaceId(win, tab, state.activeSpaceId);
+        if (tab) {
+          const existing = getTabSpaceId(win, tab, null);
+          if (!existing) {
+            const targetSid = state.explicitSpaceId || state.activeSpaceId;
+            setTabSpaceId(win, tab, targetSid);
+          }
         }
-        renderSpaceChrome(win);
+        updateSpaceCountBadge(win);
       },
       { signal: ac.signal }
     );
+
+    tabContainer.addEventListener(
+      "SSTabRestored",
+      (ev) => {
+        if (state.isPrivate || !isSpacesEnabled()) return;
+        const tab = ev?.target;
+        if (tab) {
+          const sid = getTabSpaceId(win, tab, state.activeSpaceId);
+          setTabSpaceId(win, tab, sid);
+          partitionWindowTabs(win, state.activeSpaceId);
+        }
+        updateSpaceCountBadge(win);
+      },
+      { signal: ac.signal }
+    );
+
     tabContainer.addEventListener(
       "TabClose",
-      () => {
-        renderSpaceChrome(win);
+      (ev) => {
+        if (state.isPrivate || !isSpacesEnabled() || state.switching) {
+          updateSpaceCountBadge(win);
+          return;
+        }
+        const closingTab = ev?.target;
+        if (closingTab && !closingTab.pinned && !win.closed) {
+          const activeSpaces = loadSpaces();
+          const active = activeSpaces.find((s) => s.id === state.activeSpaceId) || activeSpaces[0];
+          const remainingVisibleUnpinned = Array.from(win.gBrowser?.tabs || []).filter(
+            (t) =>
+              t !== closingTab &&
+              !t.closing &&
+              !t.pinned &&
+              !t.hidden &&
+              getTabSpaceId(win, t, DEFAULT_SPACE_ID) === active.id
+          );
+          const hasHiddenOtherSpaces = Array.from(win.gBrowser?.tabs || []).some(
+            (t) => t !== closingTab && !t.closing && t.hidden
+          );
+          if (remainingVisibleUnpinned.length === 0 && hasHiddenOtherSpaces) {
+            openTabInSpace(win, active, "about:newtab");
+          }
+        }
+        updateSpaceCountBadge(win);
+      },
+      { signal: ac.signal }
+    );
+
+    tabContainer.addEventListener(
+      "TabSelect",
+      (ev) => {
+        if (state.isPrivate || !isSpacesEnabled() || state.switching) return;
+        const tab = ev?.target;
+        if (!tab || tab.pinned) return;
+        const tabSid = getTabSpaceId(win, tab, null);
+        if (tabSid && tabSid !== state.activeSpaceId) {
+          const spacesNow = loadSpaces();
+          if (spacesNow.some((s) => s.id === tabSid)) {
+            switchSpace(win, tabSid, { preserveSelectedTab: true });
+          }
+        }
       },
       { signal: ac.signal }
     );
   }
 
   const prefObserver = {
-    observe() {
+    observe(_s, _t, data) {
+      if (state.switching) return;
+      if (data === "breeze.spaces.enabled") {
+        if (!isSpacesEnabled()) {
+          unhideAllWindowTabs(win);
+          clearSpaceChrome(win);
+          return;
+        }
+        partitionWindowTabs(win, state.activeSpaceId);
+      }
       renderSpaceChrome(win);
     },
   };
@@ -681,7 +1030,16 @@ export function attachSpacesController(win) {
   }
 
   const cleanup = () => {
+    if (!windowStates.has(win)) return;
+    state.disabled = true;
     ac.abort();
+    if (state.origAddTab && win.gBrowser) {
+      try {
+        win.gBrowser.addTab = state.origAddTab;
+      } catch {
+        // ignore
+      }
+    }
     if (typeof Services !== "undefined") {
       try {
         Services.prefs.removeObserver("breeze.spaces.", prefObserver);
@@ -689,8 +1047,7 @@ export function attachSpacesController(win) {
         // ignore
       }
     }
-    win.document?.getElementById("breeze-space-header")?.remove();
-    win.document?.getElementById("breeze-space-dock")?.remove();
+    clearSpaceChrome(win);
     state.lastTabBySpace.clear();
     windowStates.delete(win);
   };

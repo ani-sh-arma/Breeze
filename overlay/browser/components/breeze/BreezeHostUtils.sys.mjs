@@ -7,7 +7,7 @@
  * BreezeShield, BreezeCurtain, BreezeDusk, and BreezeTabSleep.
  */
 
-const SCHEME_PREFIX_RE = /^[a-z][a-z0-9+.-]*:(?!\d+(?:\/|$))/i;
+const SCHEME_PREFIX_RE = /^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i;
 const WWW_MULTI_LABEL_RE = /^www\.(?=[^.]+\.[^.]+$)/i;
 
 /**

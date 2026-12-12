@@ -6,16 +6,18 @@
  * BreezeTabSleep — Native low-RAM Tab Sleep & Auto-Expiry Engine.
  *
  * Ports Breeze's legacy Tab Sleep features (sleepPace, lazyBackgroundTabs,
- * dimSleepingTabs, tabLifeHours, keepAwakeHosts) directly onto Firefox's native
- * `gBrowser.discardBrowser(tab, true)` primitive.
+ * dimSleepingTabs, tabLifeHours, keepAwakeHosts) directly onto Firefox 162's native
+ * `gBrowser.discardBrowser(tab, { forceDiscard: false, renderDiscarded: true })`.
  *
  * Anti-Zen Guarantees:
- *  - Single shared 60-second timer (zero per-tab timers, zero < 5000ms polling).
- *  - WeakMap<Tab, number> activity tracking + WeakMap<ChromeWindow, Controller>
- *    so closed tabs/windows are immediately GC-eligible (zero ghost windows).
+ *  - Single shared 60-second timer (paused automatically when pace === "never" && tabLifeHours <= 0,
+ *    and guaranteed cancelled on quit-application / last window unload).
+ *  - WeakMap<Tab, number> activity tracking + WeakMap<ChromeWindow, Controller> (zero ghost windows).
  *  - Never discards active, visible split-view, audible, Picture-in-Picture,
- *    WebRTC media-sharing, internal, or keepAwakeHosts tabs.
+ *    WebRTC, busy/loading, beforeunload, internal, or keepAwakeHosts tabs.
  */
+
+import { normalizeHttpHost } from "./BreezeHostUtils.sys.mjs";
 
 export const SLEEP_PACE_MINUTES = Object.freeze({
   never: 0,
@@ -32,33 +34,22 @@ const INTERNAL_SCHEMES = new Set([
   "resource:",
   "moz-extension:",
   "view-source:",
+  "blob:",
+  "data:",
+  "file:",
+  "devtools:",
 ]);
 
 /**
  * Normalizes a hostname or URL to a lowercase bare hostname without leading `www.`.
  */
 export function normalizeHost(hostOrUrl) {
-  if (!hostOrUrl || typeof hostOrUrl !== "string") return "";
-  const trimmed = hostOrUrl.trim().toLowerCase();
-  if (!trimmed) return "";
-
-  let host = trimmed;
-  if (trimmed.includes("://")) {
-    try {
-      host = new URL(trimmed).hostname.toLowerCase();
-    } catch {
-      return "";
-    }
-  } else {
-    // Strip path/port if someone passed "example.com:8080/foo"
-    host = trimmed.split("/")[0].split(":")[0];
-  }
-
-  return host.replace(/^www\./, "");
+  return normalizeHttpHost(hostOrUrl, { stripWww: true });
 }
 
 /**
  * Parses `breeze.sleep.keepAwakeHosts` (either JSON array or comma/newline-separated list).
+ * Rejects empty wildcard patterns such as "*.".
  */
 export function parseKeepAwakeHosts(raw) {
   if (!raw) return [];
@@ -69,7 +60,10 @@ export function parseKeepAwakeHosts(raw) {
           .map((item) => {
             const s = String(item || "").trim().toLowerCase();
             if (!s) return "";
-            if (s.startsWith("*.")) return "*." + normalizeHost(s.slice(2));
+            if (s.startsWith("*.")) {
+              const sub = normalizeHost(s.slice(2));
+              return sub ? `*.${sub}` : "";
+            }
             return normalizeHost(s);
           })
           .filter(Boolean)
@@ -94,8 +88,8 @@ export function serializeKeepAwakeHosts(hosts) {
 }
 
 /**
- * Returns true if `urlOrHost` matches any entry in `keepAwakeHosts`
- * (supports exact domains, subdomains of bare domains, and `*.domain.com` wildcards).
+ * Returns true if `urlOrHost` matches any entry in `keepAwakeHosts`.
+ * Exact entries ("google.com") match only that exact host; wildcards ("*.slack.com") match apex & subdomains.
  */
 export function isHostKeptAwake(urlOrHost, keepAwakeHosts = []) {
   const host = normalizeHost(urlOrHost);
@@ -111,7 +105,7 @@ export function isHostKeptAwake(urlOrHost, keepAwakeHosts = []) {
       }
     } else {
       const normalized = normalizeHost(pattern);
-      if (normalized && (host === normalized || host.endsWith("." + normalized))) {
+      if (normalized && host === normalized) {
         return true;
       }
     }
@@ -145,6 +139,7 @@ export function isTabEligibleForSleep(tabState, policy, nowMs = Date.now()) {
   if (tabState.selected) return { eligible: false, reason: "active" };
   if (tabState.splitVisible) return { eligible: false, reason: "split-visible" };
   if (tabState.alreadyDiscarded) return { eligible: false, reason: "already-discarded" };
+  if (tabState.busy) return { eligible: false, reason: "loading" };
   if (tabState.audible) return { eligible: false, reason: "audible" };
   if (tabState.pictureInPicture) return { eligible: false, reason: "pip" };
   if (tabState.webrtcActive) return { eligible: false, reason: "webrtc" };
@@ -178,6 +173,8 @@ export function isTabExpired(tabState, tabLifeHours, nowMs = Date.now()) {
     tabState.audible ||
     tabState.pictureInPicture ||
     tabState.webrtcActive ||
+    tabState.hasBeforeUnload ||
+    tabState.lastInSpace ||
     isInternalUrl(tabState.url)
   ) {
     return false;
@@ -194,9 +191,10 @@ export function isTabExpired(tabState, tabLifeHours, nowMs = Date.now()) {
 
 const tabLastActive = new WeakMap();
 const windowControllers = new WeakMap();
-const activeWindows = new Set(); // Cleaned strictly on window unload (holds WeakRefs)
+const activeWindows = new Set(); // Holds WeakRefs cleaned on window unload
 
 let sharedTimer = null;
+let shutdownObserver = null;
 
 export function readSleepPolicy(prefsBranch = typeof Services !== "undefined" ? Services.prefs : null) {
   if (!prefsBranch) {
@@ -219,10 +217,15 @@ export function readSleepPolicy(prefsBranch = typeof Services !== "undefined" ? 
   };
 }
 
-function snapshotTabState(win, tab, policy, nowMs) {
+function isSleepTimerNeeded(policy = readSleepPolicy()) {
+  return getSleepThresholdMs(policy.pace) > 0 || Number(policy.tabLifeHours) > 0;
+}
+
+function snapshotTabState(win, tab, policy, nowMs, spaceTabCounts = null) {
   const browser = tab?.linkedBrowser;
   const url = browser?.currentURI?.spec || tab?.getAttribute?.("breeze-url") || "";
   const alreadyDiscarded = !tab?.linkedPanel || tab?.hasAttribute?.("pending");
+  const selected = tab === win?.gBrowser?.selectedTab;
   const splitVisible = Boolean(
     tab?.splitview && win?.gBrowser?.selectedTab?.splitview === tab.splitview
   );
@@ -231,19 +234,30 @@ function snapshotTabState(win, tab, policy, nowMs) {
   );
   const pictureInPicture = Boolean(tab?.hasAttribute?.("pictureinpicture"));
   const audible = Boolean(tab?.soundPlaying && !tab?.muted);
+  const busy = Boolean(tab?.hasAttribute?.("busy"));
   const inGroup = Boolean(tab?.group);
+  const hasBeforeUnload = Boolean(browser?.hasBeforeUnload);
 
-  if (!tabLastActive.has(tab)) {
+  if (selected || splitVisible || audible || pictureInPicture || webrtcActive || busy || !tabLastActive.has(tab)) {
     tabLastActive.set(tab, nowMs);
   }
 
+  let lastInSpace = false;
+  if (spaceTabCounts) {
+    const sid = tab.getAttribute?.("breeze-space-id") || "__default";
+    lastInSpace = (spaceTabCounts.get(sid) || 0) <= 1;
+  }
+
   return {
-    selected: tab === win?.gBrowser?.selectedTab,
+    selected,
     splitVisible,
     alreadyDiscarded,
+    busy,
     audible,
     pictureInPicture,
     webrtcActive,
+    hasBeforeUnload,
+    lastInSpace,
     pinned: Boolean(tab?.pinned),
     inGroup,
     url,
@@ -258,27 +272,58 @@ export function markTabActive(tab, nowMs = Date.now()) {
   tab.removeAttribute?.("breeze-sleeping");
 }
 
-export function applySleepChromeAttrs(win, policy = readSleepPolicy()) {
+function setBoolPrefIfChanged(key, desired) {
+  if (typeof Services === "undefined") return;
+  try {
+    if (Services.prefs.getBoolPref(key, !desired) !== Boolean(desired)) {
+      Services.prefs.setBoolPref(key, Boolean(desired));
+    }
+  } catch {
+    // ignore locked prefs
+  }
+}
+
+export function syncWindowKeepAwakeBadges(win, keepAwakeHosts = readSleepPolicy().keepAwakeHosts) {
+  const tabs = win?.gBrowser?.tabs;
+  if (!tabs) return;
+  for (const tab of tabs) {
+    const url = tab?.linkedBrowser?.currentURI?.spec || "";
+    if (!isInternalUrl(url) && isHostKeptAwake(url, keepAwakeHosts)) {
+      tab.setAttribute("breeze-keep-awake", "true");
+    } else {
+      tab.removeAttribute("breeze-keep-awake");
+    }
+  }
+}
+
+function syncAllWindowsKeepAwakeBadges(keepAwakeHosts) {
+  for (const ref of Array.from(activeWindows)) {
+    const w = ref.deref();
+    if (!w || w.closed) {
+      activeWindows.delete(ref);
+      continue;
+    }
+    syncWindowKeepAwakeBadges(w, keepAwakeHosts);
+  }
+}
+
+export function applySleepChromeAttrs(win, policy = readSleepPolicy(), { syncGlobalPrefs = true } = {}) {
   const root = win?.document?.documentElement;
   if (!root) return;
   root.setAttribute("breeze-dim-sleeping", policy.dimSleepingTabs ? "true" : "false");
+  syncWindowKeepAwakeBadges(win, policy.keepAwakeHosts);
 
-  if (typeof Services !== "undefined") {
-    try {
-      Services.prefs.setBoolPref(
-        "browser.sessionstore.restore_on_demand",
-        Boolean(policy.lazyBackgroundTabs)
-      );
-      Services.prefs.setBoolPref(
-        "browser.tabs.fadeOutUnloadedTabs",
-        Boolean(policy.dimSleepingTabs)
-      );
-      Services.prefs.setBoolPref(
-        "browser.tabs.fadeOutExplicitlyUnloadedTabs",
-        Boolean(policy.dimSleepingTabs)
-      );
-    } catch {
-      // ignore locked prefs
+  if (syncGlobalPrefs) {
+    setBoolPrefIfChanged("browser.sessionstore.restore_on_demand", Boolean(policy.lazyBackgroundTabs));
+    setBoolPrefIfChanged("browser.tabs.fadeOutUnloadedTabs", Boolean(policy.dimSleepingTabs));
+    setBoolPrefIfChanged("browser.tabs.fadeOutExplicitlyUnloadedTabs", Boolean(policy.dimSleepingTabs));
+  }
+
+  if (activeWindows.size > 0) {
+    if (isSleepTimerNeeded(policy)) {
+      ensureSharedTimer();
+    } else {
+      stopSharedTimer();
     }
   }
 }
@@ -287,9 +332,16 @@ export function sleepTabNow(win, tab) {
   if (!win?.gBrowser || !tab || tab === win.gBrowser.selectedTab) return false;
   if (!tab.linkedPanel || tab.hasAttribute("pending")) return false;
   try {
-    win.gBrowser.discardBrowser(tab, true);
-    tab.setAttribute("breeze-sleeping", "true");
-    return true;
+    const discarded = win.gBrowser.discardBrowser(tab, {
+      forceDiscard: false,
+      renderDiscarded: true,
+    });
+    if (discarded === false) return false;
+    if (!tab.linkedPanel || tab.hasAttribute("pending")) {
+      tab.setAttribute("breeze-sleeping", "true");
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -301,44 +353,65 @@ export function toggleKeepAwakeForTab(win, tab = win?.gBrowser?.selectedTab) {
   const host = normalizeHost(url);
   if (!host || isInternalUrl(url)) return { keptAwake: false, host: "" };
 
-  const current = new Set(
-    parseKeepAwakeHosts(Services.prefs.getStringPref("breeze.sleep.keepAwakeHosts", ""))
+  const currentList = parseKeepAwakeHosts(
+    Services.prefs.getStringPref("breeze.sleep.keepAwakeHosts", "")
   );
+  const nextSet = new Set(currentList);
   let keptAwake;
-  if (current.has(host)) {
-    current.delete(host);
+
+  if (nextSet.has(host)) {
+    nextSet.delete(host);
     keptAwake = false;
   } else {
-    current.add(host);
-    keptAwake = true;
+    // Check if an existing wildcard (e.g. *.slack.com) already covers this host
+    const matchingWildcards = currentList.filter((pattern) => {
+      if (!pattern.startsWith("*.")) return false;
+      const suffix = normalizeHost(pattern.slice(2));
+      return suffix && (host === suffix || host.endsWith("." + suffix));
+    });
+    if (matchingWildcards.length > 0) {
+      for (const w of matchingWildcards) nextSet.delete(w);
+      keptAwake = false;
+    } else {
+      nextSet.add(host);
+      keptAwake = true;
+    }
   }
-  Services.prefs.setStringPref("breeze.sleep.keepAwakeHosts", serializeKeepAwakeHosts(Array.from(current)));
-  if (keptAwake) {
-    tab.setAttribute("breeze-keep-awake", "true");
-  } else {
-    tab.removeAttribute("breeze-keep-awake");
-  }
+
+  const nextArr = Array.from(nextSet);
+  Services.prefs.setStringPref("breeze.sleep.keepAwakeHosts", serializeKeepAwakeHosts(nextArr));
+  syncAllWindowsKeepAwakeBadges(nextArr);
+  syncWindowKeepAwakeBadges(win, nextArr);
   return { keptAwake, host };
 }
 
 /**
- * Sweeps all tabs in a ChromeWindow, discarding idle tabs and optionally closing expired ones.
+ * Sweeps all tabs in a ChromeWindow, discarding idle tabs and safely closing expired ones.
  */
 export function sweepWindowTabs(win, { nowMs = Date.now(), policy = readSleepPolicy() } = {}) {
   const result = { checked: 0, discarded: 0, expired: 0, skipped: {} };
   const tabs = win?.gBrowser?.tabs;
   if (!tabs) return result;
 
+  const spaceTabCounts = new Map();
+  for (const t of tabs) {
+    if (!t || t.closing) continue;
+    const sid = t.getAttribute?.("breeze-space-id") || "__default";
+    spaceTabCounts.set(sid, (spaceTabCounts.get(sid) || 0) + 1);
+  }
+
   // Iterate backward so removals (if tabLifeHours > 0) do not shift indices
   for (let i = tabs.length - 1; i >= 0; i--) {
     const tab = tabs[i];
-    if (!tab) continue;
+    if (!tab || tab.closing) continue;
     result.checked++;
 
-    const state = snapshotTabState(win, tab, policy, nowMs);
+    const state = snapshotTabState(win, tab, policy, nowMs, spaceTabCounts);
     if (isTabExpired(state, policy.tabLifeHours, nowMs)) {
       try {
-        win.gBrowser.removeTab(tab);
+        win.gBrowser.removeTab(tab, { animate: false });
+        const sid = tab.getAttribute?.("breeze-space-id") || "__default";
+        spaceTabCounts.set(sid, Math.max(0, (spaceTabCounts.get(sid) || 1) - 1));
         result.expired++;
         continue;
       } catch {
@@ -362,6 +435,10 @@ export function sweepWindowTabs(win, { nowMs = Date.now(), policy = readSleepPol
 function runGlobalSweep() {
   const nowMs = Date.now();
   const policy = readSleepPolicy();
+  if (!isSleepTimerNeeded(policy)) {
+    stopSharedTimer();
+    return;
+  }
   for (const ref of Array.from(activeWindows)) {
     const win = ref.deref();
     if (!win || win.closed) {
@@ -376,7 +453,22 @@ function runGlobalSweep() {
 }
 
 function ensureSharedTimer() {
-  if (sharedTimer) return;
+  if (sharedTimer || !isSleepTimerNeeded()) return;
+  if (typeof Services !== "undefined" && Services.obs && !shutdownObserver) {
+    shutdownObserver = {
+      observe(_s, topic) {
+        if (topic === "quit-application") {
+          stopSharedTimer();
+        }
+      },
+    };
+    try {
+      Services.obs.addObserver(shutdownObserver, "quit-application");
+    } catch {
+      shutdownObserver = null;
+    }
+  }
+
   if (typeof Cc !== "undefined" && typeof Ci !== "undefined") {
     const timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
     timer.initWithCallback(
@@ -396,13 +488,22 @@ function ensureSharedTimer() {
 }
 
 function stopSharedTimer() {
-  if (!sharedTimer) return;
-  try {
-    sharedTimer.cancel();
-  } catch {
-    // ignore
+  if (sharedTimer) {
+    try {
+      sharedTimer.cancel();
+    } catch {
+      // ignore
+    }
+    sharedTimer = null;
   }
-  sharedTimer = null;
+  if (shutdownObserver && typeof Services !== "undefined" && Services.obs) {
+    try {
+      Services.obs.removeObserver(shutdownObserver, "quit-application");
+    } catch {
+      // ignore
+    }
+    shutdownObserver = null;
+  }
 }
 
 export function attachTabSleepController(win) {
@@ -411,7 +512,6 @@ export function attachTabSleepController(win) {
   const ac = new AbortController();
   const winRef = new WeakRef(win);
   activeWindows.add(winRef);
-  ensureSharedTimer();
 
   const nowMs = Date.now();
   if (win.gBrowser?.tabs) {
@@ -423,14 +523,26 @@ export function attachTabSleepController(win) {
   applySleepChromeAttrs(win);
 
   const onTabSelect = (ev) => {
+    const now = Date.now();
+    if (ev?.detail?.previousTab) {
+      markTabActive(ev.detail.previousTab, now);
+    }
     const tab = ev?.target || win.gBrowser?.selectedTab;
-    markTabActive(tab, Date.now());
+    markTabActive(tab, now);
   };
 
   const onTabOpen = (ev) => {
     const tab = ev?.target;
     if (tab) {
       tabLastActive.set(tab, Date.now());
+      syncWindowKeepAwakeBadges(win);
+    }
+  };
+
+  const onTabWake = (ev) => {
+    const tab = ev?.target;
+    if (tab) {
+      markTabActive(tab, Date.now());
     }
   };
 
@@ -438,11 +550,41 @@ export function attachTabSleepController(win) {
   if (tabContainer) {
     tabContainer.addEventListener("TabSelect", onTabSelect, { signal: ac.signal });
     tabContainer.addEventListener("TabOpen", onTabOpen, { signal: ac.signal });
+    tabContainer.addEventListener("TabBrowserInserted", onTabWake, { signal: ac.signal });
+  }
+
+  let progressListener = null;
+  if (win.gBrowser && typeof win.gBrowser.addTabsProgressListener === "function" && typeof Ci !== "undefined") {
+    progressListener = {
+      onLocationChange(aBrowser, aWebProgress) {
+        if (aWebProgress && !aWebProgress.isTopLevel) return;
+        const tab = win.gBrowser?.getTabForBrowser?.(aBrowser);
+        if (!tab) return;
+        const policy = readSleepPolicy();
+        const url = aBrowser?.currentURI?.spec || "";
+        if (!isInternalUrl(url) && isHostKeptAwake(url, policy.keepAwakeHosts)) {
+          tab.setAttribute("breeze-keep-awake", "true");
+        } else {
+          tab.removeAttribute("breeze-keep-awake");
+        }
+      },
+      QueryInterface:
+        typeof ChromeUtils !== "undefined"
+          ? ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"])
+          : undefined,
+    };
+    try {
+      win.gBrowser.addTabsProgressListener(progressListener);
+    } catch {
+      progressListener = null;
+    }
   }
 
   const prefObserver = {
-    observe() {
-      applySleepChromeAttrs(win);
+    observe(_s, _t, data) {
+      const syncGlobals =
+        data === "breeze.sleep.lazyBackgroundTabs" || data === "breeze.sleep.dimSleepingTabs";
+      applySleepChromeAttrs(win, readSleepPolicy(), { syncGlobalPrefs: syncGlobals });
     },
   };
 
@@ -451,10 +593,18 @@ export function attachTabSleepController(win) {
   }
 
   const cleanup = () => {
+    if (!windowControllers.has(win)) return;
     ac.abort();
     activeWindows.delete(winRef);
     if (activeWindows.size === 0) {
       stopSharedTimer();
+    }
+    if (progressListener && win.gBrowser?.removeTabsProgressListener) {
+      try {
+        win.gBrowser.removeTabsProgressListener(progressListener);
+      } catch {
+        // ignore
+      }
     }
     if (typeof Services !== "undefined") {
       try {

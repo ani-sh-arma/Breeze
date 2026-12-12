@@ -5,16 +5,15 @@
 
 const {
   attachSpacesController,
-  detachSpacesController,
   createAndSwitchSpace,
   switchSpace,
   cycleSpace,
+  deleteSpace,
   DEFAULT_SPACE_ID,
 } = ChromeUtils.importESModule("resource:///modules/breeze/BreezeSpaces.sys.mjs");
 
 const {
   attachTabSleepController,
-  detachTabSleepController,
   sweepWindowTabs,
   markTabActive,
 } = ChromeUtils.importESModule("resource:///modules/breeze/BreezeTabSleep.sys.mjs");
@@ -23,11 +22,41 @@ add_task(async function test_breeze_phase2_spaces_and_tab_sleep() {
   attachSpacesController(window);
   attachTabSleepController(window);
 
+  const initialTab = gBrowser.selectedTab;
+  let workSpace = null;
+
+  registerCleanupFunction(() => {
+    try {
+      switchSpace(window, DEFAULT_SPACE_ID);
+    } catch {}
+    if (workSpace) {
+      try {
+        deleteSpace(workSpace.id, window);
+      } catch {}
+    }
+    for (const t of Array.from(gBrowser.tabs)) {
+      if (t !== initialTab) {
+        try {
+          BrowserTestUtils.removeTab(t);
+        } catch {}
+      } else if (t.hidden) {
+        gBrowser.showTab(t);
+      }
+    }
+    Services.prefs.clearUserPref("breeze.spaces.list");
+    Services.prefs.clearUserPref("breeze.sleep.keepAwakeHosts");
+  });
+
   ok(document.getElementById("breeze-space-header"), "Space header mounted");
   ok(document.getElementById("breeze-space-dock"), "Space dock mounted");
 
-  const workSpace = createAndSwitchSpace(window, { name: "Work", colour: 1, icon: "briefcase" });
+  workSpace = createAndSwitchSpace(window, { name: "Work", colour: 1, icon: "briefcase" });
   ok(workSpace.userContextId > 0, "Isolated Work space gets its own Container userContextId");
+
+  // Tabs opened in an active isolated Space inherit its Container
+  const inheritedTab = BrowserTestUtils.addTab(gBrowser, "https://example.com/work-only");
+  is(inheritedTab.userContextId, workSpace.userContextId, "New tab inherits active Space userContextId");
+  BrowserTestUtils.removeTab(inheritedTab);
 
   const switchedBack = switchSpace(window, DEFAULT_SPACE_ID);
   is(switchedBack.id, DEFAULT_SPACE_ID, "Switched back to Personal space");
@@ -47,6 +76,6 @@ add_task(async function test_breeze_phase2_spaces_and_tab_sleep() {
   ok(!bgTab.linkedPanel || bgTab.hasAttribute("pending"), "Discarded tab has pending state");
 
   BrowserTestUtils.removeTab(bgTab);
-  detachTabSleepController(window);
-  detachSpacesController(window);
+  ok(deleteSpace(workSpace.id, window), "deleteSpace cleans container and restores Personal tabs");
+  workSpace = null;
 });
