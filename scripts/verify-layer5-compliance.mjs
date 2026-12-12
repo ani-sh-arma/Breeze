@@ -48,32 +48,48 @@ export async function runLayer5() {
 
   const gecko = await launchGeckoBiDi({ name: 'layer5-compliance', applyBreezePrefs: true });
   try {
-    await gecko.registerBreezeModules();
+    const moduleBase = await gecko.registerBreezeModules();
+    const modSpec = (name) => JSON.stringify(`${moduleBase}${name}`);
 
-    await runCheck('Content-to-Chrome Isolation (with BreezeCurtain & BreezeDusk JSWindowActors active): untrusted page has zero privileged APIs', async () => {
-      await gecko.chromeEval(`(() => {
-        const curtain = ChromeUtils.importESModule("resource://breeze-overlay/BreezeCurtainParent.sys.mjs");
-        const dusk = ChromeUtils.importESModule("resource://breeze-overlay/BreezeDuskParent.sys.mjs");
-        curtain.registerCurtainActor("resource://breeze-overlay/");
-        dusk.registerDuskActor("resource://breeze-overlay/");
-        return true;
-      })()`);
-
+    await runCheck('Content-to-Chrome Isolation (with active Curtain rule & Dusk darkening): untrusted page has zero privileged APIs & cannot fetch chrome://', async () => {
       await gecko.navigate(gecko.contentContext, url);
+
+      await gecko.chromeEval(`(async () => {
+        const curtain = ChromeUtils.importESModule(${modSpec('BreezeCurtainParent.sys.mjs')});
+        const dusk = ChromeUtils.importESModule(${modSpec('BreezeDuskParent.sys.mjs')});
+        curtain.registerCurtainActor(${JSON.stringify(moduleBase)});
+        dusk.registerDuskActor(${JSON.stringify(moduleBase)});
+        curtain.hideSelectorOnCurrentSite(window, "#ad", "Ad Probe");
+        await dusk.toggleDuskForTab(window);
+        return true;
+      })()`, { awaitPromise: true });
+
       const raw = await gecko.contentEval(
         gecko.contentContext,
-        `JSON.stringify({
-          ChromeUtils: typeof globalThis.ChromeUtils,
-          Services: typeof globalThis.Services,
-          Ci: typeof globalThis.Ci,
-          Cc: typeof globalThis.Cc,
-          ComponentsClasses: typeof (globalThis.Components && globalThis.Components.classes),
-          ComponentsUtils: typeof (globalThis.Components && globalThis.Components.utils),
-          BreezePrefs: typeof globalThis.BreezePrefs,
-          BreezeCurtain: typeof globalThis.BreezeCurtain,
-          BreezeDusk: typeof globalThis.BreezeDusk,
-          isSecureContext: globalThis.isSecureContext,
-        })`
+        `(async () => {
+          let chromeFetchBlocked = false;
+          try {
+            await fetch("chrome://breeze/content/breeze-preferences.xhtml");
+          } catch {
+            chromeFetchBlocked = true;
+          }
+          return JSON.stringify({
+            ChromeUtils: typeof globalThis.ChromeUtils,
+            Services: typeof globalThis.Services,
+            Ci: typeof globalThis.Ci,
+            Cc: typeof globalThis.Cc,
+            ComponentsClasses: typeof (globalThis.Components && globalThis.Components.classes),
+            ComponentsUtils: typeof (globalThis.Components && globalThis.Components.utils),
+            BreezePrefs: typeof globalThis.BreezePrefs,
+            BreezeCurtain: typeof globalThis.BreezeCurtain,
+            BreezeDusk: typeof globalThis.BreezeDusk,
+            isSecureContext: globalThis.isSecureContext,
+            adDisplay: getComputedStyle(document.getElementById("ad")).display,
+            duskActive: getComputedStyle(document.documentElement).filter.includes("invert("),
+            chromeFetchBlocked,
+          });
+        })()`,
+        { awaitPromise: true }
       );
       const res = JSON.parse(raw);
       assert.equal(res.ChromeUtils, 'undefined');
@@ -86,13 +102,17 @@ export async function runLayer5() {
       assert.equal(res.BreezeCurtain, 'undefined');
       assert.equal(res.BreezeDusk, 'undefined');
       assert.equal(res.isSecureContext, true, '127.0.0.1 loopback must be a W3C Secure Context');
+      assert.equal(res.adDisplay, 'none', 'Curtain must be actively hiding #ad on probed page');
+      assert.equal(res.duskActive, true, 'Dusk must be actively darkening probed page');
+      assert.equal(res.chromeFetchBlocked, true, 'Untrusted content must not be able to fetch chrome:// URLs');
       return res;
     });
 
-    await runCheck('Runtime Security Invariants: Fission, Linux Content Sandbox >= 4, HTTPS-Only, dFPI, ETP Strict, TLS >= 1.2', async () => {
+    await runCheck('Runtime Security Invariants: Fission, Linux Content Sandbox >= 4, narrowed whitelist, HTTPS-Only, dFPI, ETP Strict, TLS >= 1.2', async () => {
       const raw = await gecko.chromeEval(`JSON.stringify({
         fission: Services.prefs.getBoolPref("fission.autostart", false),
         sandboxLevel: Services.prefs.getIntPref("security.sandbox.content.level", 0),
+        readWhitelist: Services.prefs.getStringPref("security.sandbox.content.read_path_whitelist", ""),
         httpsOnly: Services.prefs.getBoolPref("dom.security.https_only_mode", false),
         gpc: Services.prefs.getBoolPref("privacy.globalprivacycontrol.enabled", false),
         cookieBehavior: Services.prefs.getIntPref("network.cookie.cookieBehavior", -1),
@@ -102,6 +122,13 @@ export async function runLayer5() {
       const res = JSON.parse(raw);
       assert.equal(res.fission, true);
       assert.ok(res.sandboxLevel >= 4, `Content sandbox level (${res.sandboxLevel}) must be >= 4`);
+      if (gecko.mode === 'built-breeze') {
+        assert.equal(res.readWhitelist, '', 'Built Breeze must have empty content read_path_whitelist');
+      } else {
+        const entries = res.readWhitelist.split(',').map((s) => s.trim()).filter(Boolean);
+        assert.equal(entries.length, 2, `Expected strictly 2 child actor paths in whitelist, got: ${res.readWhitelist}`);
+        assert.ok(entries.every((e) => e.endsWith('Child.sys.mjs')), `Directory wildcard disallowed in whitelist: ${res.readWhitelist}`);
+      }
       assert.equal(res.httpsOnly, true);
       assert.equal(res.gpc, true);
       assert.equal(res.cookieBehavior, 5);
@@ -122,6 +149,9 @@ export async function runLayer5() {
     assert.match(apparmor, /abi <abi\/4\.0>,/);
     assert.match(apparmor, /\buserns,/);
 
+    const aaCheck = spawnSync('apparmor_parser', ['-p', apparmorPath], { encoding: 'utf8' });
+    assert.equal(aaCheck.status, 0, `apparmor_parser -p failed:\n${aaCheck.stdout}\n${aaCheck.stderr}`);
+
     const desktop = fs.readFileSync(desktopPath, 'utf8');
     assert.match(desktop, /^\[Desktop Entry\]/m);
     assert.match(desktop, /^Categories=.*WebBrowser;/m);
@@ -134,7 +164,7 @@ export async function runLayer5() {
       `desktop-file-validate failed:\n${validate.stdout}\n${validate.stderr}`
     );
 
-    return { apparmorAbi: '4.0', userns: true, desktopFileValidate: 'passed' };
+    return { apparmorAbi: '4.0', userns: true, apparmorParser: 'passed', desktopFileValidate: 'passed' };
   });
 
   return {

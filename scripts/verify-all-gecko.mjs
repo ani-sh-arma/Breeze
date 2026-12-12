@@ -17,23 +17,26 @@ import { runLayer3 } from './verify-layer3-e2e-visual.mjs';
 import { runLayer4 } from './verify-perf-gecko.mjs';
 import { runLayer5 } from './verify-layer5-compliance.mjs';
 
+const strictMode = process.argv.includes('--strict');
 const RUNNERS = new Map([
   [0, () => Promise.resolve(runStaticAudit())],
-  [1, runLayer1],
-  [2, runLayer2],
+  [1, () => runLayer1({ strict: strictMode })],
+  [2, () => runLayer2({ strict: strictMode })],
   [3, runLayer3],
   [4, runLayer4],
   [5, runLayer5],
 ]);
 
 const layersArg = process.argv.find((a) => a.startsWith('--layers='));
-const selected = layersArg
-  ? layersArg
-      .slice('--layers='.length)
-      .split(',')
-      .map((s) => Number.parseInt(s.trim(), 10))
-      .filter((n) => RUNNERS.has(n))
-  : [0, 1, 2, 3, 4, 5];
+let selected = [0, 1, 2, 3, 4, 5];
+if (layersArg) {
+  const rawTokens = layersArg.slice('--layers='.length).split(',').map((s) => s.trim());
+  if (rawTokens.length === 0 || rawTokens.some((tok) => !/^[0-5]$/.test(tok))) {
+    console.error(`Invalid --layers specification "${layersArg}". Expected comma-separated layer numbers 0..5.`);
+    process.exit(1);
+  }
+  selected = [...new Set(rawTokens.map((tok) => Number.parseInt(tok, 10)))];
+}
 
 const t0 = performance.now();
 const results = [];
@@ -42,6 +45,12 @@ for (const layerNum of selected) {
   const fn = RUNNERS.get(layerNum);
   console.log(`\n=== Running Layer ${layerNum} ===`);
   const res = await fn();
+  if (strictMode && Array.isArray(res.checks) && res.checks.some((c) => c.skipped)) {
+    for (const c of res.checks) {
+      if (c.skipped) c.ok = false;
+    }
+    res.ok = false;
+  }
   results.push(res);
   const badge = res.ok ? 'PASS' : 'FAIL';
   console.log(`[Layer ${layerNum}] ${badge} — ${res.name} (${res.durationMs} ms)`);
@@ -51,8 +60,10 @@ for (const layerNum of selected) {
   }
 }
 
+const anySkipped = results.some((r) => Array.isArray(r.checks) && r.checks.some((c) => c.skipped));
 const summary = {
-  ok: results.every((r) => r.ok),
+  ok: results.every((r) => r.ok) && (!strictMode || !anySkipped),
+  strict: strictMode,
   totalDurationMs: Math.round(performance.now() - t0),
   layersRun: selected,
   layers: results,

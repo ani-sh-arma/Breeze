@@ -35,7 +35,7 @@ function startHeavyFixtureServer() {
       <h1>Breeze Memory Fixture ${id}</h1>
       <div id="grid"></div>
       <script>
-        window.__payload = new Uint8Array(12 * 1024 * 1024);
+        window.__payload = new Uint8Array(14 * 1024 * 1024);
         for (let i = 0; i < window.__payload.length; i += 4096) window.__payload[i] = (i & 255);
         const frag = document.createDocumentFragment();
         for (let i = 0; i < 400; i++) {
@@ -49,7 +49,7 @@ function startHeavyFixtureServer() {
   });
 
   return new Promise((resolve) => {
-    server.listen(0, '0.0.0.0', () => {
+    server.listen(0, '127.0.0.1', () => {
       resolve({
         port: server.address().port,
         url: `http://127.0.0.1:${server.address().port}`,
@@ -119,9 +119,16 @@ export async function runLayer4() {
       await stock.close();
     }
 
-    // 2. Breeze Measurement
+    // 2. Breeze Measurement (with real BreezeInit + Phase 1-3 controllers active)
     const breeze = await launchGeckoBiDi({ name: 'layer4-breeze', applyBreezePrefs: true });
     try {
+      const moduleBase = await breeze.registerBreezeModules();
+      await breeze.chromeEval(`(async () => {
+        const { initBreezeWindow } = ChromeUtils.importESModule(${JSON.stringify(`${moduleBase}BreezeInit.sys.mjs`)});
+        initBreezeWindow(window);
+        await new Promise((r) => ChromeUtils.idleDispatch(() => setTimeout(r, 150)));
+        return true;
+      })()`, { awaitPromise: true });
       await breeze.navigate(breeze.contentContext, `${fixture.url}/idle`);
       await new Promise((r) => setTimeout(r, 2000));
       const startup = await getStartupMetrics(breeze);
@@ -138,6 +145,17 @@ export async function runLayer4() {
         idleSingleCoreCpuPercent: idleCpu.cpuPercent,
         idleSystemCpuPercent: systemCpuPct,
       };
+
+      await runCheck('Breeze startup firstPaintMs <= Stock + 10% (or +80ms floor)', () => {
+        const stockMs = reportData.stockBaseline.startup.firstPaintMs;
+        const limitMs = Math.max(stockMs * 1.10, stockMs + 80);
+        const deltaPct = stockMs > 0 ? Math.round(((startup.firstPaintMs - stockMs) / stockMs) * 1000) / 10 : 0;
+        assert.ok(
+          startup.firstPaintMs <= limitMs,
+          `Breeze firstPaintMs (${startup.firstPaintMs}ms) exceeded Stock (${stockMs}ms) ceiling (${Math.round(limitMs)}ms)`
+        );
+        return { breezeFirstPaintMs: startup.firstPaintMs, stockFirstPaintMs: stockMs, deltaPct, limitMs: Math.round(limitMs) };
+      });
 
       await runCheck('Breeze 1-tab idle PSS <= Stock Firefox + 25 MB', () => {
         const diff = Math.round((idleCpu.pssMB - reportData.stockBaseline.idle1TabPssMB) * 10) / 10;
@@ -161,16 +179,22 @@ export async function runLayer4() {
         };
       });
 
-      await runCheck('Multi-tab sleep via gBrowser.discardBrowser reduces PSS by >= 35%', async () => {
-        // Open 12 additional tabs (13 total) on distinct loopback IPs so Fission isolates each tab realistically
+      await runCheck('Multi-tab sleep via BreezeTabSleep.sweepWindowTabs reduces PSS by >= 35%', async () => {
+        // Open 14 additional tabs (15 total) on distinct *.localhost origins so Fission isolates processes safely
         const basePort = fixture.port;
         await breeze.chromeEval(`(async () => {
           const tabs = [];
-          for (let i = 1; i <= 12; i++) {
-            const url = "http://127.0.0." + (i + 1) + ":${basePort}/tab-" + i;
+          for (let i = 1; i <= 14; i++) {
+            const url = "http://tab-" + i + ".localhost:${basePort}/tab-" + i;
             const tab = gBrowser.addTrustedTab(url, { inBackground: false });
             tabs.push(tab);
-            await new Promise((r) => setTimeout(r, 250));
+            const deadline = Date.now() + 4000;
+            while (Date.now() < deadline) {
+              const ready = !tab.hasAttribute("busy") && tab.linkedBrowser?.currentURI?.spec === url;
+              if (ready) break;
+              await new Promise((r) => setTimeout(r, 40));
+            }
+            await new Promise((r) => setTimeout(r, 80));
           }
           window.__breezeBenchTabs = tabs;
           return tabs.length;
@@ -179,19 +203,32 @@ export async function runLayer4() {
         await new Promise((r) => setTimeout(r, 1500));
         const activeTabs = breeze.getMetrics();
 
-        // Switch back to tab 0 and discard all 12 background tabs
-        await breeze.chromeEval(`(async () => {
+        // Switch back to tab 0, age the 14 tabs past sleep threshold, and invoke real BreezeTabSleep sweep!
+        const sweepRes = JSON.parse(await breeze.chromeEval(`(async () => {
+          const sleepMod = ChromeUtils.importESModule(${JSON.stringify(`${moduleBase}BreezeTabSleep.sys.mjs`)});
           gBrowser.selectedTab = gBrowser.tabs[0];
+          const past = Date.now() - 2 * 3600 * 1000;
           for (const tab of window.__breezeBenchTabs || []) {
-            gBrowser.discardBrowser(tab, true);
+            sleepMod.markTabActive(tab, past);
           }
+          const sweep = sleepMod.sweepWindowTabs(window, {
+            nowMs: Date.now(),
+            policy: {
+              pace: "normal",
+              dimSleepingTabs: true,
+              lazyBackgroundTabs: true,
+              tabLifeHours: 0,
+              keepAwakeHosts: [],
+              protectPinned: true,
+            },
+          });
           for (let i = 0; i < 3; i++) {
             Cu.forceGC();
             Cu.forceCC();
             await new Promise((r) => setTimeout(r, 200));
           }
-          return true;
-        })()`, { awaitPromise: true });
+          return JSON.stringify(sweep);
+        })()`, { awaitPromise: true }));
 
         await new Promise((r) => setTimeout(r, 1800));
         const afterSleep = breeze.getMetrics();
@@ -199,8 +236,8 @@ export async function runLayer4() {
         const reductionPct = Math.round(((savedMB / activeTabs.totalPssMB) * 100) * 10) / 10;
 
         reportData.breeze.multiTabSleep = {
-          tabCount: 13,
-          discardedCount: 12,
+          tabCount: 15,
+          discardedCount: sweepRes.discarded,
           activeTabsPssMB: activeTabs.totalPssMB,
           activeTabsProcs: activeTabs.processCount,
           afterSleepPssMB: afterSleep.totalPssMB,
@@ -209,6 +246,7 @@ export async function runLayer4() {
           reductionPct,
         };
 
+        assert.ok(sweepRes.discarded >= 14, `Expected 14 tabs discarded by BreezeTabSleep, got ${JSON.stringify(sweepRes)}`);
         assert.ok(
           reductionPct >= 35,
           `Tab sleep PSS reduction (${reductionPct}%) was below 35% gate (before=${activeTabs.totalPssMB} MB, after=${afterSleep.totalPssMB} MB)`

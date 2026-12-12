@@ -31,6 +31,7 @@ export function decodePng(buf) {
   let height = 0;
   let bitDepth = 0;
   let colorType = 0;
+  let interlaceMethod = 0;
   const idatChunks = [];
 
   let offset = 8;
@@ -46,6 +47,7 @@ export function decodePng(buf) {
       height = buf.readUInt32BE(dataStart + 4);
       bitDepth = buf[dataStart + 8];
       colorType = buf[dataStart + 9];
+      interlaceMethod = buf[dataStart + 12];
     } else if (type === 'IDAT') {
       idatChunks.push(buf.subarray(dataStart, dataEnd));
     } else if (type === 'IEND') {
@@ -54,6 +56,12 @@ export function decodePng(buf) {
     offset = dataEnd + 4; // skip CRC
   }
 
+  if (width <= 0 || height <= 0) {
+    throw new Error(`Invalid PNG dimensions (${width}x${height})`);
+  }
+  if (interlaceMethod !== 0) {
+    throw new Error(`Unsupported interlaced PNG (interlaceMethod=${interlaceMethod})`);
+  }
   if (bitDepth !== 8 || (colorType !== 6 && colorType !== 2)) {
     throw new Error(`Unsupported PNG format (bitDepth=${bitDepth}, colorType=${colorType})`);
   }
@@ -61,6 +69,10 @@ export function decodePng(buf) {
   const bpp = colorType === 6 ? 4 : 3;
   const stride = width * bpp;
   const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  const expectedRawBytes = height * (stride + 1);
+  if (raw.length < expectedRawBytes) {
+    throw new Error(`Truncated PNG IDAT payload (got ${raw.length} bytes, expected >= ${expectedRawBytes})`);
+  }
   const pixels = Buffer.alloc(height * stride);
 
   let rawOffset = 0;

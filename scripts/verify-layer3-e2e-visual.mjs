@@ -123,10 +123,10 @@ function startFixtureServers() {
   }));
 }
 
-async function applyLiveTheme(gecko, themeId, look) {
+async function applyLiveTheme(gecko, moduleBase, themeId, look) {
   const resolved = resolveThemeTokens(themeId, look);
   await gecko.chromeEval(`(() => {
-    const { applyThemeToWindow } = ChromeUtils.importESModule("resource://breeze-overlay/BreezeThemes.sys.mjs");
+    const { applyThemeToWindow } = ChromeUtils.importESModule(${JSON.stringify(`${moduleBase}BreezeThemes.sys.mjs`)});
     applyThemeToWindow(window, { themeId: ${JSON.stringify(themeId)}, look: ${JSON.stringify(look)} });
     return true;
   })()`);
@@ -159,7 +159,8 @@ export async function runLayer3() {
   const gecko = await launchGeckoBiDi({ name: 'layer3-e2e', applyBreezePrefs: true, loadBreezeOverlayCss: true });
 
   try {
-    await gecko.registerBreezeModules();
+    const moduleBase = await gecko.registerBreezeModules();
+    const modSpec = (name) => JSON.stringify(`${moduleBase}${name}`);
 
     await runCheck('W3C GPC: Sec-GPC header sent and navigator.globalPrivacyControl === true', async () => {
       await gecko.navigate(gecko.contentContext, `${fixtures.primaryUrl}/`);
@@ -199,7 +200,7 @@ export async function runLayer3() {
       const readUrl = `${fixtures.primaryUrl}/read-state`;
 
       const raw = await gecko.chromeEval(`(async () => {
-        const spacesMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeSpaces.sys.mjs");
+        const spacesMod = ChromeUtils.importESModule(${modSpec('BreezeSpaces.sys.mjs')});
         spacesMod.attachSpacesController(window);
 
         const personal = spacesMod.loadSpaces()[0];
@@ -210,18 +211,27 @@ export async function runLayer3() {
         async function openAndWait(space, url) {
           const tab = spacesMod.openTabInSpace(window, space, url);
           gBrowser.selectedTab = tab;
-          await new Promise((resolve) => {
+          await new Promise((resolve, reject) => {
+            let settled = false;
             const listener = {
               onStateChange(webProgress, req, flags) {
-                if ((flags & Ci.nsIWebProgressListener.STATE_STOP) && webProgress.isTopLevel) {
-                  tab.linkedBrowser.removeProgressListener(listener);
+                if ((flags & Ci.nsIWebProgressListener.STATE_STOP) && webProgress.isTopLevel && !settled) {
+                  settled = true;
+                  clearTimeout(timer);
+                  try { tab.linkedBrowser.removeProgressListener(listener); } catch {}
                   resolve();
                 }
               },
               QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
             };
+            const timer = setTimeout(() => {
+              if (!settled) {
+                settled = true;
+                try { tab.linkedBrowser.removeProgressListener(listener); } catch {}
+                reject(new Error("Timed out loading tab in Space: " + url));
+              }
+            }, 6000);
             tab.linkedBrowser.addProgressListener(listener);
-            setTimeout(resolve, 3000);
           });
           return tab;
         }
@@ -265,12 +275,12 @@ export async function runLayer3() {
 
       // Attach TabSleep, Shield & Curtain/Dusk actors
       await gecko.chromeEval(`(async () => {
-        const sleepMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeTabSleep.sys.mjs");
-        const shieldMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeShield.sys.mjs");
-        const curtainMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeCurtainParent.sys.mjs");
-        const duskMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeDuskParent.sys.mjs");
-        curtainMod.registerCurtainActor("resource://breeze-overlay/");
-        duskMod.registerDuskActor("resource://breeze-overlay/");
+        const sleepMod = ChromeUtils.importESModule(${modSpec('BreezeTabSleep.sys.mjs')});
+        const shieldMod = ChromeUtils.importESModule(${modSpec('BreezeShield.sys.mjs')});
+        const curtainMod = ChromeUtils.importESModule(${modSpec('BreezeCurtainParent.sys.mjs')});
+        const duskMod = ChromeUtils.importESModule(${modSpec('BreezeDuskParent.sys.mjs')});
+        curtainMod.registerCurtainActor(${JSON.stringify(moduleBase)});
+        duskMod.registerDuskActor(${JSON.stringify(moduleBase)});
         sleepMod.attachTabSleepController(window);
         shieldMod.attachShieldController(window);
         const bgTab = gBrowser.addTrustedTab(${JSON.stringify(`${fixtures.primaryUrl}/`)}, { inBackground: true });
@@ -290,7 +300,7 @@ export async function runLayer3() {
       const visualAudit = {};
 
       for (const cap of captures) {
-        const resolved = await applyLiveTheme(gecko, cap.theme, cap.look);
+        const resolved = await applyLiveTheme(gecko, moduleBase, cap.theme, cap.look);
         const outPath = path.join(shotsDir, cap.file);
         const buf = await gecko.captureScreenshot(gecko.chromeContext, outPath);
         const decoded = decodePng(buf);
@@ -315,9 +325,9 @@ export async function runLayer3() {
       assert.ok(visualAudit['phase1-github-light.png'].sidebarLuma - visualAudit['phase1-github-dark.png'].sidebarLuma >= 180);
 
       // Phase 2 Work Space screenshot (ocean-blue #4285f5 2px accent bar)
-      await applyLiveTheme(gecko, 'github', 'dark');
+      await applyLiveTheme(gecko, moduleBase, 'github', 'dark');
       await gecko.chromeEval(`(async () => {
-        const spacesMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeSpaces.sys.mjs");
+        const spacesMod = ChromeUtils.importESModule(${modSpec('BreezeSpaces.sys.mjs')});
         const work = spacesMod.loadSpaces().find((s) => s.name === "Work");
         if (work) {
           spacesMod.switchSpace(window, work.id);
@@ -340,7 +350,7 @@ export async function runLayer3() {
 
       // Phase 3 Curtain + Dusk Pixel Verification on bright #ffffff page!
       await gecko.chromeEval(`(async () => {
-        const spacesMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeSpaces.sys.mjs");
+        const spacesMod = ChromeUtils.importESModule(${modSpec('BreezeSpaces.sys.mjs')});
         spacesMod.switchSpace(window, spacesMod.DEFAULT_SPACE_ID);
         return true;
       })()`, { awaitPromise: true });
@@ -353,8 +363,8 @@ export async function runLayer3() {
 
       // Zap #cookie-banner via Curtain + enable Dusk + open Unveil card for visual verification!
       await gecko.chromeEval(`(async () => {
-        const curtainMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeCurtainParent.sys.mjs");
-        const duskMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeDuskParent.sys.mjs");
+        const curtainMod = ChromeUtils.importESModule(${modSpec('BreezeCurtainParent.sys.mjs')});
+        const duskMod = ChromeUtils.importESModule(${modSpec('BreezeDuskParent.sys.mjs')});
         curtainMod.hideSelectorOnCurrentSite(window, "#cookie-banner", "Cookie Banner");
         await duskMod.toggleDuskForTab(window);
         curtainMod.toggleUnveilPanel(window);
@@ -377,8 +387,8 @@ export async function runLayer3() {
 
       // Clean up Unveil panel, Curtain, Dusk
       await gecko.chromeEval(`(async () => {
-        const curtainMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeCurtainParent.sys.mjs");
-        const duskMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeDuskParent.sys.mjs");
+        const curtainMod = ChromeUtils.importESModule(${modSpec('BreezeCurtainParent.sys.mjs')});
+        const duskMod = ChromeUtils.importESModule(${modSpec('BreezeDuskParent.sys.mjs')});
         curtainMod.closeUnveilPanel(window);
         curtainMod.clearCurrentSiteVeils(window);
         await duskMod.toggleDuskForTab(window);
@@ -389,17 +399,19 @@ export async function runLayer3() {
       await gecko.chromeEval(`(async () => {
         const tab = gBrowser.addTrustedTab("chrome://breeze/content/breeze-preferences.xhtml");
         gBrowser.selectedTab = tab;
-        await new Promise((resolve) => {
+        await new Promise((resolve, reject) => {
+          const deadline = Date.now() + 6000;
           const check = () => {
             const doc = tab.linkedBrowser.contentDocument;
             if (doc && doc.readyState === "complete" && doc.querySelectorAll(".theme-card").length === 5) {
               resolve();
+            } else if (Date.now() >= deadline) {
+              reject(new Error("Timed out waiting for Settings screenshot render"));
             } else {
               setTimeout(check, 60);
             }
           };
-          setTimeout(check, 80);
-          setTimeout(resolve, 4000);
+          setTimeout(check, 60);
         });
         await new Promise((r) => setTimeout(r, 200));
         return true;
@@ -415,7 +427,7 @@ export async function runLayer3() {
       };
 
       // Switch to GitHub Light and verify Settings updates live in pixels!
-      await applyLiveTheme(gecko, 'github', 'light');
+      await applyLiveTheme(gecko, moduleBase, 'github', 'light');
       await gecko.chromeEval(`(async () => {
         Services.prefs.setStringPref("breeze.theme.look", "light");
         await new Promise((r) => setTimeout(r, 250));
@@ -431,28 +443,37 @@ export async function runLayer3() {
       };
 
       // Restore GitHub Dark, close Settings tab, and load dark /article in active tab for Top-Strip screenshot
-      await applyLiveTheme(gecko, 'github', 'dark');
+      await applyLiveTheme(gecko, moduleBase, 'github', 'dark');
       await gecko.chromeEval(`(async () => {
         Services.prefs.setStringPref("breeze.theme.look", "dark");
         gBrowser.removeTab(gBrowser.selectedTab);
         const browser = gBrowser.selectedBrowser;
-        await new Promise((resolve) => {
+        await new Promise((resolve, reject) => {
+          let settled = false;
           const listener = {
             onStateChange(webProgress, req, flags) {
-              if ((flags & Ci.nsIWebProgressListener.STATE_STOP) && webProgress.isTopLevel) {
-                browser.removeProgressListener(listener);
+              if ((flags & Ci.nsIWebProgressListener.STATE_STOP) && webProgress.isTopLevel && !settled) {
+                settled = true;
+                clearTimeout(timer);
+                try { browser.removeProgressListener(listener); } catch {}
                 resolve();
               }
             },
             QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
           };
+          const timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              try { browser.removeProgressListener(listener); } catch {}
+              reject(new Error("Timed out reloading /article for Top Strip screenshot"));
+            }
+          }, 6000);
           browser.addProgressListener(listener);
           browser.loadURI(Services.io.newURI(${JSON.stringify(`${fixtures.primaryUrl}/article`)}), {
             triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
           });
-          setTimeout(resolve, 3000);
         });
-        const { toggleSidebarVsTopStrip } = ChromeUtils.importESModule("resource://breeze-overlay/BreezeLayout.sys.mjs");
+        const { toggleSidebarVsTopStrip } = ChromeUtils.importESModule(${modSpec('BreezeLayout.sys.mjs')});
         toggleSidebarVsTopStrip(window);
         await new Promise((r) => setTimeout(r, 300));
         return true;
@@ -466,7 +487,7 @@ export async function runLayer3() {
 
       // Minimalist about:newtab Dark
       await gecko.chromeEval(`(async () => {
-        const { toggleSidebarVsTopStrip } = ChromeUtils.importESModule("resource://breeze-overlay/BreezeLayout.sys.mjs");
+        const { toggleSidebarVsTopStrip } = ChromeUtils.importESModule(${modSpec('BreezeLayout.sys.mjs')});
         toggleSidebarVsTopStrip(window);
         gBrowser.selectedBrowser.loadURI(Services.io.newURI("about:newtab"), {
           triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),

@@ -83,7 +83,7 @@ function startLocalTabServer() {
   });
 }
 
-export async function runLayer2() {
+export async function runLayer2({ strict = process.argv.includes('--strict') } = {}) {
   const t0 = performance.now();
   const checks = [];
 
@@ -105,7 +105,8 @@ export async function runLayer2() {
   const localSrv = await startLocalTabServer();
   const gecko = await launchGeckoBiDi({ name: 'layer2-chrome', applyBreezePrefs: true, loadBreezeOverlayCss: true });
   try {
-    await gecko.registerBreezeModules();
+    const moduleBase = await gecko.registerBreezeModules();
+    const modSpec = (name) => JSON.stringify(`${moduleBase}${name}`);
 
     await runCheck('Runtime Services.prefs match all Anti-Zen exact & numeric ceiling invariants', async () => {
       const policyJson = JSON.stringify(ANTI_ZEN_PREF_POLICY);
@@ -174,7 +175,7 @@ export async function runLayer2() {
         for (const look of ['dark', 'light']) {
           const resolved = resolveThemeTokens(id, look);
           const raw = await gecko.chromeEval(`(() => {
-            const { applyThemeToWindow } = ChromeUtils.importESModule("resource://breeze-overlay/BreezeThemes.sys.mjs");
+            const { applyThemeToWindow } = ChromeUtils.importESModule(${modSpec('BreezeThemes.sys.mjs')});
             applyThemeToWindow(window, { themeId: ${JSON.stringify(id)}, look: ${JSON.stringify(look)} });
             const navBg = getComputedStyle(document.getElementById("nav-bar")).backgroundColor;
             const sidebarEl = document.querySelector("sidebar-main") || document.getElementById("vertical-tabs");
@@ -191,16 +192,90 @@ export async function runLayer2() {
         }
       }
       await gecko.chromeEval(`(() => {
-        const { applyThemeToWindow } = ChromeUtils.importESModule("resource://breeze-overlay/BreezeThemes.sys.mjs");
+        const { applyThemeToWindow } = ChromeUtils.importESModule(${modSpec('BreezeThemes.sys.mjs')});
         applyThemeToWindow(window, { themeId: "github", look: "dark" });
         return true;
       })()`);
       return { variantsVerified: verified.length, variants: verified };
     });
 
-    await runCheck('Phase 2 Live Spaces Engine (BreezeSpaces.sys.mjs): Zen Space Dock geometry, Containers & hideTab/showTab', async () => {
+    await runCheck('Phase 1 BreezeInit.initBreezeWindow & live keydown shortcut dispatch (idempotent, zero duplicates)', async () => {
       const raw = await gecko.chromeEval(`(async () => {
-        const spacesMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeSpaces.sys.mjs");
+        const { initBreezeWindow } = ChromeUtils.importESModule(${modSpec('BreezeInit.sys.mjs')});
+        const win2 = OpenBrowserWindow();
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Timed out waiting for second window load")), 8000);
+          const done = () => {
+            clearTimeout(timer);
+            setTimeout(resolve, 120);
+          };
+          if (win2.document.readyState === "complete") done();
+          else win2.addEventListener("load", done, { once: true });
+        });
+
+        initBreezeWindow(win2);
+        await new Promise((r) => ChromeUtils.idleDispatch(() => setTimeout(r, 80)));
+        initBreezeWindow(win2);
+        await new Promise((r) => setTimeout(r, 50));
+
+        const tablists = win2.document.querySelectorAll('#breeze-space-dock [role="tablist"]').length;
+        const shieldButtons = win2.document.querySelectorAll("#breeze-shield-indicator").length;
+        const hasKeyset = Boolean(win2.document.getElementById("breeze-keyset"));
+        const themeAttr = win2.document.documentElement.getAttribute("breeze-theme");
+
+        const beforeVertical = Services.prefs.getBoolPref("sidebar.verticalTabs", true);
+        const evToggle = new win2.KeyboardEvent("keydown", {
+          key: "s",
+          code: "KeyS",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        win2.dispatchEvent(evToggle);
+        const afterFirstDispatch = Services.prefs.getBoolPref("sidebar.verticalTabs", true);
+
+        const evRestore = new win2.KeyboardEvent("keydown", {
+          key: "s",
+          code: "KeyS",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        });
+        win2.dispatchEvent(evRestore);
+        const afterRestoreDispatch = Services.prefs.getBoolPref("sidebar.verticalTabs", true);
+
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Timed out closing second window")), 6000);
+          win2.addEventListener("unload", () => { clearTimeout(timer); setTimeout(resolve, 80); }, { once: true });
+          win2.close();
+        });
+
+        return JSON.stringify({
+          tablists,
+          shieldButtons,
+          hasKeyset,
+          themeAttr,
+          beforeVertical,
+          afterFirstDispatch,
+          afterRestoreDispatch,
+        });
+      })()`, { awaitPromise: true });
+
+      const res = JSON.parse(raw);
+      assert.equal(res.tablists, 1);
+      assert.equal(res.shieldButtons, 1);
+      assert.equal(res.hasKeyset, true);
+      assert.ok(Boolean(res.themeAttr));
+      assert.equal(res.afterFirstDispatch, !res.beforeVertical);
+      assert.equal(res.afterRestoreDispatch, res.beforeVertical);
+      return res;
+    });
+
+    await runCheck('Phase 2 Live Spaces Engine (BreezeSpaces.sys.mjs): Dock geometry, Containers, gBrowser.addTab inheritance, deleteSpace & disable toggle', async () => {
+      const raw = await gecko.chromeEval(`(async () => {
+        const spacesMod = ChromeUtils.importESModule(${modSpec('BreezeSpaces.sys.mjs')});
         spacesMod.attachSpacesController(window);
         await new Promise((r) => setTimeout(r, 120));
 
@@ -211,6 +286,15 @@ export async function runLayer2() {
 
         spacesMod.switchSpace(window, work.id);
         await new Promise((r) => setTimeout(r, 150));
+
+        // Verify native gBrowser.addTab without explicit userContextId inherits active Space container!
+        const inheritedTab = gBrowser.addTab(${JSON.stringify(localSrv.idleUrl)}, {
+          triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+          inBackground: true,
+        });
+        const inheritedCid = Number(inheritedTab.getAttribute("usercontextid") || "0");
+        const inheritedSpaceId = spacesMod.getTabSpaceId(window, inheritedTab);
+        gBrowser.removeTab(inheritedTab);
 
         const scRect = document.getElementById("sidebar-container").getBoundingClientRect();
         const headerRect = document.getElementById("breeze-space-header").getBoundingClientRect();
@@ -230,6 +314,19 @@ export async function runLayer2() {
         const cycledNext = spacesMod.cycleSpace(window, 1);
         const cycledPrev = spacesMod.cycleSpace(window, -1);
 
+        // Disable Spaces live and confirm Dock removes & all tabs become visible, then re-enable
+        Services.prefs.setBoolPref("breeze.spaces.enabled", false);
+        await new Promise((r) => setTimeout(r, 80));
+        const dockRemovedWhenDisabled = document.getElementById("breeze-space-dock") === null;
+        const hiddenTabsWhenDisabled = Array.from(gBrowser.tabs).filter((t) => t.hidden).length;
+        Services.prefs.setBoolPref("breeze.spaces.enabled", true);
+        await new Promise((r) => setTimeout(r, 80));
+        const dockRestoredWhenEnabled = document.getElementById("breeze-space-dock") !== null;
+
+        // Delete Dev space and verify cleanup (deleteSpace takes spaceId first, win second)
+        const delRes = spacesMod.deleteSpace(dev.id, window);
+        const remainingIds = spacesMod.loadSpaces().map((s) => s.id);
+
         // Switch back to Personal Space so gecko.contentContext is the active selected tab
         spacesMod.switchSpace(window, personalId);
 
@@ -238,6 +335,8 @@ export async function runLayer2() {
           workCid: work.userContextId,
           devCid: dev.userContextId,
           sharedCid: shared.userContextId,
+          inheritedCid,
+          inheritedSpaceId,
           visibleCount: visibleTabsInWork.length,
           hiddenCount: hiddenTabsInWork.length,
           allVisibleBelongToWork,
@@ -246,6 +345,10 @@ export async function runLayer2() {
           spaceAccent,
           cycledNextId: cycledNext?.id,
           cycledPrevId: cycledPrev?.id,
+          dockRemovedWhenDisabled,
+          dockRestoredWhenEnabled,
+          hiddenTabsWhenDisabled,
+          deletedDev: delRes === true && !remainingIds.includes(dev.id),
           workId: work.id,
           devId: dev.id,
           rects: {
@@ -263,6 +366,8 @@ export async function runLayer2() {
       assert.ok(res.workCid > 0);
       assert.ok(res.devCid > 0 && res.devCid !== res.workCid);
       assert.equal(res.sharedCid, 0);
+      assert.equal(res.inheritedCid, res.workCid);
+      assert.equal(res.inheritedSpaceId, res.workId);
       assert.ok(res.visibleCount >= 1 && res.hiddenCount >= 2);
       assert.equal(res.allVisibleBelongToWork, true);
       assert.equal(res.dockButtons, 5);
@@ -270,6 +375,10 @@ export async function runLayer2() {
       assert.equal(res.spaceAccent, '#4285f5');
       assert.equal(res.cycledNextId, res.devId);
       assert.equal(res.cycledPrevId, res.workId);
+      assert.equal(res.dockRemovedWhenDisabled, true);
+      assert.equal(res.dockRestoredWhenEnabled, true);
+      assert.equal(res.hiddenTabsWhenDisabled, 0);
+      assert.equal(res.deletedDev, true);
       assert.ok(res.rects.sb.top >= res.rects.header.bottom - 1);
       assert.ok(res.rects.dock.top >= res.rects.sb.bottom - 1);
       assert.ok(res.rects.dock.bottom <= res.ih + 1);
@@ -277,29 +386,51 @@ export async function runLayer2() {
       return res;
     });
 
-    await runCheck('Phase 2 Live Tab Sleep Engine (BreezeTabSleep.sys.mjs): discards idle tabs, dims UI & honors keepAwakeHosts', async () => {
+    await runCheck('Phase 2 Live Tab Sleep Engine (BreezeTabSleep.sys.mjs): discards idle tabs, dims UI, honors keepAwakeHosts & wakes on TabSelect', async () => {
       const raw = await gecko.chromeEval(`(async () => {
-        const sleepMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeTabSleep.sys.mjs");
+        const sleepMod = ChromeUtils.importESModule(${modSpec('BreezeTabSleep.sys.mjs')});
         sleepMod.attachTabSleepController(window);
 
         async function openLoadedBgTab(url) {
           const tab = gBrowser.addTrustedTab(url, { inBackground: true });
-          await new Promise((resolve) => {
+          await new Promise((resolve, reject) => {
+            let done = false;
             const listener = {
               onStateChange(webProgress, req, flags) {
                 if ((flags & Ci.nsIWebProgressListener.STATE_STOP) && webProgress.isTopLevel) {
-                  tab.linkedBrowser.removeProgressListener(listener);
-                  resolve();
+                  finish();
                 }
               },
               QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
             };
+            const timer = setTimeout(() => {
+              if (!done) {
+                done = true;
+                try { tab.linkedBrowser.removeProgressListener(listener); } catch {}
+                reject(new Error("Timed out loading background tab: " + url));
+              }
+            }, 6000);
+            function finish() {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              try { tab.linkedBrowser.removeProgressListener(listener); } catch {}
+              resolve();
+            }
             tab.linkedBrowser.addProgressListener(listener);
-            setTimeout(resolve, 2500);
+            if (!tab.hasAttribute("busy") && tab.linkedBrowser?.currentURI?.spec === url) {
+              setTimeout(finish, 80);
+            }
           });
+          // Wait until busy attribute clears completely before sweeping
+          const busyDeadline = Date.now() + 2500;
+          while (tab.hasAttribute("busy") && Date.now() < busyDeadline) {
+            await new Promise((r) => setTimeout(r, 25));
+          }
           return tab;
         }
 
+        const prevSelected = gBrowser.selectedTab;
         const idleTab = await openLoadedBgTab(${JSON.stringify(localSrv.idleUrl)});
         const awakeTab = await openLoadedBgTab(${JSON.stringify(localSrv.awakeUrl)});
 
@@ -323,19 +454,27 @@ export async function runLayer2() {
         const idleOpacity = Number.parseFloat(getComputedStyle(idleTab).opacity);
         const awakeStillLoaded = Boolean(awakeTab.linkedPanel) && !awakeTab.hasAttribute("pending");
 
+        // Selecting discarded tab wakes it and clears breeze-sleeping attribute via TabSelect listener
+        gBrowser.selectedTab = idleTab;
+        await new Promise((r) => setTimeout(r, 200));
+        const wokeOnSelect = Boolean(idleTab.linkedPanel) && !idleTab.hasAttribute("breeze-sleeping");
+        gBrowser.selectedTab = prevSelected;
+
         const t1 = sleepMod.toggleKeepAwakeForTab(window, awakeTab);
         const t2 = sleepMod.toggleKeepAwakeForTab(window, awakeTab);
 
         gBrowser.removeTab(idleTab);
         gBrowser.removeTab(awakeTab);
-        return JSON.stringify({ sweep, idleDiscarded, idleOpacity, awakeStillLoaded, toggleOn: t1, toggleOff: t2 });
+        return JSON.stringify({ sweep, idleDiscarded, idleOpacity, awakeStillLoaded, wokeOnSelect, toggleOn: t1, toggleOff: t2 });
       })()`, { awaitPromise: true });
 
       const res = JSON.parse(raw);
       assert.ok(res.sweep.discarded >= 1);
+      assert.ok((res.sweep.skipped['keep-awake-host'] || 0) >= 1, `Expected keep-awake-host skip, got ${JSON.stringify(res.sweep.skipped)}`);
       assert.equal(res.idleDiscarded, true);
       assert.ok(res.idleOpacity <= 0.52);
       assert.equal(res.awakeStillLoaded, true);
+      assert.equal(res.wokeOnSelect, true);
       assert.equal(res.toggleOn.keptAwake, true);
       assert.equal(res.toggleOff.keptAwake, false);
       return res;
@@ -344,7 +483,7 @@ export async function runLayer2() {
     await runCheck('Phase 3 Live BreezeShield: #breeze-shield-indicator & ContentBlockingAllowList per-site pause/resume', async () => {
       await gecko.navigate(gecko.contentContext, localSrv.lightUrl);
       const raw = await gecko.chromeEval(`(async () => {
-        const shieldMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeShield.sys.mjs");
+        const shieldMod = ChromeUtils.importESModule(${modSpec('BreezeShield.sys.mjs')});
         shieldMod.attachShieldController(window);
         shieldMod.updateShieldIndicator(window);
         const btn = document.getElementById("breeze-shield-indicator");
@@ -382,7 +521,7 @@ export async function runLayer2() {
       return res;
     });
 
-    await runCheck('Phase 3 Live BreezeCurtain JSWindowActor: hides #cookie-banner, survives reload, blocks CSS injection & Unveil panel restores', async () => {
+    await runCheck('Phase 3 Live BreezeCurtain JSWindowActor: hides #cookie-banner, blocks unsolicited & CSS injection IPC & Unveil panel restores', async () => {
       await gecko.navigate(gecko.contentContext, localSrv.lightUrl);
       const beforeDisplay = await gecko.contentEval(
         gecko.contentContext,
@@ -391,22 +530,34 @@ export async function runLayer2() {
       assert.equal(beforeDisplay, 'block');
 
       const hideMeta = JSON.parse(await gecko.chromeEval(`(async () => {
-        const curtainMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeCurtainParent.sys.mjs");
-        curtainMod.registerCurtainActor("resource://breeze-overlay/");
+        const curtainMod = ChromeUtils.importESModule(${modSpec('BreezeCurtainParent.sys.mjs')});
+        curtainMod.registerCurtainActor(${JSON.stringify(moduleBase)});
+        const actor = gBrowser.selectedBrowser.browsingContext.currentWindowGlobal.getActor("BreezeCurtain");
+        const unsolicited = actor.receiveMessage({
+          name: "BreezeCurtain:Picked",
+          data: { selector: "#cookie-banner", label: "Unsolicited" },
+        });
+        curtainMod.authorizePickerForWindow(window);
+        const authorizedPick = actor.receiveMessage({
+          name: "BreezeCurtain:Picked",
+          data: { selector: "#cookie-banner", label: "Cookie Banner" },
+        });
+
         const bad = curtainMod.hideSelectorOnCurrentSite(window, "#x { background: url(https://evil.test) }");
-        const ok = curtainMod.hideSelectorOnCurrentSite(window, "#cookie-banner", "Cookie Banner");
         const panelOpened = curtainMod.toggleUnveilPanel(window);
         const panelEl = document.getElementById("breeze-unveil-panel");
         const panelRows = panelEl ? panelEl.querySelectorAll(".breeze-card-row").length : 0;
         const panelBackdrop = panelEl ? getComputedStyle(panelEl).backdropFilter : "";
         curtainMod.closeUnveilPanel(window);
         await new Promise((r) => setTimeout(r, 150));
-        return JSON.stringify({ bad, ok, panelOpened, panelRows, panelBackdrop });
+        return JSON.stringify({ unsolicited, authorizedPick, bad, panelOpened, panelRows, panelBackdrop });
       })()`, { awaitPromise: true }));
 
+      assert.equal(hideMeta.unsolicited.ok, false);
+      assert.equal(hideMeta.unsolicited.reason, 'picker-not-active');
+      assert.equal(hideMeta.authorizedPick.ok, true);
       assert.equal(hideMeta.bad.ok, false);
       assert.equal(hideMeta.bad.reason, 'unsafe-selector');
-      assert.equal(hideMeta.ok.ok, true);
       assert.equal(hideMeta.panelOpened, true);
       assert.equal(hideMeta.panelRows, 1);
       assert.equal(hideMeta.panelBackdrop, 'none');
@@ -428,7 +579,7 @@ export async function runLayer2() {
 
       // Unveil & confirm restored
       await gecko.chromeEval(`(async () => {
-        const curtainMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeCurtainParent.sys.mjs");
+        const curtainMod = ChromeUtils.importESModule(${modSpec('BreezeCurtainParent.sys.mjs')});
         curtainMod.clearCurrentSiteVeils(window);
         await new Promise((r) => setTimeout(r, 150));
         return true;
@@ -439,20 +590,20 @@ export async function runLayer2() {
       );
       assert.equal(restoredDisplay, 'block', 'Restored element must become visible again');
 
-      return { beforeDisplay, hiddenDisplay, afterReloadDisplay, restoredDisplay, maliciousBlocked: true };
+      return { beforeDisplay, hiddenDisplay, afterReloadDisplay, restoredDisplay, maliciousBlocked: true, unsolicitedIpcRejected: true };
     });
 
     await runCheck('Phase 3 Live BreezeDusk JSWindowActor: darkens light page & skips natively dark page', async () => {
       await gecko.chromeEval(`(() => {
-        const duskMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeDuskParent.sys.mjs");
-        duskMod.registerDuskActor("resource://breeze-overlay/");
+        const duskMod = ChromeUtils.importESModule(${modSpec('BreezeDuskParent.sys.mjs')});
+        duskMod.registerDuskActor(${JSON.stringify(moduleBase)});
         return true;
       })()`);
 
       // 1. Light page should be darkened
       await gecko.navigate(gecko.contentContext, localSrv.lightUrl);
       const lightToggle = JSON.parse(await gecko.chromeEval(`(async () => {
-        const duskMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeDuskParent.sys.mjs");
+        const duskMod = ChromeUtils.importESModule(${modSpec('BreezeDuskParent.sys.mjs')});
         const res = await duskMod.toggleDuskForTab(window);
         return JSON.stringify(res);
       })()`, { awaitPromise: true }));
@@ -461,13 +612,13 @@ export async function runLayer2() {
 
       const lightHasStyle = await gecko.contentEval(
         gecko.contentContext,
-        'Boolean(document.getElementById("breeze-dusk-style"))'
+        'getComputedStyle(document.documentElement).filter.includes("invert(")'
       );
       assert.equal(lightHasStyle, true);
 
       // Clean up light override
       await gecko.chromeEval(`(async () => {
-        const duskMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeDuskParent.sys.mjs");
+        const duskMod = ChromeUtils.importESModule(${modSpec('BreezeDuskParent.sys.mjs')});
         await duskMod.toggleDuskForTab(window);
         return true;
       })()`, { awaitPromise: true });
@@ -475,7 +626,7 @@ export async function runLayer2() {
       // 2. Natively dark page MUST be skipped by Dusk!
       await gecko.navigate(gecko.contentContext, localSrv.darkUrl);
       const darkToggle = JSON.parse(await gecko.chromeEval(`(async () => {
-        const duskMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeDuskParent.sys.mjs");
+        const duskMod = ChromeUtils.importESModule(${modSpec('BreezeDuskParent.sys.mjs')});
         const res = await duskMod.toggleDuskForTab(window);
         return JSON.stringify(res);
       })()`, { awaitPromise: true }));
@@ -484,13 +635,13 @@ export async function runLayer2() {
 
       const darkHasStyle = await gecko.contentEval(
         gecko.contentContext,
-        'Boolean(document.getElementById("breeze-dusk-style"))'
+        'getComputedStyle(document.documentElement).filter.includes("invert(")'
       );
       assert.equal(darkHasStyle, false);
 
       // Clean up dark override
       await gecko.chromeEval(`(async () => {
-        const duskMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeDuskParent.sys.mjs");
+        const duskMod = ChromeUtils.importESModule(${modSpec('BreezeDuskParent.sys.mjs')});
         await duskMod.toggleDuskForTab(window);
         return true;
       })()`, { awaitPromise: true });
@@ -498,24 +649,28 @@ export async function runLayer2() {
       return { lightApplied: lightToggle.applied, nativeDarkSkipped: !darkToggle.applied };
     });
 
-    await runCheck('Phase 3 Native Breeze Settings (chrome://breeze/content/breeze-preferences.xhtml): strict CSP, live prefs & 6 categories', async () => {
+    await runCheck('Phase 3 Native Breeze Settings (chrome://breeze/content/breeze-preferences.xhtml): strict CSP, Slate 0 Space & interactive Shortcut Rebinding', async () => {
       const raw = await gecko.chromeEval(`(async () => {
+        const spacesMod = ChromeUtils.importESModule(${modSpec('BreezeSpaces.sys.mjs')});
         const tab = gBrowser.addTrustedTab("chrome://breeze/content/breeze-preferences.xhtml");
         gBrowser.selectedTab = tab;
-        await new Promise((resolve) => {
+        await new Promise((resolve, reject) => {
+          const deadline = Date.now() + 6000;
           const check = () => {
             const doc = tab.linkedBrowser.contentDocument;
             if (doc && doc.readyState === "complete" && doc.querySelectorAll(".theme-card").length === 5) {
               resolve();
+            } else if (Date.now() >= deadline) {
+              reject(new Error("Timed out waiting for Breeze Settings document"));
             } else {
               setTimeout(check, 60);
             }
           };
-          setTimeout(check, 80);
-          setTimeout(resolve, 4000);
+          setTimeout(check, 60);
         });
 
         const doc = tab.linkedBrowser.contentDocument;
+        const win = doc.defaultView;
         const metaCsp = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content") || "";
         const themeCards = doc.querySelectorAll(".theme-card").length;
         const navItems = Array.from(doc.querySelectorAll(".rail-item")).map((b) => b.getAttribute("data-category"));
@@ -524,20 +679,54 @@ export async function runLayer2() {
         doc.querySelector('.theme-card[data-theme-id="tokyo-night"]')?.click();
         const themeAfterClick = Services.prefs.getStringPref("breeze.theme.id", "");
 
+        // Test creating a Space with Slate (0) colour via Settings UI
+        doc.querySelector('.rail-item[data-category="spaces"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        const spaceInput = doc.getElementById("space-name-input");
+        const spaceColour = doc.getElementById("space-colour-select");
+        spaceInput.value = "Slate Test";
+        spaceColour.value = "0";
+        doc.querySelector('#breeze-add-space-form button[type="submit"]').click();
+        await new Promise((r) => setTimeout(r, 60));
+        const slateSpace = spacesMod.loadSpaces().find((s) => s.name === "Slate Test");
+        if (slateSpace) {
+          spacesMod.deleteSpace(window, slateSpace.id);
+        }
+
+        // Test interactive Shortcut Rebind + Reset
         doc.querySelector('.rail-item[data-category="shortcuts"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
         const shortcutRows = doc.querySelectorAll(".shortcut-table tr").length;
+        doc.querySelector('.shortcut-table tr[data-command-id="view.fold"] button[data-action="rebind-shortcut"]')?.click();
+        await new Promise((r) => setTimeout(r, 40));
+        win.dispatchEvent(new win.KeyboardEvent("keydown", {
+          key: "Y",
+          code: "KeyY",
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }));
+        await new Promise((r) => setTimeout(r, 60));
+        const overridesAfterRebind = JSON.parse(Services.prefs.getStringPref("breeze.shortcuts.overrides", "{}"));
+        doc.querySelector('.shortcut-table tr[data-command-id="view.fold"] button[data-action="reset-shortcut"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        const overridesAfterReset = JSON.parse(Services.prefs.getStringPref("breeze.shortcuts.overrides", "{}"));
 
         Services.prefs.setStringPref("breeze.theme.id", "github");
         Services.prefs.setStringPref("breeze.theme.look", "dark");
         gBrowser.removeTab(tab);
 
         return JSON.stringify({
-          hasStrictCsp: metaCsp.includes("object-src 'none'"),
+          hasStrictCsp: metaCsp.includes("object-src 'none'") && metaCsp.includes("base-uri 'none'") && metaCsp.includes("form-action 'none'"),
           themeCards,
           navItems,
           inlineScripts,
           themeAfterClick,
+          slateColour: slateSpace?.colour,
           shortcutRows,
+          reboundFold: overridesAfterRebind["view.fold"],
+          resetFoldHasKey: Object.prototype.hasOwnProperty.call(overridesAfterReset, "view.fold"),
         });
       })()`, { awaitPromise: true });
 
@@ -547,7 +736,10 @@ export async function runLayer2() {
       assert.deepEqual(res.navItems, ['appearance', 'spaces', 'sleep', 'shield', 'tools', 'shortcuts']);
       assert.equal(res.inlineScripts, 0);
       assert.equal(res.themeAfterClick, 'tokyo-night');
+      assert.equal(res.slateColour, 0);
       assert.ok(res.shortcutRows >= 21, `Expected >= 21 shortcut rows, found ${res.shortcutRows}`);
+      assert.equal(res.reboundFold, 'Ctrl+Shift+Y');
+      assert.equal(res.resetFoldHasKey, false);
       return res;
     });
 
@@ -568,7 +760,7 @@ export async function runLayer2() {
       assert.ok(left.url.width >= 300 && left.url.height >= 24);
 
       const topRaw = await gecko.chromeEval(`(async () => {
-        const { toggleSidebarVsTopStrip } = ChromeUtils.importESModule("resource://breeze-overlay/BreezeLayout.sys.mjs");
+        const { toggleSidebarVsTopStrip } = ChromeUtils.importESModule(${modSpec('BreezeLayout.sys.mjs')});
         toggleSidebarVsTopStrip(window);
         await new Promise((r) => setTimeout(r, 250));
         const nav = document.getElementById("navigator-toolbox").getBoundingClientRect();
@@ -645,11 +837,11 @@ export async function runLayer2() {
 
     await runCheck('Phase 3 Leak Stress Gate: 20 Space switches + 5 window cycles (Themes + Spaces + Sleep + Shield + Unveil) === 0 ghost windows', async () => {
       const raw = await gecko.chromeEval(`(async () => {
-        const spacesMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeSpaces.sys.mjs");
-        const sleepMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeTabSleep.sys.mjs");
-        const themesMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeThemes.sys.mjs");
-        const shieldMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeShield.sys.mjs");
-        const curtainMod = ChromeUtils.importESModule("resource://breeze-overlay/BreezeCurtainParent.sys.mjs");
+        const spacesMod = ChromeUtils.importESModule(${modSpec('BreezeSpaces.sys.mjs')});
+        const sleepMod = ChromeUtils.importESModule(${modSpec('BreezeTabSleep.sys.mjs')});
+        const themesMod = ChromeUtils.importESModule(${modSpec('BreezeThemes.sys.mjs')});
+        const shieldMod = ChromeUtils.importESModule(${modSpec('BreezeShield.sys.mjs')});
+        const curtainMod = ChromeUtils.importESModule(${modSpec('BreezeCurtainParent.sys.mjs')});
 
         for (let s = 0; s < 20; s++) {
           spacesMod.cycleSpace(window, 1);
@@ -708,9 +900,11 @@ export async function runLayer2() {
   } else {
     checks.push({
       name: 'Native Gecko ./mach mochitest (deferred until engine/ built)',
-      ok: true,
+      ok: !strict,
       skipped: true,
-      detail: 'Live BiDi chrome + Phase 1–3 modules verified directly on Firefox 162; build engine/ for in-tree mochitests',
+      detail: strict
+        ? 'FAILED in --strict mode: build engine/ obj-breeze-artifact before claiming full in-tree mochitest parity'
+        : 'Live BiDi chrome + Phase 1–3 modules verified directly on Firefox 162; build engine/ for in-tree mochitests',
     });
   }
 

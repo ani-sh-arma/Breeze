@@ -101,6 +101,7 @@ export function readProcessTreeMetrics(rootPid) {
     let pssKB = 0;
     let rssKB = 0;
     let cpuTicks = 0;
+    let childReapedTicks = 0;
     let comm = '';
 
     try {
@@ -111,7 +112,10 @@ export function readProcessTreeMetrics(rootPid) {
       const fields = stat.slice(rparen + 2).split(' ');
       const utime = Number.parseInt(fields[11], 10) || 0;
       const stime = Number.parseInt(fields[12], 10) || 0;
+      const cutime = Number.parseInt(fields[13], 10) || 0;
+      const cstime = Number.parseInt(fields[14], 10) || 0;
       cpuTicks = utime + stime;
+      childReapedTicks = cutime + cstime;
     } catch {
       continue;
     }
@@ -136,7 +140,7 @@ export function readProcessTreeMetrics(rootPid) {
     totalPssKB += pssKB;
     totalRssKB += rssKB;
     totalCpuTicks += cpuTicks;
-    processes.push({ pid, comm, pssKB, rssKB, cpuTicks });
+    processes.push({ pid, comm, pssKB, rssKB, cpuTicks, childReapedTicks });
   }
 
   return {
@@ -156,7 +160,21 @@ export async function sampleProcessTreeCpuPercent(rootPid, durationMs = 5000) {
   const elapsedSec = (performance.now() - t0) / 1000;
   const after = readProcessTreeMetrics(rootPid);
 
-  const deltaTicks = Math.max(0, after.totalCpuTicks - before.totalCpuTicks);
+  const beforeByPid = new Map(before.processes.map((p) => [p.pid, p]));
+  let perPidDeltaTicks = 0;
+  for (const proc of after.processes) {
+    const prev = beforeByPid.get(proc.pid);
+    if (prev) {
+      perPidDeltaTicks += Math.max(0, proc.cpuTicks - prev.cpuTicks);
+      if (proc.pid === rootPid) {
+        perPidDeltaTicks += Math.max(0, (proc.childReapedTicks || 0) - (prev.childReapedTicks || 0));
+      }
+    } else {
+      perPidDeltaTicks += proc.cpuTicks;
+    }
+  }
+  const aggDeltaTicks = Math.max(0, after.totalCpuTicks - before.totalCpuTicks);
+  const deltaTicks = Math.max(perPidDeltaTicks, aggDeltaTicks);
   const cpuSeconds = deltaTicks / CLK_TCK;
   const cpuPercent = Math.round(((cpuSeconds / elapsedSec) * 100) * 100) / 100;
   return {
@@ -189,11 +207,14 @@ export async function launchGeckoBiDi({
   const mergedExtra = { ...TEST_HARNESS_EXTRA_PREFS, ...extraPrefs };
 
   // When running against system Firefox (before engine/ omni.ja is built):
-  //  1. Allow sandboxed content process (still at full sandbox level 4) to read Breeze overlay JSWindowActor child modules.
+  //  1. Allow sandboxed content process (still at full sandbox level 4) to read ONLY Breeze's two child JSWindowActor files.
   //  2. Mirror overlay CSS into profile/chrome/ if loadBreezeOverlayCss is enabled.
   if (resolved.mode !== 'built-breeze' && applyBreezePrefs) {
     if (!mergedExtra['security.sandbox.content.read_path_whitelist']) {
-      mergedExtra['security.sandbox.content.read_path_whitelist'] = `${BREEZE_OVERLAY_DIR}/`;
+      mergedExtra['security.sandbox.content.read_path_whitelist'] = [
+        path.join(BREEZE_OVERLAY_DIR, 'BreezeCurtainChild.sys.mjs'),
+        path.join(BREEZE_OVERLAY_DIR, 'BreezeDuskChild.sys.mjs'),
+      ].join(',');
     }
   }
   if (loadBreezeOverlayCss && resolved.mode !== 'built-breeze') {
@@ -243,32 +264,82 @@ export async function launchGeckoBiDi({
   let nextId = 1;
   const pending = new Map();
   let outputBuf = '';
+  let childExited = child.exitCode !== null || child.signalCode !== null;
+  const exitPromise = new Promise((resolve) => {
+    if (childExited) {
+      resolve();
+    } else {
+      child.once('exit', () => {
+        childExited = true;
+        resolve();
+      });
+    }
+  });
+
+  function send(method, params = {}, cmdTimeoutMs = 20000) {
+    return new Promise((resolve, reject) => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        reject(new Error(`BiDi socket is not open for ${method}`));
+        return;
+      }
+      const id = nextId++;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`BiDi command timeout: ${method}`));
+      }, cmdTimeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
 
   const cleanup = async () => {
     if (closed) return;
     closed = true;
+    for (const [id, entry] of pending) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error('BiDi session closed'));
+      pending.delete(id);
+    }
     try {
       if (ws && ws.readyState === WebSocket.OPEN) {
+        await Promise.race([
+          send('browser.close', {}, 1500).catch(() => {}),
+          new Promise((r) => setTimeout(r, 800)),
+        ]);
         ws.close();
       }
     } catch {
       // ignore
     }
-    for (const pid of new Set([realPid, child.pid].filter(Boolean))) {
+
+    const allPids = new Set([realPid, child.pid].filter(Boolean));
+    for (const root of [realPid, child.pid].filter(Boolean)) {
+      for (const p of collectProcessTreePids(root)) {
+        allPids.add(p);
+      }
+    }
+
+    for (const pid of allPids) {
       try {
         process.kill(pid, 'SIGTERM');
       } catch {
         // already exited
       }
     }
-    await new Promise((r) => setTimeout(r, 400));
-    for (const pid of new Set([realPid, child.pid].filter(Boolean))) {
+
+    await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 2000))]);
+    await new Promise((r) => setTimeout(r, 250));
+
+    for (const pid of allPids) {
       try {
         process.kill(pid, 0);
         process.kill(pid, 'SIGKILL');
       } catch {
         // already exited
       }
+    }
+    if (!childExited) {
+      await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 500))]);
     }
     try {
       fs.rmSync(profileDir, { recursive: true, force: true });
@@ -283,101 +354,106 @@ export async function launchGeckoBiDi({
   process.once('SIGINT', onSig);
   process.once('SIGTERM', onSig);
 
-  const bidiUrl = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`Timed out waiting for WebDriver BiDi endpoint.\nOutput:\n${outputBuf.slice(-1500)}`));
-    }, timeoutMs);
+  let session;
+  let chromeContext;
+  let contentContext;
+  let evaluateInContext;
+  let chromeEval;
+  let contentEval;
+  let appInfo;
 
-    const onChunk = (chunk) => {
-      outputBuf += chunk.toString('utf8');
-      const m = outputBuf.match(/WebDriver BiDi listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        clearTimeout(timer);
-        resolve(m[1]);
-      }
-    };
-    child.stdout.on('data', onChunk);
-    child.stderr.on('data', onChunk);
-    child.once('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Gecko exited prematurely (code=${code}) before BiDi ready.\nOutput:\n${outputBuf.slice(-1500)}`));
-    });
-  });
-
-  ws = new WebSocket(`${bidiUrl}/session`);
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('BiDi WebSocket open timeout')), 10000);
-    ws.onopen = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    ws.onerror = (err) => {
-      clearTimeout(timer);
-      reject(err);
-    };
-  });
-
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject, timer } = pending.get(msg.id);
-      pending.delete(msg.id);
-      clearTimeout(timer);
-      if (msg.type === 'error') {
-        reject(new Error(`BiDi ${msg.error}: ${msg.message}`));
-      } else {
-        resolve(msg.result);
-      }
-    }
-  };
-
-  function send(method, params = {}, cmdTimeoutMs = 20000) {
-    return new Promise((resolve, reject) => {
-      const id = nextId++;
+  try {
+    const bidiUrl = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error(`BiDi command timeout: ${method}`));
-      }, cmdTimeoutMs);
-      pending.set(id, { resolve, reject, timer });
-      ws.send(JSON.stringify({ id, method, params }));
+        reject(new Error(`Timed out waiting for WebDriver BiDi endpoint.\nOutput:\n${outputBuf.slice(-1500)}`));
+      }, timeoutMs);
+
+      const onChunk = (chunk) => {
+        outputBuf += chunk.toString('utf8');
+        const m = outputBuf.match(/WebDriver BiDi listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolve(m[1]);
+        }
+      };
+      child.stdout.on('data', onChunk);
+      child.stderr.on('data', onChunk);
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Gecko exited prematurely (code=${code}) before BiDi ready.\nOutput:\n${outputBuf.slice(-1500)}`));
+      });
     });
-  }
 
-  const session = await send('session.new', { capabilities: {} });
-  const chromeTree = await send('browsingContext.getTree', { 'moz:scope': 'chrome' });
-  const chromeContext = chromeTree.contexts?.[0]?.context;
-  if (!chromeContext) {
-    await cleanup();
-    throw new Error('Failed to acquire Gecko chrome browsing context via moz:scope="chrome"');
-  }
-
-  const contentTree = await send('browsingContext.getTree', {});
-  const contentContext = contentTree.contexts?.[0]?.context;
-
-  async function evaluateInContext(context, expression, { awaitPromise = false } = {}) {
-    const res = await send('script.evaluate', {
-      expression,
-      target: { context },
-      awaitPromise,
+    ws = new WebSocket(`${bidiUrl}/session`);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('BiDi WebSocket open timeout')), 10000);
+      ws.onopen = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      ws.onerror = (err) => {
+        clearTimeout(timer);
+        reject(err);
+      };
     });
-    if (res.type === 'exception') {
-      throw new Error(`Script exception: ${res.exceptionDetails?.text || JSON.stringify(res)}`);
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject, timer } = pending.get(msg.id);
+        pending.delete(msg.id);
+        clearTimeout(timer);
+        if (msg.type === 'error') {
+          reject(new Error(`BiDi ${msg.error}: ${msg.message}`));
+        } else {
+          resolve(msg.result);
+        }
+      }
+    };
+
+    session = await send('session.new', { capabilities: {} });
+    const chromeTree = await send('browsingContext.getTree', { 'moz:scope': 'chrome' });
+    chromeContext = chromeTree.contexts?.[0]?.context;
+    if (!chromeContext) {
+      throw new Error('Failed to acquire Gecko chrome browsing context via moz:scope="chrome"');
     }
-    return unwrapBiDiRemoteValue(res.result);
-  }
 
-  const chromeEval = (expression, opts) => evaluateInContext(chromeContext, expression, opts);
-  const contentEval = (ctx, expression, opts) => evaluateInContext(ctx, expression, opts);
+    const contentTree = await send('browsingContext.getTree', {});
+    contentContext = contentTree.contexts?.[0]?.context;
 
-  const infoJson = await chromeEval(
-    'JSON.stringify({ pid: Services.appinfo.processID, name: Services.appinfo.name, version: Services.appinfo.version })'
-  );
-  const appInfo = JSON.parse(infoJson);
-  if (typeof appInfo.pid === 'number' && appInfo.pid > 0) {
-    realPid = appInfo.pid;
+    evaluateInContext = async function evaluateInContextImpl(context, expression, { awaitPromise = false } = {}) {
+      const res = await send('script.evaluate', {
+        expression,
+        target: { context },
+        awaitPromise,
+      });
+      if (res.type === 'exception') {
+        throw new Error(`Script exception: ${res.exceptionDetails?.text || JSON.stringify(res)}`);
+      }
+      return unwrapBiDiRemoteValue(res.result);
+    };
+
+    chromeEval = (expression, opts) => evaluateInContext(chromeContext, expression, opts);
+    contentEval = (ctx, expression, opts) => evaluateInContext(ctx, expression, opts);
+
+    const infoJson = await chromeEval(
+      'JSON.stringify({ pid: Services.appinfo.processID, name: Services.appinfo.name, version: Services.appinfo.version })'
+    );
+    appInfo = JSON.parse(infoJson);
+    if (typeof appInfo.pid === 'number' && appInfo.pid > 0) {
+      realPid = appInfo.pid;
+    }
+  } catch (err) {
+    process.removeListener('SIGINT', onSig);
+    process.removeListener('SIGTERM', onSig);
+    await cleanup();
+    throw err;
   }
 
   async function registerBreezeModules() {
+    if (resolved.mode === 'built-breeze') {
+      return 'resource:///modules/breeze/';
+    }
     const manifestPath = path.join(profileDir, 'breeze-overlay.manifest');
     const contentUri = `file://${BREEZE_CONTENT_DIR.replace(/\\/g, '/')}/`;
     const overlayUri = `file://${BREEZE_OVERLAY_DIR.replace(/\\/g, '/')}/`;

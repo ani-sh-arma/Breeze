@@ -62,10 +62,12 @@ export function parsePrefsText(text) {
     }
 
     const trimmed = cleaned.trim();
-    if (!trimmed) continue;
+    if (!trimmed || trimmed.startsWith('#')) continue;
 
     const match = trimmed.match(/^(?:pref|user_pref|sticky_pref)\(\s*"([^"]+)"\s*,\s*(.+?)\s*\)\s*;?$/);
-    if (!match) continue;
+    if (!match) {
+      throw new Error(`Malformed pref statement on line ${idx + 1}: ${trimmed}`);
+    }
 
     const [, key, rawValue] = match;
     let value;
