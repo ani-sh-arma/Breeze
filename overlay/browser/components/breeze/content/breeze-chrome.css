@@ -126,6 +126,14 @@
   background-color: var(--breeze-hover);
 }
 
+:root[breeze-theme] #breeze-shield-indicator:focus-visible,
+:root[breeze-theme] .breeze-space-dot:focus-visible,
+:root[breeze-theme] .breeze-space-add:focus-visible,
+:root[breeze-theme] .breeze-floating-card button:focus-visible {
+  outline: 2px solid var(--breeze-accent);
+  outline-offset: 1px;
+}
+
 :root[breeze-theme] #breeze-shield-indicator[data-shield-state="paused"] {
   color: var(--breeze-unsafe);
   opacity: 0.85;
@@ -162,7 +170,7 @@
  * 2. SLEEK ZEN-GRADE VERTICAL SIDEBAR & REFINED TAB CARDS
  * ============================================================================ */
 
-:root[breeze-theme] #sidebar-container {
+:root[breeze-theme] #sidebar-container:not([hidden]) {
   background-color: var(--breeze-sidebar-bg) !important;
   color: var(--breeze-ink) !important;
   border-inline-start: 2px solid var(--breeze-space-accent) !important;
@@ -189,6 +197,11 @@
   color: var(--breeze-muted) !important;
   padding-inline: 6px !important;
   padding-block: 1.5px !important;
+}
+
+:root[breeze-theme][breeze-roomy-tabs="true"] .tabbrowser-tab {
+  min-height: 38px !important;
+  padding-block: 3px !important;
 }
 
 :root[breeze-theme] .tabbrowser-tab[selected="true"],
@@ -227,11 +240,18 @@
   border-color: var(--breeze-accent) !important;
 }
 
-/* Sleeping / discarded tabs subtly dimmed for instant RAM-savings clarity */
-:root[breeze-theme][breeze-dim-sleeping="true"] .tabbrowser-tab[pending="true"],
-:root[breeze-theme][breeze-dim-sleeping="true"] .tabbrowser-tab[breeze-sleeping="true"],
-:root[breeze-theme]:not([breeze-dim-sleeping="false"]) .tabbrowser-tab[pending="true"] {
-  opacity: 0.48 !important;
+/* Sleeping / discarded tabs dimmed cleanly without compounding native icon fade */
+:root[breeze-theme][breeze-dim-sleeping="true"] .tabbrowser-tab[pending="true"]:not(:hover),
+:root[breeze-theme][breeze-dim-sleeping="true"] .tabbrowser-tab[breeze-sleeping="true"]:not(:hover),
+:root[breeze-theme]:not([breeze-dim-sleeping="false"]) .tabbrowser-tab[pending="true"]:not(:hover) {
+  opacity: 0.50 !important;
+}
+
+:root[breeze-theme][breeze-dim-sleeping="true"] .tabbrowser-tab .tab-icon-image[pending],
+:root[breeze-theme]:not([breeze-dim-sleeping="false"]) .tabbrowser-tab .tab-icon-image[pending] {
+  opacity: 1 !important;
+  filter: none !important;
+  transition: none !important;
 }
 
 :root[breeze-theme] .tabbrowser-tab[breeze-keep-awake="true"] .tab-label-container::after {
@@ -325,6 +345,33 @@
   box-sizing: border-box;
 }
 
+:root[breeze-theme] .breeze-space-tablist {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+:root[breeze-theme] #sidebar-container:has(sidebar-main:not([expanded])) #breeze-space-header {
+  justify-content: center;
+  padding-inline: 4px;
+}
+
+:root[breeze-theme] #sidebar-container:has(sidebar-main:not([expanded])) #breeze-space-header .breeze-space-header-title,
+:root[breeze-theme] #sidebar-container:has(sidebar-main:not([expanded])) #breeze-space-header .breeze-space-tab-count {
+  display: none;
+}
+
+:root[breeze-theme] #sidebar-container:has(sidebar-main:not([expanded])) #breeze-space-dock {
+  padding-inline: 4px;
+  flex-direction: column;
+}
+
+:root[breeze-theme] #sidebar-container:has(sidebar-main:not([expanded])) .breeze-space-tablist {
+  flex-direction: column;
+}
+
 :root[breeze-theme] .breeze-space-dot {
   appearance: none;
   width: 28px;
@@ -376,7 +423,7 @@
 :root[breeze-theme] .breeze-floating-card {
   position: fixed;
   top: 50px;
-  right: 16px;
+  inset-inline-end: 16px;
   width: 320px;
   max-height: 420px;
   z-index: 9999;
@@ -386,7 +433,7 @@
   color: var(--breeze-ink);
   border: 1px solid var(--breeze-card-border);
   border-radius: 12px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--breeze-float-shadow, 0 10px 28px rgba(0, 0, 0, 0.28));
   overflow: hidden;
 }
 

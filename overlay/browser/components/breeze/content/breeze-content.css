@@ -1,28 +1,29 @@
 /* Breeze Content Stylesheet — Minimal Solid-Surface about:newtab, about:home & about:reader
  *
- * Zero-blur, zero-bloat styling matching Breeze's calm solid palettes & legacy New Tab aesthetic.
+ * Uses dynamic --breeze-* variables injected per active theme (all 5 palettes) with
+ * crisp GitHub dark/light fallbacks. Zero blur, zero bloat.
  */
 
 @-moz-document url("about:newtab"), url("about:home") {
   :root {
-    --newtab-background-color: #0d1117;
-    --newtab-background-color-secondary: #161b22;
-    --newtab-text-primary-color: #e6edf3;
-    --newtab-text-secondary-color: #8b949e;
-    --newtab-border-color: #30363d;
-    --newtab-primary-action-background: #2f81f7;
-    --breeze-content-ambient: radial-gradient(ellipse 80% 55% at 50% 0%, rgba(47, 129, 247, 0.10), transparent 72%);
+    --newtab-background-color: var(--breeze-ground, #0d1117);
+    --newtab-background-color-secondary: var(--breeze-tile, #161b22);
+    --newtab-text-primary-color: var(--breeze-ink, #e6edf3);
+    --newtab-text-secondary-color: var(--breeze-muted, #8b949e);
+    --newtab-border-color: var(--breeze-card-border, #30363d);
+    --newtab-primary-action-background: var(--breeze-accent, #2f81f7);
+    --breeze-content-ambient: var(--breeze-newtab-gradient, radial-gradient(ellipse 80% 55% at 50% 0%, rgba(47, 129, 247, 0.10), transparent 72%));
   }
 
   @media (prefers-color-scheme: light) {
     :root {
-      --newtab-background-color: #ffffff;
-      --newtab-background-color-secondary: #f6f8fa;
-      --newtab-text-primary-color: #1f2328;
-      --newtab-text-secondary-color: #656d76;
-      --newtab-border-color: #d0d7de;
-      --newtab-primary-action-background: #0969da;
-      --breeze-content-ambient: radial-gradient(ellipse 80% 55% at 50% 0%, rgba(9, 105, 218, 0.08), transparent 70%);
+      --newtab-background-color: var(--breeze-ground, #ffffff);
+      --newtab-background-color-secondary: var(--breeze-tile, #f6f8fa);
+      --newtab-text-primary-color: var(--breeze-ink, #1f2328);
+      --newtab-text-secondary-color: var(--breeze-muted, #656d76);
+      --newtab-border-color: var(--breeze-card-border, #d0d7de);
+      --newtab-primary-action-background: var(--breeze-accent, #0969da);
+      --breeze-content-ambient: var(--breeze-newtab-gradient, radial-gradient(ellipse 80% 55% at 50% 0%, rgba(9, 105, 218, 0.08), transparent 70%));
     }
   }
 
@@ -61,28 +62,28 @@
   }
 
   body.dark {
-    background-color: #0d1117 !important;
-    color: #e6edf3 !important;
-    --toolbar-bgcolor: #090d13;
-    --toolbar-border-color: #21262d;
+    background-color: var(--breeze-ground, #0d1117) !important;
+    color: var(--breeze-ink, #e6edf3) !important;
+    --toolbar-bgcolor: var(--breeze-sidebar-bg, #090d13);
+    --toolbar-border-color: var(--breeze-hairline, #21262d);
   }
 
   body.light {
-    background-color: #ffffff !important;
-    color: #1f2328 !important;
-    --toolbar-bgcolor: #f6f8fa;
-    --toolbar-border-color: #d0d7de;
+    background-color: var(--breeze-ground, #ffffff) !important;
+    color: var(--breeze-ink, #1f2328) !important;
+    --toolbar-bgcolor: var(--breeze-sidebar-bg, #f6f8fa);
+    --toolbar-border-color: var(--breeze-hairline, #d0d7de);
   }
 
   .container {
     max-width: 68ch !important;
   }
 
-  a {
-    color: #2f81f7 !important;
+  body.dark a {
+    color: var(--breeze-accent, #2f81f7) !important;
   }
 
   body.light a {
-    color: #0969da !important;
+    color: var(--breeze-accent, #0969da) !important;
   }
 }

@@ -4,7 +4,8 @@
 
 /**
  * BreezeThemes — Solid-surface, zero-blur theme engine porting Breeze's 5 palettes
- * (github, ocean-slate, tokyo-night, nord, rose-pine) onto Firefox 162 native chrome tokens.
+ * (github, ocean-slate, tokyo-night, nord, rose-pine) onto Firefox 162 native chrome
+ * and dynamic content stylesheets (about:newtab, about:home, about:reader).
  *
  * Anti-Zen Guarantees:
  *  - Pure solid/clean alpha-flat surfaces (zero backdrop-filter, zero Mica).
@@ -17,6 +18,11 @@ export const BREEZE_THEMES = Object.freeze({
   github: Object.freeze({
     id: "github",
     name: "GitHub",
+    description: "Clean Primer canvas, deep slate sidebar, and GitHub blue accents",
+    preview: Object.freeze({
+      dark: Object.freeze(["#010409", "#0d1117", "#2f81f7"]),
+      light: Object.freeze(["#f6f8fa", "#ffffff", "#0969da"]),
+    }),
     light: Object.freeze({
       ground: "#ffffff",
       ink: "#1f2328",
@@ -32,11 +38,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#ffffff",
       cardBorder: "#d0d7de",
       tabActiveBg: "#ffffff",
+      stageBorder: "#d0d7de",
+      stageShadow: "0 2px 8px rgba(31, 35, 40, 0.06), 0 1px 2px rgba(31, 35, 40, 0.04)",
+      floatShadow: "0 8px 24px rgba(31, 35, 40, 0.14), 0 1px 3px rgba(31, 35, 40, 0.08)",
       accent: "#0969da",
       accentSoft: "rgba(9, 105, 218, 0.14)",
       safe: "#1a7f37",
       unsafe: "#9a6700",
       danger: "#cf222e",
+      toastBg: "#ffffff",
+      toastBorder: "#d0d7de",
+      toastShadow: "0 8px 24px rgba(31, 35, 40, 0.14), 0 2px 6px rgba(31, 35, 40, 0.06)",
       newTabGradient:
         "radial-gradient(ellipse 80% 55% at 50% 0%, rgba(9, 105, 218, 0.09), transparent 70%)",
     }),
@@ -55,11 +67,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#161b22",
       cardBorder: "#30363d",
       tabActiveBg: "#21262d",
+      stageBorder: "#30363d",
+      stageShadow: "0 4px 16px rgba(1, 4, 9, 0.45)",
+      floatShadow: "0 10px 28px rgba(1, 4, 9, 0.62), 0 1px 4px rgba(1, 4, 9, 0.36)",
       accent: "#2f81f7",
       accentSoft: "rgba(47, 129, 247, 0.18)",
       safe: "#3fb950",
       unsafe: "#d29922",
       danger: "#f85149",
+      toastBg: "#161b22",
+      toastBorder: "#30363d",
+      toastShadow: "0 10px 28px rgba(1, 4, 9, 0.6), 0 2px 8px rgba(1, 4, 9, 0.35)",
       newTabGradient:
         "radial-gradient(ellipse 80% 55% at 50% 0%, rgba(47, 129, 247, 0.12), transparent 72%)",
     }),
@@ -67,6 +85,11 @@ export const BREEZE_THEMES = Object.freeze({
   "ocean-slate": Object.freeze({
     id: "ocean-slate",
     name: "Ocean Slate",
+    description: "Built around the signature azure new-tab gradient and deep cool slate",
+    preview: Object.freeze({
+      dark: Object.freeze(["#12141a", "#1e212a", "#60a5fa"]),
+      light: Object.freeze(["#eaf0f9", "#ffffff", "#3b82f6"]),
+    }),
     light: Object.freeze({
       ground: "#ffffff",
       ink: "#151923",
@@ -82,11 +105,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#ffffff",
       cardBorder: "rgba(15, 23, 42, 0.09)",
       tabActiveBg: "#ffffff",
+      stageBorder: "rgba(15, 23, 42, 0.11)",
+      stageShadow: "0 3px 12px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04)",
+      floatShadow: "0 10px 26px rgba(15, 23, 42, 0.14), 0 1px 4px rgba(15, 23, 42, 0.08)",
       accent: "#2563eb",
       accentSoft: "rgba(37, 99, 235, 0.14)",
       safe: "#15803d",
       unsafe: "#b45309",
       danger: "#dc2626",
+      toastBg: "#ffffff",
+      toastBorder: "rgba(15, 23, 42, 0.12)",
+      toastShadow: "0 10px 26px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06)",
       newTabGradient:
         "radial-gradient(ellipse 85% 60% at 50% 0%, rgba(59, 130, 246, 0.15), rgba(147, 197, 253, 0.05) 55%, transparent 78%)",
     }),
@@ -105,11 +134,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#252934",
       cardBorder: "rgba(255, 255, 255, 0.11)",
       tabActiveBg: "#2a2f3d",
+      stageBorder: "rgba(255, 255, 255, 0.13)",
+      stageShadow: "0 4px 16px rgba(0, 0, 0, 0.34)",
+      floatShadow: "0 10px 26px rgba(0, 0, 0, 0.48), 0 1px 4px rgba(0, 0, 0, 0.28)",
       accent: "#60a5fa",
       accentSoft: "rgba(96, 165, 250, 0.18)",
       safe: "#4ade80",
       unsafe: "#facc15",
       danger: "#f87171",
+      toastBg: "#191c24",
+      toastBorder: "rgba(96, 165, 250, 0.25)",
+      toastShadow: "0 10px 28px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.30)",
       newTabGradient:
         "radial-gradient(ellipse 85% 60% at 50% 0%, rgba(96, 165, 250, 0.18), rgba(59, 130, 246, 0.06) 52%, transparent 76%)",
     }),
@@ -117,6 +152,11 @@ export const BREEZE_THEMES = Object.freeze({
   "tokyo-night": Object.freeze({
     id: "tokyo-night",
     name: "Tokyo Night",
+    description: "Deep twilight indigo paired with electric violet-blue accents",
+    preview: Object.freeze({
+      dark: Object.freeze(["#16161e", "#1a1b26", "#7aa2f7"]),
+      light: Object.freeze(["#e6e9f2", "#f8f9fc", "#3d59a1"]),
+    }),
     light: Object.freeze({
       ground: "#f8f9fc",
       ink: "#24283b",
@@ -132,11 +172,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#ffffff",
       cardBorder: "rgba(36, 40, 59, 0.10)",
       tabActiveBg: "#ffffff",
+      stageBorder: "rgba(36, 40, 59, 0.12)",
+      stageShadow: "0 3px 12px rgba(36, 40, 59, 0.08)",
+      floatShadow: "0 10px 26px rgba(36, 40, 59, 0.16), 0 1px 4px rgba(36, 40, 59, 0.08)",
       accent: "#3d59a1",
       accentSoft: "rgba(61, 89, 161, 0.15)",
       safe: "#387068",
       unsafe: "#8f5e15",
       danger: "#c64343",
+      toastBg: "#ffffff",
+      toastBorder: "rgba(61, 89, 161, 0.24)",
+      toastShadow: "0 10px 26px rgba(36, 40, 59, 0.16)",
       newTabGradient:
         "radial-gradient(ellipse 80% 55% at 50% 0%, rgba(122, 162, 247, 0.16), rgba(187, 154, 247, 0.08) 55%, transparent 78%)",
     }),
@@ -155,11 +201,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#24283b",
       cardBorder: "#292e42",
       tabActiveBg: "#292e42",
+      stageBorder: "#2f3549",
+      stageShadow: "0 4px 16px rgba(10, 11, 18, 0.44)",
+      floatShadow: "0 10px 28px rgba(10, 11, 18, 0.56), 0 1px 4px rgba(10, 11, 18, 0.30)",
       accent: "#7aa2f7",
       accentSoft: "rgba(122, 162, 247, 0.18)",
       safe: "#9ece6a",
       unsafe: "#e0af68",
       danger: "#f7768e",
+      toastBg: "#1f2335",
+      toastBorder: "#3b4261",
+      toastShadow: "0 10px 28px rgba(10, 11, 18, 0.56)",
       newTabGradient:
         "radial-gradient(ellipse 82% 58% at 50% 0%, rgba(122, 162, 247, 0.16), rgba(187, 154, 247, 0.08) 52%, transparent 76%)",
     }),
@@ -167,6 +219,11 @@ export const BREEZE_THEMES = Object.freeze({
   nord: Object.freeze({
     id: "nord",
     name: "Nord",
+    description: "Arctic slate-blue palette with crisp glacial cyan highlights",
+    preview: Object.freeze({
+      dark: Object.freeze(["#2e3440", "#3b4252", "#88c0d0"]),
+      light: Object.freeze(["#e5e9f0", "#eceff4", "#5e81ac"]),
+    }),
     light: Object.freeze({
       ground: "#eceff4",
       ink: "#2e3440",
@@ -182,11 +239,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#f4f6fa",
       cardBorder: "rgba(46, 52, 64, 0.10)",
       tabActiveBg: "#ffffff",
+      stageBorder: "rgba(46, 52, 64, 0.12)",
+      stageShadow: "0 3px 10px rgba(46, 52, 64, 0.08)",
+      floatShadow: "0 8px 24px rgba(46, 52, 64, 0.15)",
       accent: "#5e81ac",
       accentSoft: "rgba(94, 129, 172, 0.16)",
       safe: "#4f8f5b",
       unsafe: "#b47435",
       danger: "#bf616a",
+      toastBg: "#f7f9fc",
+      toastBorder: "#c8d0e0",
+      toastShadow: "0 8px 24px rgba(46, 52, 64, 0.15)",
       newTabGradient:
         "radial-gradient(ellipse 80% 55% at 50% 0%, rgba(136, 192, 208, 0.22), transparent 72%)",
     }),
@@ -205,11 +268,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#434c5e",
       cardBorder: "#4c566a",
       tabActiveBg: "#4c566a",
+      stageBorder: "#4c566a",
+      stageShadow: "0 4px 14px rgba(24, 28, 36, 0.36)",
+      floatShadow: "0 10px 26px rgba(24, 28, 36, 0.48)",
       accent: "#88c0d0",
       accentSoft: "rgba(136, 192, 208, 0.20)",
       safe: "#a3be8c",
       unsafe: "#ebcb8b",
       danger: "#bf616a",
+      toastBg: "#2e3440",
+      toastBorder: "#4c566a",
+      toastShadow: "0 10px 26px rgba(24, 28, 36, 0.48)",
       newTabGradient:
         "radial-gradient(ellipse 80% 55% at 50% 0%, rgba(136, 192, 208, 0.18), transparent 72%)",
     }),
@@ -217,6 +286,11 @@ export const BREEZE_THEMES = Object.freeze({
   "rose-pine": Object.freeze({
     id: "rose-pine",
     name: "Rosé Pine",
+    description: "Warm nocturnal plum surfaces with muted rose and iris highlights",
+    preview: Object.freeze({
+      dark: Object.freeze(["#191724", "#1f1d2e", "#ebbcba"]),
+      light: Object.freeze(["#f2e9e1", "#faf4ed", "#d7827e"]),
+    }),
     light: Object.freeze({
       ground: "#faf4ed",
       ink: "#575279",
@@ -232,11 +306,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#fffaf3",
       cardBorder: "rgba(87, 82, 121, 0.12)",
       tabActiveBg: "#fffaf3",
+      stageBorder: "rgba(87, 82, 121, 0.14)",
+      stageShadow: "0 3px 12px rgba(87, 82, 121, 0.08)",
+      floatShadow: "0 10px 24px rgba(87, 82, 121, 0.16)",
       accent: "#d7827e",
       accentSoft: "rgba(215, 130, 126, 0.16)",
       safe: "#286983",
       unsafe: "#ea9d34",
       danger: "#b4637a",
+      toastBg: "#fffaf3",
+      toastBorder: "rgba(87, 82, 121, 0.16)",
+      toastShadow: "0 10px 24px rgba(87, 82, 121, 0.16)",
       newTabGradient:
         "radial-gradient(ellipse 80% 55% at 50% 0%, rgba(215, 130, 126, 0.16), rgba(144, 122, 169, 0.06) 55%, transparent 78%)",
     }),
@@ -255,11 +335,17 @@ export const BREEZE_THEMES = Object.freeze({
       cardBg: "#26233a",
       cardBorder: "#393552",
       tabActiveBg: "#2a273f",
+      stageBorder: "#393552",
+      stageShadow: "0 4px 16px rgba(10, 8, 18, 0.42)",
+      floatShadow: "0 10px 26px rgba(10, 8, 18, 0.54)",
       accent: "#ebbcba",
       accentSoft: "rgba(235, 188, 186, 0.20)",
       safe: "#9ccfd8",
       unsafe: "#f6c177",
       danger: "#eb6f92",
+      toastBg: "#26233a",
+      toastBorder: "#403d52",
+      toastShadow: "0 10px 26px rgba(10, 8, 18, 0.54)",
       newTabGradient:
         "radial-gradient(ellipse 82% 58% at 50% 0%, rgba(235, 188, 186, 0.14), rgba(196, 167, 231, 0.08) 52%, transparent 76%)",
     }),
@@ -277,6 +363,7 @@ export function resolveThemeTokens(themeId = DEFAULT_THEME_ID, look = "dark", sy
   return {
     id: def.id,
     name: def.name,
+    description: def.description,
     look: effectiveLook,
     tokens: def[effectiveLook],
   };
@@ -303,11 +390,17 @@ export function buildThemeCssProperties(resolved) {
     "--breeze-card-bg": t.cardBg,
     "--breeze-card-border": t.cardBorder,
     "--breeze-tab-active-bg": t.tabActiveBg,
+    "--breeze-stage-border": t.stageBorder,
+    "--breeze-stage-shadow": t.stageShadow,
+    "--breeze-float-shadow": t.floatShadow,
     "--breeze-accent": t.accent,
     "--breeze-accent-soft": t.accentSoft,
     "--breeze-safe": t.safe,
     "--breeze-unsafe": t.unsafe,
     "--breeze-danger": t.danger,
+    "--breeze-toast-bg": t.toastBg,
+    "--breeze-toast-border": t.toastBorder,
+    "--breeze-toast-shadow": t.toastShadow,
     "--breeze-newtab-gradient": t.newTabGradient,
 
     // Map directly onto Firefox 162 native chrome tokens
@@ -339,12 +432,78 @@ export function buildThemeCssProperties(resolved) {
   };
 }
 
+let activeDynamicContentSheetUri = null;
+let activeControllerCount = 0;
+
+function getStyleSheetService() {
+  if (typeof Cc === "undefined" || typeof Ci === "undefined") return null;
+  try {
+    return Cc["@mozilla.org/content/style-sheet-service;1"].getService(Ci.nsIStyleSheetService);
+  } catch {
+    return null;
+  }
+}
+
+function buildContentThemeSheetCss(resolved) {
+  const t = resolved.tokens;
+  return [
+    '@-moz-document url("about:newtab"), url("about:home"), url-prefix("about:reader") {',
+    "  :root {",
+    `    color-scheme: ${resolved.look};`,
+    `    --breeze-ground: ${t.ground};`,
+    `    --breeze-tile: ${t.tile};`,
+    `    --breeze-ink: ${t.ink};`,
+    `    --breeze-muted: ${t.muted};`,
+    `    --breeze-card-border: ${t.cardBorder};`,
+    `    --breeze-accent: ${t.accent};`,
+    `    --breeze-sidebar-bg: ${t.sidebarBg};`,
+    `    --breeze-hairline: ${t.hairline};`,
+    `    --breeze-newtab-gradient: ${t.newTabGradient};`,
+    "  }",
+    "}",
+  ].join("\n");
+}
+
+function syncDynamicContentThemeSheet(resolved) {
+  const sss = getStyleSheetService();
+  if (!sss || typeof Services === "undefined") return;
+  try {
+    const css = buildContentThemeSheetCss(resolved);
+    const nextSpec = `data:text/css;charset=utf-8,${encodeURIComponent(css)}`;
+    if (activeDynamicContentSheetUri && activeDynamicContentSheetUri.spec === nextSpec) {
+      return;
+    }
+    if (activeDynamicContentSheetUri && sss.sheetRegistered(activeDynamicContentSheetUri, sss.USER_SHEET)) {
+      sss.unregisterSheet(activeDynamicContentSheetUri, sss.USER_SHEET);
+    }
+    const nextUri = Services.io.newURI(nextSpec);
+    sss.loadAndRegisterSheet(nextUri, sss.USER_SHEET);
+    activeDynamicContentSheetUri = nextUri;
+  } catch {
+    // Ignore in restricted / mock environments
+  }
+}
+
+function unregisterDynamicContentThemeSheet() {
+  const sss = getStyleSheetService();
+  if (!sss || !activeDynamicContentSheetUri) return;
+  try {
+    if (sss.sheetRegistered(activeDynamicContentSheetUri, sss.USER_SHEET)) {
+      sss.unregisterSheet(activeDynamicContentSheetUri, sss.USER_SHEET);
+    }
+  } catch {
+    // ignore
+  }
+  activeDynamicContentSheetUri = null;
+}
+
 const windowControllers = new WeakMap();
 
-export function applyThemeToWindow(win, { themeId, look, reduceAnimations } = {}) {
+export function applyThemeToWindow(win, { themeId, look, reduceAnimations, roomyTabs } = {}) {
   const root = win?.document?.documentElement;
   if (!root) return null;
 
+  const hasExplicitLook = look !== undefined && look !== null;
   const prefTheme =
     themeId ??
     (typeof Services !== "undefined"
@@ -360,6 +519,11 @@ export function applyThemeToWindow(win, { themeId, look, reduceAnimations } = {}
     (typeof Services !== "undefined"
       ? Services.prefs.getBoolPref("breeze.ui.reduceAnimations", false)
       : false);
+  const prefRoomy =
+    roomyTabs ??
+    (typeof Services !== "undefined"
+      ? Services.prefs.getBoolPref("breeze.ui.roomyTabs", false)
+      : false);
 
   const systemDark =
     typeof win.matchMedia === "function"
@@ -372,14 +536,15 @@ export function applyThemeToWindow(win, { themeId, look, reduceAnimations } = {}
   root.setAttribute("breeze-theme", resolved.id);
   root.setAttribute("breeze-look", resolved.look);
   root.setAttribute("breeze-reduce-animations", prefReduce ? "true" : "false");
+  root.setAttribute("breeze-roomy-tabs", prefRoomy ? "true" : "false");
   root.style.colorScheme = resolved.look;
 
   for (const [prop, val] of Object.entries(props)) {
     root.style.setProperty(prop, val);
   }
 
-  // Keep about:newtab / about:reader / content prefers-color-scheme synced with Breeze look
-  if (typeof Services !== "undefined") {
+  // Only sync global Firefox content color-scheme pref when driven by persisted prefs (not temporary previews)
+  if (!hasExplicitLook && typeof Services !== "undefined") {
     const targetOverride =
       prefLook === "dark" ? 0 : prefLook === "light" ? 1 : 2;
     try {
@@ -389,7 +554,7 @@ export function applyThemeToWindow(win, { themeId, look, reduceAnimations } = {}
       ) {
         Services.prefs.setIntPref(
           "layout.css.prefers-color-scheme.content-override",
-          targetOverride,
+          targetOverride
         );
       }
     } catch {
@@ -397,6 +562,7 @@ export function applyThemeToWindow(win, { themeId, look, reduceAnimations } = {}
     }
   }
 
+  syncDynamicContentThemeSheet(resolved);
   return resolved;
 }
 
@@ -404,8 +570,18 @@ export function attachThemeController(win) {
   if (!win || windowControllers.has(win)) return;
 
   const ac = new AbortController();
-  const apply = () => applyThemeToWindow(win);
+  let reapplying = false;
+  const apply = () => {
+    if (reapplying || win.closed) return;
+    reapplying = true;
+    try {
+      applyThemeToWindow(win);
+    } finally {
+      reapplying = false;
+    }
+  };
   apply();
+  activeControllerCount++;
 
   const prefObserver = {
     observe() {
@@ -413,9 +589,23 @@ export function attachThemeController(win) {
     },
   };
 
+  const lwtObserver = {
+    observe(_subject, topic) {
+      if (topic === "lightweight-theme-styling-update") {
+        // Re-assert Breeze chrome tokens after Firefox LightweightThemeConsumer runs
+        if (typeof win.queueMicrotask === "function") {
+          win.queueMicrotask(apply);
+        } else {
+          apply();
+        }
+      }
+    },
+  };
+
   if (typeof Services !== "undefined") {
     Services.prefs.addObserver("breeze.theme.", prefObserver);
-    Services.prefs.addObserver("breeze.ui.reduceAnimations", prefObserver);
+    Services.prefs.addObserver("breeze.ui.", prefObserver);
+    Services.obs?.addObserver(lwtObserver, "lightweight-theme-styling-update");
   }
 
   const mql =
@@ -427,16 +617,22 @@ export function attachThemeController(win) {
   }
 
   const cleanup = () => {
+    if (!windowControllers.has(win)) return;
     ac.abort();
     if (typeof Services !== "undefined") {
       try {
         Services.prefs.removeObserver("breeze.theme.", prefObserver);
-        Services.prefs.removeObserver("breeze.ui.reduceAnimations", prefObserver);
+        Services.prefs.removeObserver("breeze.ui.", prefObserver);
+        Services.obs?.removeObserver(lwtObserver, "lightweight-theme-styling-update");
       } catch {
         // ignore if already removed
       }
     }
     windowControllers.delete(win);
+    activeControllerCount = Math.max(0, activeControllerCount - 1);
+    if (activeControllerCount === 0) {
+      unregisterDynamicContentThemeSheet();
+    }
   };
 
   win.addEventListener("unload", cleanup, { once: true, signal: ac.signal });

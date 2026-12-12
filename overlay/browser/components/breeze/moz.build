@@ -6,6 +6,7 @@ EXTRA_JS_MODULES.breeze += [
     "BreezeCurtainParent.sys.mjs",
     "BreezeDuskChild.sys.mjs",
     "BreezeDuskParent.sys.mjs",
+    "BreezeHostUtils.sys.mjs",
     "BreezeInit.sys.mjs",
     "BreezeLayout.sys.mjs",
     "BreezePrefs.sys.mjs",

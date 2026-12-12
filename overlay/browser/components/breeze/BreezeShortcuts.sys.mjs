@@ -3,39 +3,42 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 /**
- * BreezeShortcuts — Declarative Linux keyboard shortcut registry & window handler.
+ * BreezeShortcuts — Declarative Linux keyboard shortcut registry, `<keyset id="breeze-keyset">`
+ * builder & AbortController-scoped window handler.
  * Ported from Breeze's canonical src/shared/shortcuts.ts definitions.
  *
  * Anti-Zen Guarantees:
  *  - Single AbortController-scoped keydown listener per ChromeWindow (zero leaks).
- *  - Zero polling; reacts only to actual user modifier keypresses.
+ *  - Skips IME composition, AltGr, already-handled events, and text editors where appropriate.
  */
 
 export const BREEZE_SHORTCUTS = Object.freeze([
   // Phase 1: View, Layout & Core Tab ergonomics
-  { id: "view.fold", title: "Toggle Sidebar / Tab Bar", defaultCombo: "Ctrl+B" },
-  { id: "view.sidebar", title: "Switch Sidebar / Top Tab Strip", defaultCombo: "Ctrl+Alt+S" },
-  { id: "view.floatingSidebar", title: "Toggle Floating Auto-Hide Sidebar", defaultCombo: "Ctrl+Shift+E" },
-  { id: "tabs.split", title: "Split Current Page", defaultCombo: "Ctrl+Alt+N" },
-  { id: "tabs.separateSplit", title: "Separate Split Tabs", defaultCombo: null },
-  { id: "view.reader", title: "Reading Mode", defaultCombo: "Alt+R" },
-  { id: "tabs.copyAddress", title: "Copy Current Tab Link", defaultCombo: "Ctrl+Shift+C" },
-  { id: "edit.copyCleanLink", title: "Copy Clean Link (No Trackers)", defaultCombo: "Ctrl+Alt+C" },
-  { id: "tabs.duplicate", title: "Duplicate Tab", defaultCombo: "Ctrl+Alt+D" },
-  { id: "tabs.pin", title: "Pin / Unpin Tab", defaultCombo: "Ctrl+Alt+P" },
-  { id: "tabs.mute", title: "Mute / Unmute Tab", defaultCombo: "Ctrl+M" },
+  { id: "view.fold", section: "View", title: "Toggle Sidebar / Tab Bar", defaultCombo: "Ctrl+B" },
+  { id: "view.sidebar", section: "View", title: "Switch Sidebar / Top Tab Strip", defaultCombo: "Ctrl+Alt+S" },
+  { id: "view.floatingSidebar", section: "View", title: "Toggle Floating Auto-Hide Sidebar", defaultCombo: "Ctrl+Shift+E" },
+  { id: "view.sidebarSide", section: "View", title: "Switch Sidebar Left / Right", defaultCombo: "Alt+Shift+B" },
+  { id: "tabs.split", section: "Tabs", title: "Split Current Page", defaultCombo: "Ctrl+Alt+N" },
+  { id: "tabs.separateSplit", section: "Tabs", title: "Separate Split Tabs", defaultCombo: null },
+  { id: "view.reader", section: "View", title: "Reading Mode", defaultCombo: "Alt+R" },
+  { id: "tabs.copyAddress", section: "Tabs", title: "Copy Current Tab Link", defaultCombo: "Ctrl+Shift+C" },
+  { id: "edit.copyCleanLink", section: "Tabs", title: "Copy Clean Link (No Trackers)", defaultCombo: "Ctrl+Alt+C" },
+  { id: "tabs.duplicate", section: "Tabs", title: "Duplicate Tab", defaultCombo: "Ctrl+Alt+D" },
+  { id: "tabs.pin", section: "Tabs", title: "Pin / Unpin Tab", defaultCombo: "Ctrl+Alt+P" },
+  { id: "tabs.mute", section: "Tabs", title: "Mute / Unmute Tab", defaultCombo: "Ctrl+M" },
   // Phase 2: Spaces & Tab Sleep ergonomics
-  { id: "tabs.keepAwake", title: "Keep Site Awake (Exempt from Tab Sleep)", defaultCombo: "Alt+K" },
-  { id: "spaces.next", title: "Next Space", defaultCombo: "Ctrl+Alt+Right" },
-  { id: "spaces.previous", title: "Previous Space", defaultCombo: "Ctrl+Alt+Left" },
-  { id: "spaces.nextAlt", title: "Next Space (Alt+S)", defaultCombo: "Alt+S" },
-  { id: "spaces.previousAlt", title: "Previous Space (Alt+A)", defaultCombo: "Alt+A" },
+  { id: "tabs.keepAwake", section: "Tabs", title: "Keep Site Awake (Exempt from Tab Sleep)", defaultCombo: "Alt+K" },
+  { id: "spaces.next", section: "Spaces", title: "Next Space", defaultCombo: "Ctrl+Alt+Right" },
+  { id: "spaces.previous", section: "Spaces", title: "Previous Space", defaultCombo: "Ctrl+Alt+Left" },
+  { id: "spaces.nextAlt", section: "Spaces", title: "Next Space (Alt+S)", defaultCombo: "Alt+S" },
+  { id: "spaces.previousAlt", section: "Spaces", title: "Previous Space (Alt+A)", defaultCombo: "Alt+A" },
   // Phase 3: Privacy Shield, Dusk, Element Curtain & Native Settings
-  { id: "view.dusk", title: "Toggle Dusk Darkening on Current Site", defaultCombo: "Ctrl+Shift+D" },
-  { id: "view.hide", title: "Hide an Element on Page (Curtain)", defaultCombo: "Ctrl+Shift+H" },
-  { id: "view.unveil", title: "Manage Hidden Elements (Unveil)", defaultCombo: "Ctrl+Shift+U" },
-  { id: "privacy.toggleShield", title: "Pause / Resume Breeze Shield on Site", defaultCombo: "Alt+Shift+S" },
-  { id: "app.settings", title: "Open Breeze Settings", defaultCombo: "Ctrl+," },
+  { id: "view.dusk", section: "Tools", title: "Toggle Dusk Darkening on Current Site", defaultCombo: "Ctrl+Shift+D" },
+  { id: "view.hide", section: "Tools", title: "Hide an Element on Page (Curtain)", defaultCombo: "Ctrl+Shift+H" },
+  { id: "view.unveil", section: "Tools", title: "Manage Hidden Elements (Unveil)", defaultCombo: "Ctrl+Shift+U" },
+  { id: "privacy.toggleShield", section: "Tools", title: "Pause / Resume Breeze Shield on Site", defaultCombo: "Alt+Shift+S" },
+  { id: "app.passwords", section: "General", title: "Open Passwords Manager", defaultCombo: "Ctrl+Alt+L" },
+  { id: "app.settings", section: "General", title: "Open Breeze Settings", defaultCombo: "Ctrl+," },
 ]);
 
 // Backwards-compatible alias for Phase 1 tests
@@ -49,11 +52,69 @@ const KEY_ALIASES = Object.freeze({
   " ": "space",
   esc: "escape",
   return: "enter",
+  "+": "=",
+  plus: "=",
+  minus: "-",
+  _: "-",
 });
+
+const FUNCTION_KEY_RE = /^f([1-9]|1[0-9]|2[0-4])$/i;
+const VALID_MODIFIER_TOKENS = new Set([
+  "ctrl",
+  "control",
+  "alt",
+  "option",
+  "shift",
+  "meta",
+  "super",
+  "cmd",
+]);
 
 function normalizeKeyToken(rawKey) {
   const low = String(rawKey || "").trim().toLowerCase();
   return KEY_ALIASES[low] || low;
+}
+
+function normalizeCodeToken(rawCode) {
+  if (!rawCode || typeof rawCode !== "string") return "";
+  if (rawCode.startsWith("Key") && rawCode.length === 4) {
+    return rawCode.slice(3).toLowerCase();
+  }
+  if (rawCode.startsWith("Digit") && rawCode.length === 6) {
+    return rawCode.slice(5);
+  }
+  switch (rawCode) {
+    case "Comma":
+      return ",";
+    case "Period":
+      return ".";
+    case "Slash":
+      return "/";
+    case "Minus":
+      return "-";
+    case "Equal":
+      return "=";
+    case "BracketLeft":
+      return "[";
+    case "BracketRight":
+      return "]";
+    case "Backquote":
+      return "`";
+    case "ArrowLeft":
+      return "left";
+    case "ArrowRight":
+      return "right";
+    case "ArrowUp":
+      return "up";
+    case "ArrowDown":
+      return "down";
+    case "PageUp":
+      return "pageup";
+    case "PageDown":
+      return "pagedown";
+    default:
+      return "";
+  }
 }
 
 const TRACKING_QUERY_PARAMS = new Set([
@@ -99,11 +160,13 @@ export function stripTrackingParams(rawUrl) {
 }
 
 /**
- * Parses a human combo like "Ctrl+Alt+Right" into a canonical descriptor.
+ * Parses a human combo like "Ctrl+Alt+Right" or "Ctrl++" into a canonical descriptor.
+ * Rejects unrecognized modifier tokens (e.g. "Foo+Bar" -> null).
  */
 export function parseShortcutCombo(combo) {
   if (!combo || typeof combo !== "string") return null;
-  const parts = combo
+  const normalized = combo.trim().replace(/\+\s*\+$/, "+plus");
+  const parts = normalized
     .split("+")
     .map((p) => p.trim())
     .filter(Boolean);
@@ -113,17 +176,23 @@ export function parseShortcutCombo(combo) {
   let alt = false;
   let shift = false;
   let meta = false;
-  let key = "";
 
-  for (const part of parts) {
-    const low = part.toLowerCase();
+  for (let i = 0; i < parts.length - 1; i++) {
+    const low = parts[i].toLowerCase();
+    if (!VALID_MODIFIER_TOKENS.has(low)) {
+      return null;
+    }
     if (low === "ctrl" || low === "control") ctrl = true;
     else if (low === "alt" || low === "option") alt = true;
     else if (low === "shift") shift = true;
     else if (low === "meta" || low === "super" || low === "cmd") meta = true;
-    else key = normalizeKeyToken(low);
   }
 
+  const lastLow = parts[parts.length - 1].toLowerCase();
+  if (VALID_MODIFIER_TOKENS.has(lastLow)) {
+    return null;
+  }
+  const key = normalizeKeyToken(lastLow);
   if (!key) return null;
   return { ctrl, alt, shift, meta, key };
 }
@@ -134,9 +203,21 @@ export function formatShortcutCombo(parsed) {
   if (parsed.ctrl) parts.push("Ctrl");
   if (parsed.alt) parts.push("Alt");
   if (parsed.shift) parts.push("Shift");
-  if (parsed.meta) parts.push("Meta");
+  if (parsed.meta) parts.push("Super");
   const k = parsed.key;
-  parts.push(k.length === 1 ? k.toUpperCase() : k.charAt(0).toUpperCase() + k.slice(1));
+  let displayKey;
+  if (k.length === 1) {
+    displayKey = k.toUpperCase();
+  } else if (k === "pagedown") {
+    displayKey = "PageDown";
+  } else if (k === "pageup") {
+    displayKey = "PageUp";
+  } else if (FUNCTION_KEY_RE.test(k)) {
+    displayKey = k.toUpperCase();
+  } else {
+    displayKey = k.charAt(0).toUpperCase() + k.slice(1);
+  }
+  parts.push(displayKey);
   return parts.join("+");
 }
 
@@ -173,12 +254,18 @@ export function detectShortcutConflicts(overrides = {}) {
 export function matchesKeyEvent(event, parsed) {
   if (!event || !parsed) return false;
   const evKey = normalizeKeyToken(event.key);
+  const evCode = normalizeCodeToken(event.code);
+  const keyMatched = evKey === parsed.key || (evCode && evCode === parsed.key);
+  if (!keyMatched) return false;
+
+  const implicitPlusShift =
+    !parsed.shift && parsed.key === "=" && Boolean(event.shiftKey) && String(event.key) === "+";
+
   return (
     Boolean(event.ctrlKey) === parsed.ctrl &&
     Boolean(event.altKey) === parsed.alt &&
-    Boolean(event.shiftKey) === parsed.shift &&
-    Boolean(event.metaKey) === parsed.meta &&
-    evKey === parsed.key
+    (Boolean(event.shiftKey) === parsed.shift || implicitPlusShift) &&
+    Boolean(event.metaKey) === parsed.meta
   );
 }
 
@@ -194,6 +281,73 @@ export function loadShortcutOverrides(prefsBranch = Services.prefs) {
   }
 }
 
+function isEditableEventTarget(event) {
+  const target = event?.composedPath?.()[0] ?? event?.target;
+  if (!target || typeof target !== "object") return false;
+  const tag = String(target.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    return true;
+  }
+  if (target.id === "urlbar-input") return true;
+  return Boolean(target.isContentEditable);
+}
+
+function shouldSkipEditableCombo(parsed) {
+  // Inside text inputs/editors, never hijack single-modifier Ctrl+<key> (like Ctrl+B bold)
+  // or Alt+<key> (accesskey/diacritic) or unmodified function keys without Ctrl+Alt/Ctrl+Shift.
+  const modifierCount =
+    (parsed.ctrl ? 1 : 0) + (parsed.alt ? 1 : 0) + (parsed.meta ? 1 : 0);
+  if (modifierCount === 0) return true;
+  if (modifierCount === 1 && !parsed.shift && parsed.key !== ",") {
+    return true;
+  }
+  return false;
+}
+
+function toXulModifiers(parsed) {
+  const mods = [];
+  if (parsed.ctrl) mods.push("control");
+  if (parsed.alt) mods.push("alt");
+  if (parsed.shift) mods.push("shift");
+  if (parsed.meta) mods.push("meta");
+  return mods.join(",");
+}
+
+function syncDeclarativeKeyset(win, activeMap) {
+  const doc = win?.document;
+  if (!doc?.documentElement || typeof doc.createElement !== "function") return;
+  try {
+    let keyset = doc.getElementById("breeze-keyset");
+    if (!keyset) {
+      keyset =
+        typeof doc.createXULElement === "function"
+          ? doc.createXULElement("keyset")
+          : doc.createElement("keyset");
+      keyset.id = "breeze-keyset";
+      doc.documentElement.appendChild(keyset);
+    }
+    const keys = [];
+    for (const [id, parsed] of activeMap.entries()) {
+      const keyEl =
+        typeof doc.createXULElement === "function"
+          ? doc.createXULElement("key")
+          : doc.createElement("key");
+      keyEl.id = `breeze-key-${id.replace(/\./g, "-")}`;
+      keyEl.setAttribute("modifiers", toXulModifiers(parsed));
+      keyEl.setAttribute("data-breeze-command", id);
+      if (parsed.key.length === 1) {
+        keyEl.setAttribute("key", parsed.key.toUpperCase());
+      } else {
+        keyEl.setAttribute("keycode", `VK_${parsed.key.toUpperCase()}`);
+      }
+      keys.push(keyEl);
+    }
+    keyset.replaceChildren(...keys);
+  } catch {
+    // Non-XUL mock windows in unit tests don't require DOM keyset
+  }
+}
+
 export function attachShortcutsController(win, handlers) {
   if (!win || shortcutControllers.has(win)) return;
 
@@ -201,11 +355,13 @@ export function attachShortcutsController(win, handlers) {
   let activeMap = resolveEffectiveShortcuts(
     typeof Services !== "undefined" ? loadShortcutOverrides(Services.prefs) : {}
   );
+  syncDeclarativeKeyset(win, activeMap);
 
   const prefObserver = {
     observe() {
       if (typeof Services !== "undefined") {
         activeMap = resolveEffectiveShortcuts(loadShortcutOverrides(Services.prefs));
+        syncDeclarativeKeyset(win, activeMap);
       }
     },
   };
@@ -215,12 +371,26 @@ export function attachShortcutsController(win, handlers) {
   }
 
   const onKeyDown = (event) => {
-    // Fast-path skip: ignore unmodified typing completely
-    if (!event.ctrlKey && !event.altKey && !event.metaKey) return;
-    if (event.repeat) return;
+    if (event.defaultPrevented || event.repeat || event.isComposing) return;
+    if (typeof event.getModifierState === "function" && event.getModifierState("AltGraph")) {
+      return;
+    }
+    const hasPrimaryMod = event.ctrlKey || event.altKey || event.metaKey;
+    if (!hasPrimaryMod && !FUNCTION_KEY_RE.test(String(event.key || ""))) {
+      return;
+    }
+
+    const editable = isEditableEventTarget(event);
+    const spacesEnabled =
+      typeof Services !== "undefined"
+        ? Services.prefs.getBoolPref("breeze.spaces.enabled", true)
+        : true;
 
     for (const [id, parsed] of activeMap.entries()) {
       if (!matchesKeyEvent(event, parsed)) continue;
+      if (editable && shouldSkipEditableCombo(parsed)) continue;
+      if (!spacesEnabled && id.startsWith("spaces.")) continue;
+
       const fn = handlers[id];
       if (typeof fn === "function") {
         event.preventDefault();
@@ -234,6 +404,7 @@ export function attachShortcutsController(win, handlers) {
   win.addEventListener("keydown", onKeyDown, { capture: true, signal: ac.signal });
 
   const cleanup = () => {
+    if (!shortcutControllers.has(win)) return;
     ac.abort();
     if (typeof Services !== "undefined") {
       try {
@@ -241,6 +412,11 @@ export function attachShortcutsController(win, handlers) {
       } catch {
         // ignore
       }
+    }
+    try {
+      win.document?.getElementById("breeze-keyset")?.remove();
+    } catch {
+      // ignore
     }
     shortcutControllers.delete(win);
   };
