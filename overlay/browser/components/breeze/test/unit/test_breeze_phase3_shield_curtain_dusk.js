@@ -12,6 +12,7 @@ const {
 } = ChromeUtils.importESModule("resource:///modules/breeze/BreezeShield.sys.mjs");
 
 const {
+  BreezeCurtainParent,
   isSafeCurtainSelector,
   addVeilRule,
   removeVeilRule,
@@ -30,6 +31,8 @@ const { detectShortcutConflicts } = ChromeUtils.importESModule(
 
 add_task(function test_shield_config_and_paused_hosts() {
   Assert.equal(normalizeShieldHost("https://www.Example.COM/page?a=1"), "example.com");
+  Assert.equal(normalizeShieldHost("https://www.com"), "www.com");
+  Assert.equal(normalizeShieldHost("http://[::1]:8080/test"), "[::1]");
   Assert.equal(normalizeShieldHost("about:preferences"), "");
   Assert.deepEqual(parsePausedHosts("www.a.com, b.com, a.com"), ["a.com", "b.com"]);
 
@@ -41,11 +44,13 @@ add_task(function test_shield_config_and_paused_hosts() {
 
   setHostShieldPaused("news.example.org", false);
   Assert.ok(getShieldStatusForUrl("https://news.example.org/").active, "Shield should resume cleanly");
+  Services.prefs.clearUserPref("breeze.shield.pausedHosts");
 });
 
 add_task(function test_curtain_selector_sanitizer() {
   Assert.ok(isSafeCurtainSelector("#cookie-banner"), "Valid ID selector accepted");
   Assert.ok(isSafeCurtainSelector("div.promo > span:nth-of-type(2)"), "Valid descendant selector accepted");
+  Assert.ok(isSafeCurtainSelector("body > div.annoying-banner"), "Child inside body accepted");
 
   const attackPayloads = [
     "",
@@ -53,6 +58,17 @@ add_task(function test_curtain_selector_sanitizer() {
     "html",
     "body",
     ":root",
+    "div, body",
+    "html, .x",
+    "body > *",
+    "html *",
+    "body:not(#x)",
+    ":is(body)",
+    "\\62 ody",
+    "\\75 rl(https://evil.test)",
+    "@media screen",
+    "div([)]",
+    'div[a="\\"][b=""]',
     "#x { background: url(https://evil.test/steal) }",
     "@import url('https://evil.test/x.css')",
     "div { expression(alert(1)) }",
@@ -78,6 +94,15 @@ add_task(function test_curtain_selector_sanitizer() {
   const removed = removeVeilRule(store, "example.org", "#annoying-banner");
   Assert.ok(removed.removed, "Veil rule removed");
   Assert.equal(buildCurtainCssForHost(removed.store, "example.org"), "", "Empty CSS after removal");
+
+  // Unsolicited BreezeCurtain:Picked IPC without startElementPicker() must be rejected
+  const actor = new BreezeCurtainParent();
+  const rejected = actor.receiveMessage({
+    name: "BreezeCurtain:Picked",
+    data: { selector: "#ad", label: "Ad", note: "100x50" },
+  });
+  Assert.equal(rejected.ok, false);
+  Assert.equal(rejected.reason, "picker-not-active");
 });
 
 add_task(function test_dusk_rules_and_shortcuts() {

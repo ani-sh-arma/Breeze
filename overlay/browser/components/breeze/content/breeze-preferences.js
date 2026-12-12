@@ -8,7 +8,7 @@
  * Security & Anti-Zen Guarantees:
  *  - ZERO innerHTML / outerHTML — all DOM elements constructed with safe DOM APIs.
  *  - Zero polling; updates reactively on user actions and pref notifications.
- *  - AbortController cleanup on page unload.
+ *  - Per-render AbortControllers (`navAc`, `sectionAc`) prevent detached DOM listener retention.
  */
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -26,6 +26,7 @@ function importBreezeModule(filename) {
 }
 
 const ThemesMod = importBreezeModule("BreezeThemes.sys.mjs");
+const LayoutMod = importBreezeModule("BreezeLayout.sys.mjs");
 const SpacesMod = importBreezeModule("BreezeSpaces.sys.mjs");
 const SleepMod = importBreezeModule("BreezeTabSleep.sys.mjs");
 const ShieldMod = importBreezeModule("BreezeShield.sys.mjs");
@@ -73,14 +74,25 @@ const CATEGORIES = [
     id: "shortcuts",
     label: "Shortcuts",
     title: "Keyboard Shortcuts",
-    subtitle: "Zero-conflict Linux ergonomics across navigation, Spaces, Shield, Dusk, and Curtain.",
+    subtitle: "Customizable zero-conflict ergonomics across navigation, Spaces, Shield, Dusk, and Curtain.",
     icon: ["M2.2 4.5h11.6v7H2.2z", "M4.5 7h1", "M7.5 7h1", "M10.5 7h1", "M5.5 9.5h5"],
   },
 ];
 
 let activeCategory = "appearance";
+let capturingCommandId = null;
 let statusTimer = null;
 const pageAc = new AbortController();
+let navAc = new AbortController();
+let sectionAc = new AbortController();
+
+function getTopChromeWin() {
+  try {
+    return window.browsingContext?.topChromeWindow || null;
+  } catch {
+    return null;
+  }
+}
 
 function flashSaved(msg = "Saved") {
   const pill = document.getElementById("settings-status-pill");
@@ -160,7 +172,7 @@ function buildToggleRow(title, desc, checked, onChange, testId = null) {
       onChange(toggle.checked);
       flashSaved();
     },
-    { signal: pageAc.signal }
+    { signal: sectionAc.signal }
   );
 
   row.appendChild(copy);
@@ -192,13 +204,47 @@ function buildSegmentedRow(title, desc, options, activeVal, onSelect) {
         flashSaved();
         renderActiveSection();
       },
-      { signal: pageAc.signal }
+      { signal: sectionAc.signal }
     );
     seg.appendChild(btn);
   }
   row.appendChild(copy);
   row.appendChild(seg);
   return row;
+}
+
+function formatKeyEventAsCombo(ev) {
+  const raw = String(ev.key || "");
+  if (["Control", "Shift", "Alt", "Meta", "Super"].includes(raw)) return null;
+  let keyPart = "";
+  const isFn = /^F([1-9]|1[0-9]|2[0-4])$/i.test(raw);
+  if (isFn) {
+    keyPart = raw.toUpperCase();
+  } else if (raw === "ArrowLeft") keyPart = "Left";
+  else if (raw === "ArrowRight") keyPart = "Right";
+  else if (raw === "ArrowUp") keyPart = "Up";
+  else if (raw === "ArrowDown") keyPart = "Down";
+  else if (raw === "PageUp") keyPart = "PageUp";
+  else if (raw === "PageDown") keyPart = "PageDown";
+  else if (raw === "Delete") keyPart = "Delete";
+  else if (raw.length === 1) {
+    keyPart = raw === " " ? "Space" : raw.toUpperCase();
+  } else if (ev.code?.startsWith("Key") && ev.code.length === 4) {
+    keyPart = ev.code.slice(3).toUpperCase();
+  } else if (ev.code?.startsWith("Digit") && ev.code.length === 6) {
+    keyPart = ev.code.slice(5);
+  }
+  if (!keyPart) return null;
+
+  const mods = [];
+  if (ev.ctrlKey) mods.push("Ctrl");
+  if (ev.altKey) mods.push("Alt");
+  if (ev.shiftKey) mods.push("Shift");
+  if (ev.metaKey) mods.push("Super");
+  if (mods.length === 0 && !isFn) return null;
+  const candidate = [...mods, keyPart].join("+");
+  const parsed = ShortcutsMod.parseShortcutCombo(candidate);
+  return parsed ? ShortcutsMod.formatShortcutCombo(parsed) : null;
 }
 
 /* ==========================================================================
@@ -249,7 +295,7 @@ function buildAppearanceSection() {
         flashSaved(`${def.name} applied`);
         renderActiveSection();
       },
-      { signal: pageAc.signal }
+      { signal: sectionAc.signal }
     );
     grid.appendChild(card);
   }
@@ -285,7 +331,10 @@ function buildAppearanceSection() {
       "Use native Firefox vertical tabs in the left sidebar (Ctrl+Alt+S).",
       Services.prefs.getBoolPref("sidebar.verticalTabs", true),
       (checked) => {
-        Services.prefs.setBoolPref("sidebar.verticalTabs", checked);
+        const cur = Services.prefs.getBoolPref("sidebar.verticalTabs", true);
+        if (checked !== cur) {
+          LayoutMod.toggleSidebarVsTopStrip(getTopChromeWin());
+        }
       },
       "pref-vertical-tabs"
     )
@@ -297,7 +346,9 @@ function buildAppearanceSection() {
       "Expand sidebar smoothly on pointer hover (Ctrl+Shift+E).",
       Services.prefs.getStringPref("sidebar.visibility", "always-show") === "expand-on-hover",
       (checked) => {
-        Services.prefs.setStringPref("sidebar.visibility", checked ? "expand-on-hover" : "always-show");
+        const next = checked ? "expand-on-hover" : "always-show";
+        Services.prefs.setStringPref("sidebar.visibility", next);
+        Services.prefs.setStringPref("breeze.sidebar.lastVisibility", next);
       },
       "pref-floating-sidebar"
     )
@@ -342,7 +393,8 @@ function buildSpacesSection() {
       "Enable Breeze Spaces",
       "Group tabs into isolated Firefox Container workspaces with sidebar dock.",
       Services.prefs.getBoolPref("breeze.spaces.enabled", true),
-      (checked) => Services.prefs.setBoolPref("breeze.spaces.enabled", checked)
+      (checked) => Services.prefs.setBoolPref("breeze.spaces.enabled", checked),
+      "pref-spaces-enabled"
     )
   );
   optCard.appendChild(
@@ -361,7 +413,7 @@ function buildSpacesSection() {
   const spaces = SpacesMod.loadSpaces();
   const listEl = el("div", { class: "item-list", id: "breeze-spaces-list" });
   for (const sp of spaces) {
-    const row = el("div", { class: "list-row" });
+    const row = el("div", { class: "list-row", "data-space-id": sp.id });
     const left = el("div", { class: "list-row-left" });
     const dot = el("span", { class: "space-dot-swatch" });
     dot.style.backgroundColor = SpacesMod.getSpaceAccentHex(sp);
@@ -381,42 +433,91 @@ function buildSpacesSection() {
     row.appendChild(left);
 
     if (sp.id !== SpacesMod.DEFAULT_SPACE_ID) {
+      const actions = el("div", { class: "space-actions" });
+      const renameBtn = el("button", { type: "button", class: "btn-mini" }, "Rename");
+      renameBtn.addEventListener(
+        "click",
+        () => {
+          const input = el("input", {
+            type: "text",
+            class: "text-input",
+            value: sp.name,
+            maxlength: "40",
+            "aria-label": `Rename ${sp.name}`,
+          });
+          const saveBtn = el("button", { type: "button", class: "btn-mini" }, "Save");
+          const commitRename = () => {
+            const nextName = input.value.trim();
+            if (nextName) {
+              SpacesMod.updateSpace(getTopChromeWin(), sp.id, { name: nextName });
+              flashSaved(`Renamed to ${nextName}`);
+            }
+            renderActiveSection();
+          };
+          saveBtn.addEventListener("click", commitRename, { signal: sectionAc.signal });
+          input.addEventListener(
+            "keydown",
+            (ev) => {
+              if (ev.key === "Enter") {
+                ev.preventDefault();
+                commitRename();
+              } else if (ev.key === "Escape") {
+                renderActiveSection();
+              }
+            },
+            { signal: sectionAc.signal }
+          );
+          left.replaceChildren(dot, input);
+          actions.replaceChildren(saveBtn);
+          input.focus();
+          input.select();
+        },
+        { signal: sectionAc.signal }
+      );
+      actions.appendChild(renameBtn);
+
       const delBtn = el("button", { type: "button", class: "btn-danger" }, "Delete");
       delBtn.addEventListener(
         "click",
         () => {
-          const res = SpacesMod.deleteSpaceRecord(SpacesMod.loadSpaces(), sp.id);
-          if (res.deleted) {
-            SpacesMod.saveSpaces(res.list);
+          if (SpacesMod.deleteSpace(sp.id, getTopChromeWin())) {
             flashSaved(`Removed ${sp.name}`);
             renderActiveSection();
           }
         },
-        { signal: pageAc.signal }
+        { signal: sectionAc.signal }
       );
-      row.appendChild(delBtn);
+      actions.appendChild(delBtn);
+      row.appendChild(actions);
     }
     listEl.appendChild(row);
   }
   listCard.appendChild(listEl);
 
-  const form = el("form", { class: "inline-form" });
+  const form = el("form", { class: "inline-form", id: "breeze-add-space-form" });
   const nameInput = el("input", {
     type: "text",
     class: "text-input",
+    id: "space-name-input",
     placeholder: "New Space name (e.g. Work)",
     maxlength: "40",
   });
-  const colourSelect = el("select", { class: "select-input", "aria-label": "Space colour" });
+  const colourSelect = el("select", { class: "select-input", id: "space-colour-select", "aria-label": "Space colour" });
   const colourNames = ["Slate", "Ocean Blue", "Emerald", "Amber", "Coral", "Iris"];
   colourNames.forEach((label, idx) => {
     colourSelect.appendChild(el("option", { value: String(idx) }, label));
   });
   colourSelect.value = "1";
 
+  const sharedLabel = el("label", { class: "inline-check" });
+  const sharedCheck = el("input", { type: "checkbox", id: "space-shared-check" });
+  sharedLabel.appendChild(sharedCheck);
+  sharedLabel.appendChild(el("span", {}, "Share sign-ins"));
+
   const addBtn = el("button", { type: "submit", class: "btn-primary" }, "Add Space");
   form.appendChild(nameInput);
   form.appendChild(colourSelect);
+  form.appendChild(sharedLabel);
   form.appendChild(addBtn);
   form.addEventListener(
     "submit",
@@ -424,13 +525,19 @@ function buildSpacesSection() {
       ev.preventDefault();
       const name = nameInput.value.trim();
       if (!name) return;
-      const colour = Number.parseInt(colourSelect.value, 10) || 1;
-      const res = SpacesMod.createSpaceRecord(SpacesMod.loadSpaces(), { name, colour });
+      const parsed = Number.parseInt(colourSelect.value, 10);
+      const colour = Number.isNaN(parsed) ? 1 : parsed;
+      const sharesSignIns = Boolean(sharedCheck.checked);
+      const res = SpacesMod.createSpaceRecord(SpacesMod.loadSpaces(), {
+        name,
+        colour,
+        sharesSignIns,
+      });
       SpacesMod.saveSpaces(res.list);
       flashSaved(`Created ${res.space.name}`);
       renderActiveSection();
     },
-    { signal: pageAc.signal }
+    { signal: sectionAc.signal }
   );
   listCard.appendChild(form);
   wrap.appendChild(listCard);
@@ -466,6 +573,7 @@ function buildSleepSection() {
       (checked) => {
         Services.prefs.setBoolPref("breeze.sleep.dimSleepingTabs", checked);
         Services.prefs.setBoolPref("browser.tabs.fadeOutUnloadedTabs", checked);
+        Services.prefs.setBoolPref("browser.tabs.fadeOutExplicitlyUnloadedTabs", checked);
       }
     )
   );
@@ -489,23 +597,30 @@ function buildSleepSection() {
     el("span", { class: "setting-desc" }, "Optionally close unpinned tabs untouched for hours (0 = Off).")
   );
   const lifeSelect = el("select", { class: "select-input", "aria-label": "Tab auto-close hours" });
-  for (const opt of [
+  const presetOpts = [
     { value: "0", label: "Never" },
     { value: "12", label: "12 hours" },
     { value: "24", label: "24 hours" },
     { value: "72", label: "3 days" },
     { value: "168", label: "7 days" },
-  ]) {
+    { value: "720", label: "30 days" },
+  ];
+  const curLifeStr = String(Services.prefs.getIntPref("breeze.sleep.tabLifeHours", 0));
+  if (!presetOpts.some((o) => o.value === curLifeStr)) {
+    presetOpts.push({ value: curLifeStr, label: `${curLifeStr} hours (Custom)` });
+  }
+  for (const opt of presetOpts) {
     lifeSelect.appendChild(el("option", { value: opt.value }, opt.label));
   }
-  lifeSelect.value = String(Services.prefs.getIntPref("breeze.sleep.tabLifeHours", 0));
+  lifeSelect.value = curLifeStr;
   lifeSelect.addEventListener(
     "change",
     () => {
-      Services.prefs.setIntPref("breeze.sleep.tabLifeHours", Number.parseInt(lifeSelect.value, 10) || 0);
+      const parsed = Number.parseInt(lifeSelect.value, 10);
+      Services.prefs.setIntPref("breeze.sleep.tabLifeHours", Number.isNaN(parsed) ? 0 : parsed);
       flashSaved();
     },
-    { signal: pageAc.signal }
+    { signal: sectionAc.signal }
   );
   lifeRow.appendChild(lifeCopy);
   lifeRow.appendChild(lifeSelect);
@@ -533,7 +648,7 @@ function buildSleepSection() {
           flashSaved();
           renderActiveSection();
         },
-        { signal: pageAc.signal }
+        { signal: sectionAc.signal }
       );
       chip.appendChild(rm);
       chips.appendChild(chip);
@@ -553,12 +668,16 @@ function buildSleepSection() {
     "submit",
     (ev) => {
       ev.preventDefault();
-      const added = SleepMod.parseKeepAwakeHosts([...hosts, input.value]);
+      const parsedEntry = SleepMod.parseKeepAwakeHosts(input.value);
+      if (parsedEntry.length === 0) {
+        return;
+      }
+      const added = SleepMod.parseKeepAwakeHosts([...hosts, ...parsedEntry]);
       Services.prefs.setStringPref("breeze.sleep.keepAwakeHosts", SleepMod.serializeKeepAwakeHosts(added));
       flashSaved();
       renderActiveSection();
     },
-    { signal: pageAc.signal }
+    { signal: sectionAc.signal }
   );
   hostCard.appendChild(form);
   wrap.appendChild(hostCard);
@@ -619,11 +738,11 @@ function buildShieldSection() {
       rm.addEventListener(
         "click",
         () => {
-          ShieldMod.setHostShieldPaused(host, false);
+          ShieldMod.setHostShieldPaused(host, false, { win: getTopChromeWin() });
           flashSaved(`Resumed on ${host}`);
           renderActiveSection();
         },
-        { signal: pageAc.signal }
+        { signal: sectionAc.signal }
       );
       chip.appendChild(rm);
       chips.appendChild(chip);
@@ -680,7 +799,7 @@ function buildToolsSection() {
           flashSaved();
           renderActiveSection();
         },
-        { signal: pageAc.signal }
+        { signal: sectionAc.signal }
       );
       chip.appendChild(rm);
       duskChips.appendChild(chip);
@@ -712,12 +831,11 @@ function buildToolsSection() {
       clearBtn.addEventListener(
         "click",
         () => {
-          const res = CurtainMod.clearHostVeils(CurtainMod.loadCurtainStore(), host);
-          CurtainMod.saveCurtainStore(res.store);
+          CurtainMod.clearVeilsForHost(host, getTopChromeWin());
           flashSaved(`Restored ${host}`);
           renderActiveSection();
         },
-        { signal: pageAc.signal }
+        { signal: sectionAc.signal }
       );
       row.appendChild(clearBtn);
       listEl.appendChild(row);
@@ -735,16 +853,107 @@ function buildShortcutsSection() {
 
   const overrides = ShortcutsMod.loadShortcutOverrides();
   const effective = ShortcutsMod.resolveEffectiveShortcuts(overrides);
+  const conflicts = ShortcutsMod.detectShortcutConflicts(overrides);
+
+  if (conflicts.length > 0) {
+    const banner = el(
+      "div",
+      { class: "conflict-banner", id: "breeze-shortcut-conflicts", role: "alert" },
+      `Shortcut conflict detected on ${conflicts[0].combo} (${conflicts[0].commands.join(" vs ")}).`
+    );
+    card.appendChild(banner);
+  }
+
+  const saveOverrides = (nextOverrides, msg) => {
+    Services.prefs.setStringPref("breeze.shortcuts.overrides", JSON.stringify(nextOverrides));
+    capturingCommandId = null;
+    flashSaved(msg);
+    renderActiveSection();
+  };
+
+  if (capturingCommandId) {
+    const onCaptureKey = (ev) => {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (ev.key === "Escape") {
+        capturingCommandId = null;
+        renderActiveSection();
+        return;
+      }
+      const combo = formatKeyEventAsCombo(ev);
+      if (!combo) return;
+      const next = { ...overrides, [capturingCommandId]: combo };
+      saveOverrides(next, `Bound to ${combo}`);
+    };
+    window.addEventListener("keydown", onCaptureKey, { capture: true, signal: sectionAc.signal });
+  }
+
   const table = el("table", { class: "shortcut-table" });
   const tbody = el("tbody");
 
   for (const cmd of ShortcutsMod.BREEZE_SHORTCUTS) {
-    const tr = el("tr");
+    const tr = el("tr", { "data-command-id": cmd.id });
     tr.appendChild(el("td", {}, cmd.title));
     const parsed = effective.get(cmd.id);
     const comboText = parsed ? ShortcutsMod.formatShortcutCombo(parsed) : "Unassigned";
     const keyTd = el("td");
-    keyTd.appendChild(el("kbd", { class: "keycap" }, comboText));
+    const controls = el("div", { class: "shortcut-controls" });
+    controls.appendChild(el("kbd", { class: "keycap" }, comboText));
+
+    const isRecording = capturingCommandId === cmd.id;
+    const rebindBtn = el(
+      "button",
+      {
+        type: "button",
+        class: isRecording ? "btn-mini recording" : "btn-mini",
+        "data-action": "rebind-shortcut",
+      },
+      isRecording ? "Press keys…" : "Rebind"
+    );
+    rebindBtn.addEventListener(
+      "click",
+      () => {
+        capturingCommandId = isRecording ? null : cmd.id;
+        renderActiveSection();
+      },
+      { signal: sectionAc.signal }
+    );
+    controls.appendChild(rebindBtn);
+
+    const clearBtn = el(
+      "button",
+      { type: "button", class: "btn-mini", "data-action": "clear-shortcut" },
+      "Clear"
+    );
+    clearBtn.addEventListener(
+      "click",
+      () => {
+        const next = { ...overrides, [cmd.id]: null };
+        saveOverrides(next, `Cleared ${cmd.title}`);
+      },
+      { signal: sectionAc.signal }
+    );
+    controls.appendChild(clearBtn);
+
+    if (Object.prototype.hasOwnProperty.call(overrides, cmd.id)) {
+      const resetBtn = el(
+        "button",
+        { type: "button", class: "btn-mini", "data-action": "reset-shortcut" },
+        "Reset"
+      );
+      resetBtn.addEventListener(
+        "click",
+        () => {
+          const next = { ...overrides };
+          delete next[cmd.id];
+          saveOverrides(next, `Reset ${cmd.title}`);
+        },
+        { signal: sectionAc.signal }
+      );
+      controls.appendChild(resetBtn);
+    }
+
+    keyTd.appendChild(controls);
     tr.appendChild(keyTd);
     tbody.appendChild(tr);
   }
@@ -758,7 +967,10 @@ function buildShortcutsSection() {
 function renderNav() {
   const nav = document.getElementById("settings-nav");
   if (!nav) return;
+  navAc.abort();
+  navAc = new AbortController();
   nav.replaceChildren();
+
   for (const cat of CATEGORIES) {
     const btn = el("button", {
       type: "button",
@@ -772,11 +984,12 @@ function renderNav() {
     btn.addEventListener(
       "click",
       () => {
+        capturingCommandId = null;
         activeCategory = cat.id;
         renderNav();
         renderActiveSection();
       },
-      { signal: pageAc.signal }
+      { signal: navAc.signal }
     );
     nav.appendChild(btn);
   }
@@ -792,7 +1005,10 @@ function renderActiveSection() {
   if (titleEl) titleEl.textContent = cat.title;
   if (subEl) subEl.textContent = cat.subtitle;
 
+  sectionAc.abort();
+  sectionAc = new AbortController();
   hostEl.replaceChildren();
+
   let content = null;
   switch (cat.id) {
     case "appearance":
@@ -830,7 +1046,7 @@ function initSettingsPage() {
       "click",
       () => {
         try {
-          const topWin = window.browsingContext?.topChromeWindow;
+          const topWin = getTopChromeWin();
           if (topWin?.openPreferences) topWin.openPreferences();
           else window.location.href = "about:preferences";
         } catch {
@@ -841,21 +1057,35 @@ function initSettingsPage() {
     );
   }
 
+  let rendering = false;
   const prefObserver = {
-    observe() {
+    observe(_s, _t, data) {
       syncSettingsTheme();
+      if (rendering || capturingCommandId) return;
+      if (data && data.startsWith("breeze.")) {
+        rendering = true;
+        try {
+          renderActiveSection();
+        } finally {
+          rendering = false;
+        }
+      }
     },
   };
-  Services.prefs.addObserver("breeze.theme.", prefObserver);
-  Services.prefs.addObserver("breeze.ui.reduceAnimations", prefObserver);
+  Services.prefs.addObserver("breeze.", prefObserver);
 
   window.addEventListener(
     "unload",
     () => {
       pageAc.abort();
+      navAc.abort();
+      sectionAc.abort();
+      if (statusTimer) {
+        clearTimeout(statusTimer);
+        statusTimer = null;
+      }
       try {
-        Services.prefs.removeObserver("breeze.theme.", prefObserver);
-        Services.prefs.removeObserver("breeze.ui.reduceAnimations", prefObserver);
+        Services.prefs.removeObserver("breeze.", prefObserver);
       } catch {
         // ignore
       }

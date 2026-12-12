@@ -12,38 +12,48 @@
  *  - W3C Global Privacy Control (`privacy.globalprivacycontrol.enabled`)
  *  - HTTPS-Only Mode (`dom.security.https_only_mode`)
  *  - Per-site pause/resume via `ContentBlockingAllowList` + `breeze.shield.pausedHosts`
+ *    (with Private Browsing ephemerality — never writes PB hostnames to disk!).
  *
  * Security & Anti-Zen Guarantees:
- *  - ZERO `innerHTML` / `outerHTML` (SVG shield icon built via safe DOM APIs).
+ *  - ZERO `innerHTML` / `outerHTML` (SVG shield icon built via safe XHTML DOM APIs).
  *  - WeakMap window state + AbortController teardown (0 ghost windows).
  */
 
+import { normalizeHttpHost } from "./BreezeHostUtils.sys.mjs";
+
+const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-export function normalizeShieldHost(rawUrlOrHost) {
-  if (!rawUrlOrHost || typeof rawUrlOrHost !== "string") return "";
-  const trimmed = rawUrlOrHost.trim().toLowerCase();
-  if (!trimmed) return "";
+const lazy = {};
+if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
+  ChromeUtils.defineESModuleGetters(lazy, {
+    ContentBlockingAllowList: "resource://gre/modules/ContentBlockingAllowList.sys.mjs",
+    PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+  });
+}
 
-  let host = trimmed;
-  if (trimmed.includes("://")) {
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
-      host = parsed.hostname.toLowerCase();
-    } catch {
-      return "";
-    }
-  } else if (/^[a-z][a-z0-9+.-]*:(?!\d+(?:\/|$))/i.test(trimmed)) {
-    // Reject non-HTTP(S) schemes without `://` such as about:, data:, javascript:, mailto:
-    return "";
-  } else {
-    host = trimmed.split("/")[0].split(":")[0];
+function getAllowListService(win = null) {
+  if (win?.ContentBlockingAllowList) return win.ContentBlockingAllowList;
+  if (globalThis.ContentBlockingAllowList) return globalThis.ContentBlockingAllowList;
+  try {
+    return lazy.ContentBlockingAllowList || null;
+  } catch {
+    return null;
   }
+}
 
-  host = host.replace(/^www\./, "");
-  if (!host || /[\s\0\r\n/\\<>'"`]/.test(host)) return "";
-  return host;
+function isBrowserPrivate(win, browser) {
+  try {
+    if (browser && lazy.PrivateBrowsingUtils?.isBrowserPrivate?.(browser)) return true;
+    if (win && lazy.PrivateBrowsingUtils?.isWindowPrivate?.(win)) return true;
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function normalizeShieldHost(rawUrlOrHost) {
+  return normalizeHttpHost(rawUrlOrHost, { stripWww: true });
 }
 
 export function parsePausedHosts(raw) {
@@ -93,13 +103,19 @@ export function applyShieldGlobalConfig(
 ) {
   if (!prefsBranch) return readShieldConfig(null);
   if (typeof patch.enabled === "boolean") {
-    prefsBranch.setBoolPref("breeze.shield.enabled", patch.enabled);
-    prefsBranch.setBoolPref("privacy.trackingprotection.enabled", patch.enabled);
-    prefsBranch.setBoolPref("privacy.trackingprotection.socialtracking.enabled", patch.enabled);
+    const prevStrip = prefsBranch.getBoolPref("privacy.query_stripping.enabled", true);
     prefsBranch.setStringPref(
       "browser.contentblocking.category",
       patch.enabled ? "strict" : "standard"
     );
+    prefsBranch.setBoolPref("breeze.shield.enabled", patch.enabled);
+    prefsBranch.setBoolPref("privacy.trackingprotection.enabled", patch.enabled);
+    prefsBranch.setBoolPref("privacy.trackingprotection.socialtracking.enabled", patch.enabled);
+    if (typeof patch.stripClickIds !== "boolean") {
+      // Preserve explicit query stripping choice if category toggle reset it
+      prefsBranch.setBoolPref("privacy.query_stripping.enabled", prevStrip);
+      prefsBranch.setBoolPref("privacy.query_stripping.enabled.pbmode", prevStrip);
+    }
   }
   if (typeof patch.stripClickIds === "boolean") {
     prefsBranch.setBoolPref("privacy.query_stripping.enabled", patch.stripClickIds);
@@ -124,6 +140,37 @@ export function isHostShieldPaused(
   return paused.includes(host);
 }
 
+function removeTrackingPermissionsForHost(host) {
+  if (typeof Services === "undefined" || !Services.perms) return false;
+  let removedAny = false;
+  try {
+    const candidates = new Set([host, `www.${host}`]);
+    for (const perm of Services.perms.getAllWithTypePrefix("trackingprotection")) {
+      const pHost = normalizeHttpHost(perm?.principal?.host || "", { stripWww: false });
+      const pBare = normalizeHttpHost(pHost, { stripWww: true });
+      if (candidates.has(pHost) || pBare === host) {
+        Services.perms.removePermission(perm);
+        removedAny = true;
+      }
+    }
+  } catch {
+    // Fallback to principal removal
+  }
+  if (!removedAny && Services.io && Services.scriptSecurityManager) {
+    try {
+      for (const h of [host, `www.${host}`]) {
+        const uri = Services.io.newURI(`https://${h}/`);
+        const principal = Services.scriptSecurityManager.createContentPrincipal(uri, {});
+        Services.perms.removeFromPrincipal(principal, "trackingprotection");
+      }
+      removedAny = true;
+    } catch {
+      // ignore
+    }
+  }
+  return removedAny;
+}
+
 export function setHostShieldPaused(
   urlOrHost,
   paused,
@@ -136,21 +183,25 @@ export function setHostShieldPaused(
   const host = normalizeShieldHost(urlOrHost);
   if (!host) return { host: "", paused: false, nativeAllowListUpdated: false };
 
-  const current = new Set(readShieldConfig(prefsBranch).pausedHosts);
-  if (paused) current.add(host);
-  else current.delete(host);
-
-  if (prefsBranch) {
+  const pb = isBrowserPrivate(win, browser);
+  // NEVER write Private Browsing hostnames to prefs on disk!
+  if (!pb && prefsBranch) {
+    const current = new Set(readShieldConfig(prefsBranch).pausedHosts);
+    if (paused) current.add(host);
+    else current.delete(host);
     prefsBranch.setStringPref("breeze.shield.pausedHosts", serializePausedHosts(Array.from(current)));
   }
 
   let nativeAllowListUpdated = false;
-  const cbal = win?.ContentBlockingAllowList || globalThis.ContentBlockingAllowList || null;
+  const cbal = getAllowListService(win);
   if (cbal && browser) {
     try {
       if (typeof cbal.canHandle === "function" ? cbal.canHandle(browser) : true) {
         if (paused) cbal.add(browser);
-        else cbal.remove(browser);
+        else {
+          cbal.remove(browser);
+          removeTrackingPermissionsForHost(host);
+        }
         nativeAllowListUpdated = true;
       }
     } catch {
@@ -158,14 +209,14 @@ export function setHostShieldPaused(
     }
   } else if (typeof Services !== "undefined" && Services.perms && Services.io && Services.scriptSecurityManager) {
     try {
-      const uri = Services.io.newURI(`https://${host}/`);
-      const principal = Services.scriptSecurityManager.createContentPrincipal(uri, {});
       if (paused) {
+        const uri = Services.io.newURI(`https://${host}/`);
+        const principal = Services.scriptSecurityManager.createContentPrincipal(uri, {});
         Services.perms.addFromPrincipal(principal, "trackingprotection", Services.perms.ALLOW_ACTION);
+        nativeAllowListUpdated = true;
       } else {
-        Services.perms.removeFromPrincipal(principal, "trackingprotection");
+        nativeAllowListUpdated = removeTrackingPermissionsForHost(host);
       }
-      nativeAllowListUpdated = true;
     } catch {
       // ignore
     }
@@ -176,14 +227,30 @@ export function setHostShieldPaused(
 
 export function getShieldStatusForUrl(
   url,
-  prefsBranch = typeof Services !== "undefined" ? Services.prefs : null
+  prefsBranch = typeof Services !== "undefined" ? Services.prefs : null,
+  browser = null,
+  win = null
 ) {
   const config = readShieldConfig(prefsBranch);
   const host = normalizeShieldHost(url);
   if (!host) {
     return { applicable: false, host: "", active: config.enabled, paused: false, config };
   }
-  const paused = config.pausedHosts.includes(host);
+
+  let nativePaused = false;
+  const cbal = browser ? getAllowListService(win) : null;
+  if (cbal && browser) {
+    try {
+      if (typeof cbal.canHandle === "function" ? cbal.canHandle(browser) : true) {
+        nativePaused = Boolean(cbal.includes(browser));
+      }
+    } catch {
+      nativePaused = false;
+    }
+  }
+
+  const prefPaused = !isBrowserPrivate(win, browser) && config.pausedHosts.includes(host);
+  const paused = nativePaused || prefPaused;
   return {
     applicable: true,
     host,
@@ -200,7 +267,19 @@ export function toggleShieldForTab(win, tab = win?.gBrowser?.selectedTab) {
   const host = normalizeShieldHost(url);
   if (!host) return { host: "", paused: false, active: true };
 
-  const nextPaused = !isHostShieldPaused(host);
+  const currentStatus = getShieldStatusForUrl(url, undefined, browser, win);
+  if (!currentStatus.config.enabled) {
+    // Re-enabling or toggling site exception when global Shield is off should still be clear
+    updateShieldIndicator(win);
+    return {
+      host,
+      paused: currentStatus.paused,
+      nativeAllowListUpdated: false,
+      active: false,
+    };
+  }
+
+  const nextPaused = !currentStatus.paused;
   const res = setHostShieldPaused(host, nextPaused, { win, browser });
   updateShieldIndicator(win);
   return {
@@ -237,23 +316,35 @@ function buildShieldSvg(doc) {
 export function updateShieldIndicator(win) {
   const btn = win?.document?.getElementById("breeze-shield-indicator");
   if (!btn) return;
-  const url = win.gBrowser?.selectedBrowser?.currentURI?.spec || "";
-  const status = getShieldStatusForUrl(url);
+  const browser = win.gBrowser?.selectedBrowser || null;
+  const url = browser?.currentURI?.spec || "";
+  const status = getShieldStatusForUrl(url, undefined, browser, win);
 
-  btn.setAttribute("data-shield-state", !status.applicable ? "internal" : status.active ? "active" : "paused");
+  let stateAttr;
+  let titleText;
+  let ariaText;
+  if (!status.applicable) {
+    stateAttr = "internal";
+    titleText = status.config.enabled ? "Breeze Shield (Active)" : "Breeze Shield (Off)";
+    ariaText = titleText;
+  } else if (!status.config.enabled) {
+    stateAttr = "disabled";
+    titleText = "Breeze Shield is Off — Enable in Breeze Settings";
+    ariaText = "Breeze Shield Off";
+  } else if (status.paused) {
+    stateAttr = "paused";
+    titleText = `Breeze Shield Paused on ${status.host} — Click to resume`;
+    ariaText = "Breeze Shield Paused";
+  } else {
+    stateAttr = "active";
+    titleText = `Breeze Shield Active on ${status.host} — Click to pause`;
+    ariaText = "Breeze Shield Active";
+  }
+
+  btn.setAttribute("data-shield-state", stateAttr);
   btn.setAttribute("data-shield-host", status.host);
-  btn.setAttribute(
-    "title",
-    !status.applicable
-      ? "Breeze Shield (Active)"
-      : status.active
-        ? `Breeze Shield Active on ${status.host} — Click to pause`
-        : `Breeze Shield Paused on ${status.host} — Click to resume`
-  );
-  btn.setAttribute(
-    "aria-label",
-    status.active ? "Breeze Shield Active" : "Breeze Shield Paused"
-  );
+  btn.setAttribute("title", titleText);
+  btn.setAttribute("aria-label", ariaText);
 }
 
 export function attachShieldController(win) {
@@ -268,7 +359,10 @@ export function attachShieldController(win) {
 
   let btn = doc.getElementById("breeze-shield-indicator");
   if (!btn) {
-    btn = doc.createElement("button");
+    btn =
+      typeof doc.createElementNS === "function"
+        ? doc.createElementNS(XHTML_NS, "button")
+        : doc.createElement("button");
     btn.id = "breeze-shield-indicator";
     btn.type = "button";
     btn.className = "breeze-shield-btn";
@@ -294,7 +388,8 @@ export function attachShieldController(win) {
   }
 
   const progressListener = {
-    onLocationChange() {
+    onLocationChange(aWebProgress) {
+      if (aWebProgress && !aWebProgress.isTopLevel) return;
       updateShieldIndicator(win);
     },
   };
@@ -318,6 +413,7 @@ export function attachShieldController(win) {
   updateShieldIndicator(win);
 
   const cleanup = () => {
+    if (!shieldControllers.has(win)) return;
     ac.abort();
     if (win.gBrowser && typeof win.gBrowser.removeProgressListener === "function") {
       try {

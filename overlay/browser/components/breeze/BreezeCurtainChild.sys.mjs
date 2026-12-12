@@ -3,15 +3,16 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 /**
- * BreezeCurtainChild — Content-Process Element Zapper & Per-Host CSS Injector.
+ * BreezeCurtainChild — Content-Process Element Zapper & CSP-Proof CSS Injector.
  *
  * Security & Anti-Zen Guarantees:
- *  - Zero MutationObserver overhead; applies CSS once on DOMContentLoaded & on update.
+ *  - Uses `windowUtils.loadSheetUsingURIString(..., USER_SHEET)` so strict page CSP
+ *    (`style-src 'self'`) cannot block veils and page DOM scripts cannot tamper with them.
+ *  - Zero MutationObserver overhead; applies CSS once on DOMContentLoaded / BFCache pageshow.
  *  - Never exposes any property or function onto content `window` (`wrappedJSObject` untouched).
  *  - Picker listeners strictly scoped with AbortController and torn down on pick, Escape, or didDestroy.
  */
 
-const CURTAIN_STYLE_ID = "breeze-curtain-style";
 const CURTAIN_BOX_ID = "breeze-curtain-picker-box";
 
 const ActorChildBase =
@@ -21,9 +22,10 @@ export class BreezeCurtainChild extends ActorChildBase {
   #pickerAc = null;
   #pickerBox = null;
   #currentTarget = null;
+  #activeSheetUri = null;
 
   handleEvent(event) {
-    if (event.type === "DOMContentLoaded") {
+    if (event.type === "DOMContentLoaded" || (event.type === "pageshow" && event.persisted)) {
       this.#requestAndApplyCss();
     }
   }
@@ -46,12 +48,13 @@ export class BreezeCurtainChild extends ActorChildBase {
 
   didDestroy() {
     this.#stopPicker();
+    this.#removeActiveSheet();
   }
 
   async #requestAndApplyCss() {
     try {
       const res = await this.sendQuery("BreezeCurtain:GetCss", {});
-      if (res && typeof res.css === "string" && res.css) {
+      if (res && typeof res.css === "string") {
         this.#applyCss(res.css);
       }
     } catch {
@@ -59,20 +62,33 @@ export class BreezeCurtainChild extends ActorChildBase {
     }
   }
 
+  #removeActiveSheet() {
+    if (!this.#activeSheetUri) return;
+    const wu = this.contentWindow?.windowUtils;
+    if (wu && typeof wu.removeSheetUsingURIString === "function") {
+      try {
+        wu.removeSheetUsingURIString(this.#activeSheetUri, wu.USER_SHEET);
+      } catch {
+        // ignore if already detached or window closing
+      }
+    }
+    this.#activeSheetUri = null;
+  }
+
   #applyCss(css) {
-    const doc = this.document;
-    if (!doc || !doc.documentElement) return;
-    let styleEl = doc.getElementById(CURTAIN_STYLE_ID);
-    if (!css) {
-      if (styleEl) styleEl.remove();
-      return;
+    const wu = this.contentWindow?.windowUtils;
+    if (!wu || typeof wu.loadSheetUsingURIString !== "function") return;
+
+    this.#removeActiveSheet();
+    if (!css) return;
+
+    const uriStr = `data:text/css;charset=utf-8,${encodeURIComponent(css)}`;
+    try {
+      wu.loadSheetUsingURIString(uriStr, wu.USER_SHEET);
+      this.#activeSheetUri = uriStr;
+    } catch {
+      this.#activeSheetUri = null;
     }
-    if (!styleEl) {
-      styleEl = doc.createElement("style");
-      styleEl.id = CURTAIN_STYLE_ID;
-      (doc.head || doc.documentElement).appendChild(styleEl);
-    }
-    styleEl.textContent = css;
   }
 
   #escapeIdent(val) {
@@ -139,6 +155,7 @@ export class BreezeCurtainChild extends ActorChildBase {
 
     const box = doc.createElement("div");
     box.id = CURTAIN_BOX_ID;
+    box.style.boxSizing = "border-box";
     box.style.position = "fixed";
     box.style.pointerEvents = "none";
     box.style.zIndex = "2147483647";
@@ -182,6 +199,7 @@ export class BreezeCurtainChild extends ActorChildBase {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       const target = this.#currentTarget;
+      let picked = false;
       if (target) {
         const selector = this.#computeSelector(target);
         const label = (target.innerText || target.getAttribute("aria-label") || target.tagName)
@@ -191,8 +209,14 @@ export class BreezeCurtainChild extends ActorChildBase {
         const r = target.getBoundingClientRect();
         const note = `${Math.round(r.width)}x${Math.round(r.height)}`;
         if (selector) {
-          this.sendAsyncMessage("BreezeCurtain:Picked", { selector, label, note });
+          picked = true;
+          this.sendQuery("BreezeCurtain:Picked", { selector, label, note }).catch(() => {});
         }
+      }
+      if (!picked) {
+        try {
+          this.sendAsyncMessage("BreezeCurtain:PickerStopped", {});
+        } catch {}
       }
       this.#stopPicker();
     };
@@ -201,6 +225,9 @@ export class BreezeCurtainChild extends ActorChildBase {
       if (ev.key === "Escape") {
         ev.preventDefault();
         ev.stopImmediatePropagation();
+        try {
+          this.sendAsyncMessage("BreezeCurtain:PickerStopped", {});
+        } catch {}
         this.#stopPicker();
       }
     };
@@ -211,7 +238,11 @@ export class BreezeCurtainChild extends ActorChildBase {
 
     win.addEventListener("mousemove", onMove, { capture: true, signal: ac.signal });
     win.addEventListener("pointerdown", blockPointer, { capture: true, signal: ac.signal });
+    win.addEventListener("pointerup", blockPointer, { capture: true, signal: ac.signal });
     win.addEventListener("mousedown", blockPointer, { capture: true, signal: ac.signal });
+    win.addEventListener("mouseup", blockPointer, { capture: true, signal: ac.signal });
+    win.addEventListener("auxclick", blockPointer, { capture: true, signal: ac.signal });
+    win.addEventListener("contextmenu", blockPointer, { capture: true, signal: ac.signal });
     win.addEventListener("click", onClick, { capture: true, signal: ac.signal });
     win.addEventListener("keydown", onKeyDown, { capture: true, signal: ac.signal });
     win.addEventListener("scroll", onScroll, { capture: true, signal: ac.signal });

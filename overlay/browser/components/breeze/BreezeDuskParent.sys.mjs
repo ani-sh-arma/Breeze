@@ -6,38 +6,19 @@
  * BreezeDuskParent — Per-Site Darkening Coordinator (Ctrl+Shift+D).
  *
  * Ports Breeze's legacy Dusk feature (src/main/dusk.ts) onto a lightweight Gecko JSWindowActor:
- *  - Prefers native page dark mode first (child skips sites already natively dark or declaring dark-only color-scheme).
+ *  - Prefers native page dark mode first (child inspects modern CSS colors, transparent wrappers & color-scheme).
  *  - Zero overhead on normal browsing when disabled and no per-site override exists.
- *  - Strict hostname validation in parent before persistence.
+ *  - Consistent resolved light/dark look check + live pref broadcast across all open tabs + LRU site cap.
  */
+
+import { normalizeHttpHost } from "./BreezeHostUtils.sys.mjs";
 
 export const DUSK_MODES = Object.freeze(["colours", "filter"]);
 
 const DUSK_MAX_SITES = 256;
 
 export function normalizeDuskHost(rawUrlOrHost) {
-  if (!rawUrlOrHost || typeof rawUrlOrHost !== "string") return "";
-  const trimmed = rawUrlOrHost.trim().toLowerCase();
-  if (!trimmed) return "";
-
-  let host = trimmed;
-  if (trimmed.includes("://")) {
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
-      host = parsed.hostname.toLowerCase();
-    } catch {
-      return "";
-    }
-  } else if (/^[a-z][a-z0-9+.-]*:(?!\d+(?:\/|$))/i.test(trimmed)) {
-    return "";
-  } else {
-    host = trimmed.split("/")[0].split(":")[0];
-  }
-
-  host = host.replace(/^www\./, "");
-  if (!host || host.length > 253 || /[\s\0\r\n/\\<>'"`@;{}]/.test(host)) return "";
-  return host;
+  return normalizeHttpHost(rawUrlOrHost, { stripWww: true });
 }
 
 export function parseDuskSites(raw) {
@@ -55,13 +36,13 @@ export function parseDuskSites(raw) {
     }
   }
   const clean = {};
-  let count = 0;
-  for (const [rawHost, val] of Object.entries(obj)) {
-    if (count >= DUSK_MAX_SITES) break;
+  const entries = Object.entries(obj);
+  const start = Math.max(0, entries.length - DUSK_MAX_SITES);
+  for (let i = start; i < entries.length; i++) {
+    const [rawHost, val] = entries[i];
     const host = normalizeDuskHost(rawHost);
     if (!host || typeof val !== "boolean") continue;
     clean[host] = val;
-    count++;
   }
   return clean;
 }
@@ -93,7 +74,14 @@ export function setDuskSiteOverride(sites, rawUrlOrHost, enabledOrNull) {
   if (enabledOrNull === null || enabledOrNull === undefined) {
     delete next[host];
   } else {
+    // Refresh insertion order for LRU eviction at DUSK_MAX_SITES
+    delete next[host];
     next[host] = Boolean(enabledOrNull);
+    const keys = Object.keys(next);
+    while (keys.length > DUSK_MAX_SITES) {
+      const oldest = keys.shift();
+      delete next[oldest];
+    }
   }
   return { host, sites: next };
 }
@@ -113,16 +101,33 @@ export function isDuskWantedForUrl(rawUrl, config, chromeIsDark = true) {
 export function buildDuskCss(mode = "colours") {
   if (mode === "filter") {
     return (
-      "html { filter: invert(0.92) hue-rotate(180deg) !important; background: #ffffff !important; }\n" +
+      "html { filter: invert(0.92) hue-rotate(180deg) !important; background-color: #ffffff !important; }\n" +
+      "html:has(:fullscreen) { filter: none !important; }\n" +
       "img, video, picture, canvas, iframe { filter: invert(1) hue-rotate(180deg) !important; }\n" +
-      "picture img, picture video { filter: none !important; }"
+      "picture img, picture video, :fullscreen { filter: none !important; }"
     );
   }
   return (
-    "html { filter: invert(0.88) hue-rotate(180deg) contrast(0.92) brightness(0.96) !important; background: #fafafa !important; }\n" +
+    "html { filter: invert(0.88) hue-rotate(180deg) contrast(0.92) brightness(0.96) !important; background-color: #fafafa !important; }\n" +
+    "html:has(:fullscreen) { filter: none !important; }\n" +
     "img, video, picture, canvas, iframe { filter: invert(1) hue-rotate(180deg) !important; }\n" +
-    "picture img, picture video { filter: none !important; }"
+    "picture img, picture video, :fullscreen { filter: none !important; }"
   );
+}
+
+function isWindowChromeDark(win) {
+  const attr = win?.document?.documentElement?.getAttribute?.("breeze-look");
+  if (attr === "light") return false;
+  if (attr === "dark") return true;
+  if (typeof Services !== "undefined") {
+    const look = Services.prefs.getStringPref("breeze.theme.look", "dark");
+    if (look === "light") return false;
+    if (look === "dark") return true;
+  }
+  if (typeof win?.matchMedia === "function") {
+    return win.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  return true;
 }
 
 // ============================================================================
@@ -141,11 +146,8 @@ export class BreezeDuskParent extends ActorParentBase {
       this.browsingContext?.currentURI?.spec ||
       "";
     const config = readDuskConfig();
-    const look =
-      typeof Services !== "undefined"
-        ? Services.prefs.getStringPref("breeze.theme.look", "dark")
-        : "dark";
-    const chromeIsDark = look !== "light";
+    const topWin = this.browsingContext?.topChromeWindow || null;
+    const chromeIsDark = isWindowChromeDark(topWin);
     const want = isDuskWantedForUrl(rawUrl, config, chromeIsDark);
     return {
       enable: want,
@@ -159,6 +161,41 @@ export class BreezeDuskParent extends ActorParentBase {
 // ============================================================================
 
 let duskActorRegistered = false;
+let duskPrefObserver = null;
+let duskShutdownObserver = null;
+
+export function broadcastDuskToOpenTabs() {
+  if (typeof Services === "undefined" || !Services.wm?.getEnumerator) return 0;
+  const config = readDuskConfig();
+  let updated = 0;
+
+  const enumWins = Services.wm.getEnumerator("navigator:browser");
+  while (enumWins.hasMoreElements()) {
+    const win = enumWins.getNext();
+    const chromeIsDark = isWindowChromeDark(win);
+    for (const tab of win?.gBrowser?.tabs || []) {
+      const browser = tab?.linkedBrowser;
+      const rawUrl = browser?.currentURI?.spec || "";
+      if (!normalizeDuskHost(rawUrl)) continue;
+      const wgp = browser?.browsingContext?.currentWindowGlobal;
+      if (!wgp || typeof wgp.getActor !== "function") continue;
+      const want = isDuskWantedForUrl(rawUrl, config, chromeIsDark);
+      try {
+        const actor = wgp.getActor("BreezeDusk");
+        actor
+          .sendQuery("BreezeDusk:Apply", {
+            enable: want,
+            css: want ? buildDuskCss(config.mode) : "",
+          })
+          .catch(() => {});
+        updated++;
+      } catch {
+        // ignore discarded/internal browsers
+      }
+    }
+  }
+  return updated;
+}
 
 export function registerDuskActor(moduleBaseUri = "resource:///modules/breeze/") {
   if (duskActorRegistered || typeof ChromeUtils === "undefined" || !ChromeUtils.registerWindowActor) {
@@ -174,6 +211,7 @@ export function registerDuskActor(moduleBaseUri = "resource:///modules/breeze/")
         esModuleURI: `${base}BreezeDuskChild.sys.mjs`,
         events: {
           DOMContentLoaded: {},
+          pageshow: {},
         },
       },
       matches: ["http://*/*", "https://*/*"],
@@ -181,6 +219,24 @@ export function registerDuskActor(moduleBaseUri = "resource:///modules/breeze/")
       safeForUntrustedWebProcess: true,
     });
     duskActorRegistered = true;
+
+    if (typeof Services !== "undefined" && !duskPrefObserver) {
+      duskPrefObserver = {
+        observe() {
+          broadcastDuskToOpenTabs();
+        },
+      };
+      Services.prefs.addObserver("breeze.dusk.", duskPrefObserver);
+      Services.prefs.addObserver("breeze.theme.look", duskPrefObserver);
+      duskShutdownObserver = {
+        observe(_s, topic) {
+          if (topic === "quit-application") {
+            unregisterDuskActor();
+          }
+        },
+      };
+      Services.obs?.addObserver(duskShutdownObserver, "quit-application");
+    }
     return true;
   } catch {
     duskActorRegistered = true;
@@ -189,6 +245,21 @@ export function registerDuskActor(moduleBaseUri = "resource:///modules/breeze/")
 }
 
 export function unregisterDuskActor() {
+  if (typeof Services !== "undefined") {
+    if (duskPrefObserver) {
+      try {
+        Services.prefs.removeObserver("breeze.dusk.", duskPrefObserver);
+        Services.prefs.removeObserver("breeze.theme.look", duskPrefObserver);
+      } catch {}
+      duskPrefObserver = null;
+    }
+    if (duskShutdownObserver) {
+      try {
+        Services.obs?.removeObserver(duskShutdownObserver, "quit-application");
+      } catch {}
+      duskShutdownObserver = null;
+    }
+  }
   if (!duskActorRegistered || typeof ChromeUtils === "undefined" || !ChromeUtils.unregisterWindowActor) {
     return;
   }
@@ -207,7 +278,7 @@ export async function toggleDuskForTab(win, tab = win?.gBrowser?.selectedTab) {
   if (!host) return { host: "", enabled: false, applied: false };
 
   const config = readDuskConfig();
-  const chromeIsDark = win?.document?.documentElement?.getAttribute("breeze-look") !== "light";
+  const chromeIsDark = isWindowChromeDark(win);
   const currentlyWanted = isDuskWantedForUrl(rawUrl, config, chromeIsDark);
   const nextEnabled = !currentlyWanted;
 
