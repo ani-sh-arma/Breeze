@@ -8,7 +8,7 @@
  */
 
 const SCHEME_PREFIX_RE = /^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i;
-const WWW_MULTI_LABEL_RE = /^www\.(?=[^.]+\.[^.]+$)/i;
+const WWW_MULTI_LABEL_RE = /^www\.(?=[^.]+\..+)/i;
 
 /**
  * Extracts a canonical lowercase HTTP(S) hostname from either a URL or bare host[:port].
