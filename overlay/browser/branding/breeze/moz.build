@@ -1,4 +1,6 @@
 # Breeze Browser Branding moz.build
+DIRS += ["content", "locales"]
+
 DIST_SUBDIR = "browser"
 export("DIST_SUBDIR")
 

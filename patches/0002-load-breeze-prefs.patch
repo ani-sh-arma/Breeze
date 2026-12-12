@@ -1,0 +1,11 @@
+diff --git a/browser/app/profile/firefox.js b/browser/app/profile/firefox.js
+index cf1a2392c5..b04d4ea19c 100644
+--- a/browser/app/profile/firefox.js
++++ b/browser/app/profile/firefox.js
+@@ -3994,3 +3994,6 @@ pref("distribution.mozillaonline.ignore", true);
+ #ifdef XP_MACOSX
+   pref("browser.macAppMenu.setAsDefaultShown", false);
+ #endif
++
++// Breeze Anti-Zen & privacy defaults (loaded last to override stock defaults)
++#include breeze-prefs.js

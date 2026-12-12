@@ -1,0 +1,12 @@
+diff --git a/browser/components/moz.build b/browser/components/moz.build
+index f9ac509165..3d6b7a17df 100644
+--- a/browser/components/moz.build
++++ b/browser/components/moz.build
+@@ -29,6 +29,7 @@ DIRS += [
+     "asrouter",
+     "attribution",
+     "backup",
++    "breeze",
+     "contentanalysis",
+     "contextualidentity",
+     "controlcenter",

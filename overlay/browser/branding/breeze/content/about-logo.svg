@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="128" y1="8" x2="128" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b3554"/>
+      <stop offset="45%" stop-color="#102138"/>
+      <stop offset="100%" stop-color="#141826"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="128" y1="8" x2="128" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ee7ff" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="wave1" x1="48" y1="186" x2="210" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a5f3fc"/>
+      <stop offset="45%" stop-color="#e0f7ff"/>
+      <stop offset="100%" stop-color="#bae6fd"/>
+    </linearGradient>
+    <linearGradient id="wave2" x1="72" y1="154" x2="206" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#e0f2fe" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)" stroke="url(#rim)" stroke-width="4"/>
+  <path d="M50 184C64 148 94 134 126 130C156 126 174 114 176 95C178 78 164 66 144 68C164 56 196 66 204 94C212 122 188 152 146 156C110 160 76 164 50 184Z" fill="url(#wave1)"/>
+  <path d="M74 156C106 150 144 154 176 144C194 138 205 124 206 108C204 136 184 162 148 168C118 173 92 164 74 156Z" fill="url(#wave2)"/>
+</svg>

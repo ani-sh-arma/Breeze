@@ -1,0 +1,9 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 64" fill="context-fill light-dark(#0d1117, #e6edf3)">
+  <style>
+    :root { color-scheme: light dark; }
+  </style>
+  <text x="0" y="48" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="48" font-weight="700" letter-spacing="-0.03em">Breeze</text>
+</svg>

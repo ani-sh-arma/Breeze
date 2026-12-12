@@ -4,14 +4,16 @@
  *
  * Commands:
  *   status        Inspect surfer.json pin, engine/ checkout, objdir binary, and patches
- *   fetch         Download & extract pinned upstream Firefox source tarball into engine/
- *   apply         Sync overlay/ into engine/, apply patches/*.patch, link artifact mozconfig
+ *   fetch         Download, verify SHA-256 & extract pinned upstream Firefox tarball into engine/
+ *   apply         Reset tracked files, sync overlay/ (pruning removed files), apply patches/*.patch, link mozconfig
  *   build         Run `./mach build` (artifact build: downloads prebuilt C++/Rust binaries)
  *   build-faster  Sync overlay/ and run `./mach build faster` (2-10s JS/CSS/XHTML rebuild)
+ *   package       Run `./mach package` inside engine/ to produce dist tarball
  *   run           Launch built Breeze binary with isolated profile under build/dev-profile
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,26 +24,79 @@ const SURFER_PATH = path.join(ROOT, 'surfer.json');
 const ENGINE_DIR = path.join(ROOT, 'engine');
 const OVERLAY_DIR = path.join(ROOT, 'overlay');
 const PATCHES_DIR = path.join(ROOT, 'patches');
+const OVERLAY_MANIFEST_PATH = path.join(ROOT, 'build', 'engine-overlay-manifest.json');
 
 function loadSurfer() {
   return JSON.parse(fs.readFileSync(SURFER_PATH, 'utf8'));
 }
 
-function copyOverlayRecursive(srcDir, dstDir) {
-  let count = 0;
+function sha256File(filePath) {
+  const hash = createHash('sha256');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(buf.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+function listOverlayFiles(srcDir, prefix = '') {
+  const relPaths = [];
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    const src = path.join(srcDir, entry.name);
-    const dst = path.join(dstDir, entry.name);
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const full = path.join(srcDir, entry.name);
     if (entry.isDirectory()) {
-      fs.mkdirSync(dst, { recursive: true });
-      count += copyOverlayRecursive(src, dst);
+      relPaths.push(...listOverlayFiles(full, rel));
     } else {
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.copyFileSync(src, dst);
-      count++;
+      relPaths.push(rel);
     }
   }
-  return count;
+  return relPaths;
+}
+
+function syncOverlayIntoEngine() {
+  if (!fs.existsSync(path.join(ENGINE_DIR, 'mach'))) {
+    throw new Error('engine/ is not fetched yet. Run `node scripts/breeze-gecko.mjs fetch` first.');
+  }
+  const desiredRelPaths = listOverlayFiles(OVERLAY_DIR);
+  const desiredSet = new Set(desiredRelPaths);
+
+  // Prune previously synced overlay files that were removed from overlay/
+  let pruned = 0;
+  if (fs.existsSync(OVERLAY_MANIFEST_PATH)) {
+    try {
+      const prevList = JSON.parse(fs.readFileSync(OVERLAY_MANIFEST_PATH, 'utf8'));
+      if (Array.isArray(prevList)) {
+        for (const rel of prevList) {
+          if (typeof rel !== 'string' || desiredSet.has(rel)) continue;
+          const stalePath = path.resolve(ENGINE_DIR, rel);
+          if (!stalePath.startsWith(ENGINE_DIR + path.sep)) continue;
+          if (fs.existsSync(stalePath)) {
+            fs.rmSync(stalePath, { force: true });
+            pruned++;
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt manifest and rebuild it cleanly below
+    }
+  }
+
+  for (const rel of desiredRelPaths) {
+    const src = path.join(OVERLAY_DIR, rel);
+    const dst = path.join(ENGINE_DIR, rel);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+  }
+
+  fs.mkdirSync(path.dirname(OVERLAY_MANIFEST_PATH), { recursive: true });
+  fs.writeFileSync(OVERLAY_MANIFEST_PATH, `${JSON.stringify(desiredRelPaths, null, 2)}\n`);
+  return { copied: desiredRelPaths.length, pruned };
 }
 
 function listPatches() {
@@ -51,6 +106,15 @@ function listPatches() {
     .filter((f) => f.endsWith('.patch'))
     .sort()
     .map((f) => path.join(PATCHES_DIR, f));
+}
+
+function ensureEngineGitRepo() {
+  if (!fs.existsSync(path.join(ENGINE_DIR, 'mach'))) {
+    throw new Error('engine/ is not fetched yet. Run `node scripts/breeze-gecko.mjs fetch` first.');
+  }
+  if (!fs.existsSync(path.join(ENGINE_DIR, '.git'))) {
+    throw new Error('engine/.git is missing; cannot reset or apply patches safely.');
+  }
 }
 
 function cmdStatus() {
@@ -63,6 +127,7 @@ function cmdStatus() {
     product: surfer.name,
     pinnedFirefoxVersion: surfer.version.version,
     sourceTarballUrl: surfer.version.sourceTarballUrl,
+    sourceTarballSha256: surfer.version.sourceTarballSha256 || null,
     engineBootstrapped: engineExists,
     artifactBinaryPresent: fs.existsSync(artifactBin),
     artifactBinaryPath: artifactBin,
@@ -79,6 +144,7 @@ function cmdFetch() {
   const surfer = loadSurfer();
   const ver = surfer.version.version;
   const url = surfer.version.sourceTarballUrl;
+  const expectedSha = surfer.version.sourceTarballSha256;
   const tarball = path.join(ROOT, 'build', `firefox-${ver}.source.tar.xz`);
   fs.mkdirSync(path.join(ROOT, 'build'), { recursive: true });
 
@@ -87,6 +153,19 @@ function cmdFetch() {
     execFileSync('curl', ['-fL', '--progress-bar', '-o', tarball, url], { stdio: 'inherit' });
   } else {
     console.log(`[breeze-gecko] Using cached tarball: ${tarball}`);
+  }
+
+  if (expectedSha) {
+    console.log(`[breeze-gecko] Verifying SHA-256 of ${path.basename(tarball)}...`);
+    const actualSha = sha256File(tarball);
+    if (actualSha.toLowerCase() !== expectedSha.toLowerCase()) {
+      throw new Error(
+        `Tarball SHA-256 mismatch for ${tarball}: expected ${expectedSha}, got ${actualSha}`
+      );
+    }
+    console.log(`[breeze-gecko] SHA-256 OK: ${actualSha}`);
+  } else {
+    console.warn('[breeze-gecko] WARNING: sourceTarballSha256 not configured in surfer.json');
   }
 
   if (fs.existsSync(ENGINE_DIR)) {
@@ -101,19 +180,23 @@ function cmdFetch() {
   // Initialize local git repo for clean patch generation & zero-fuzz `git apply`
   execFileSync('git', ['init', '-q'], { cwd: ENGINE_DIR });
   execFileSync('git', ['add', '-A'], { cwd: ENGINE_DIR });
-  execFileSync('git', ['-c', 'user.name=Breeze', '-c', 'user.email=dev@breeze.local', 'commit', '-q', '-m', `upstream: firefox ${ver}`], {
-    cwd: ENGINE_DIR,
-  });
+  execFileSync(
+    'git',
+    ['-c', 'user.name=Breeze', '-c', 'user.email=dev@breeze.local', 'commit', '-q', '-m', `upstream: firefox ${ver}`],
+    { cwd: ENGINE_DIR }
+  );
   console.log(`[breeze-gecko] Upstream Firefox ${ver} ready in engine/`);
 }
 
 function cmdApply({ release = false } = {}) {
-  if (!fs.existsSync(path.join(ENGINE_DIR, 'mach'))) {
-    throw new Error('engine/ is not fetched yet. Run `node scripts/breeze-gecko.mjs fetch` first.');
-  }
+  ensureEngineGitRepo();
   const surfer = loadSurfer();
-  const copied = copyOverlayRecursive(OVERLAY_DIR, ENGINE_DIR);
-  console.log(`[breeze-gecko] Synced ${copied} overlay files into engine/`);
+
+  // Reset tracked upstream files first so repeated `gecko:apply` / `gecko:build` runs are 100% idempotent
+  execFileSync('git', ['checkout', '--', '.'], { cwd: ENGINE_DIR, stdio: 'inherit' });
+
+  const { copied, pruned } = syncOverlayIntoEngine();
+  console.log(`[breeze-gecko] Synced ${copied} overlay files into engine/ (pruned ${pruned} stale)`);
 
   const patches = listPatches();
   for (const patch of patches) {
@@ -150,12 +233,17 @@ switch (cmd) {
     cmdApply({ release: process.argv.includes('--release') });
     break;
   case 'build':
-    cmdApply();
+    cmdApply({ release: process.argv.includes('--release') });
     runMach(['build']);
     break;
   case 'build-faster':
-    copyOverlayRecursive(OVERLAY_DIR, ENGINE_DIR);
+    ensureEngineGitRepo();
+    syncOverlayIntoEngine();
     runMach(['build', 'faster']);
+    break;
+  case 'package':
+    ensureEngineGitRepo();
+    runMach(['package']);
     break;
   case 'run': {
     const devProf = path.join(ROOT, 'build', 'dev-profile');
@@ -164,6 +252,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.error(`Unknown command: ${cmd}. Use: status | fetch | apply | build | build-faster | run`);
+    console.error(`Unknown command: ${cmd}. Use: status | fetch | apply | build | build-faster | package | run`);
     process.exit(1);
 }

@@ -45,7 +45,7 @@ pref("widget.gtk.rounded-bottom-corners.enabled", false); // Avoid Linux WebRend
 pref("sidebar.animation.enabled", false);
 pref("sidebar.animation.duration-ms", 0);
 pref("sidebar.animation.expand-on-hover.duration-ms", 80);
-pref("ui.prefersReducedMotion", 0); // Defer to OS unless user enables breeze.ui.reduceAnimations
+// Leave ui.prefersReducedMotion unset so Gecko inherits OS GNOME/KDE reduced-motion settings unless user enables breeze.ui.reduceAnimations.
 
 // ============================================================================
 // 3. NATIVE 2026 FIREFOX UX PRIMITIVES (ZERO RE-IMPLEMENTATION BLOAT)

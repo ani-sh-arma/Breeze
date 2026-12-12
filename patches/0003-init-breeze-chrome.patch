@@ -1,0 +1,31 @@
+diff --git a/browser/base/content/browser-init.js b/browser/base/content/browser-init.js
+index dd8329d840..f491c3024b 100644
+--- a/browser/base/content/browser-init.js
++++ b/browser/base/content/browser-init.js
+@@ -300,6 +300,14 @@ var gBrowserInit = {
+       window
+     );
+ 
++    try {
++      ChromeUtils.importESModule(
++        "resource:///modules/breeze/BreezeInit.sys.mjs"
++      ).initBreezeWindow(window);
++    } catch (e) {
++      console.error("BreezeInit failed:", e);
++    }
++
+     // Hack to ensure that the various initial pages favicon is loaded
+     // instantaneously, to avoid flickering and improve perceived performance.
+     this._callWithURIToLoad(uriToLoad => {
+diff --git a/browser/base/content/browser.xhtml b/browser/base/content/browser.xhtml
+index 9df83ef653..507e6a2c7b 100644
+--- a/browser/base/content/browser.xhtml
++++ b/browser/base/content/browser.xhtml
+@@ -58,6 +58,7 @@
+     rel="stylesheet"
+     href="chrome://global/content/resistfingerprinting/letterboxing.css"
+   />
++  <link rel="stylesheet" href="chrome://breeze/content/breeze-chrome.css" />
+ 
+   <link rel="localization" href="branding/brand.ftl"/>
+   <link rel="localization" href="browser/allTabsMenu.ftl"/>
