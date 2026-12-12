@@ -1,21 +1,22 @@
 [Desktop Entry]
+Version=1.0
 Name=Breeze
 GenericName=Web Browser
-Comment=A minimal, fast, modern web browser
-Exec=/opt/breeze-browser/breeze-browser %U
+Comment=Minimal, fast, privacy-first Gecko web browser
+Exec=/opt/breeze-browser/breeze %U
 Terminal=false
 Type=Application
 Icon=breeze-browser
 Categories=Network;WebBrowser;
-MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
-StartupWMClass=Breeze
+MimeType=text/html;text/xml;application/xhtml+xml;application/pdf;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=org.breezebrowser.Breeze
 StartupNotify=true
-Actions=new-window;new-private-tab;
+Actions=new-window;new-private-window;
 
 [Desktop Action new-window]
 Name=New Window
-Exec=/opt/breeze-browser/breeze-browser
+Exec=/opt/breeze-browser/breeze --new-window
 
-[Desktop Action new-private-tab]
+[Desktop Action new-private-window]
 Name=New Private Window
-Exec=/opt/breeze-browser/breeze-browser --private
+Exec=/opt/breeze-browser/breeze --private-window

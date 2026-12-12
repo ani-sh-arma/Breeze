@@ -148,14 +148,18 @@ export async function runLayer5() {
     const apparmor = fs.readFileSync(apparmorPath, 'utf8');
     assert.match(apparmor, /abi <abi\/4\.0>,/);
     assert.match(apparmor, /\buserns,/);
+    assert.match(apparmor, /\/opt\/breeze-browser\/.*breeze\b/);
 
     const aaCheck = spawnSync('apparmor_parser', ['-p', apparmorPath], { encoding: 'utf8' });
     assert.equal(aaCheck.status, 0, `apparmor_parser -p failed:\n${aaCheck.stdout}\n${aaCheck.stderr}`);
 
     const desktop = fs.readFileSync(desktopPath, 'utf8');
     assert.match(desktop, /^\[Desktop Entry\]/m);
+    assert.match(desktop, /^Exec=\/opt\/breeze-browser\/breeze %U$/m);
     assert.match(desktop, /^Categories=.*WebBrowser;/m);
     assert.match(desktop, /x-scheme-handler\/http;x-scheme-handler\/https;/);
+    assert.match(desktop, /--new-window/);
+    assert.match(desktop, /--private-window/);
 
     const validate = spawnSync('desktop-file-validate', [desktopPath], { encoding: 'utf8' });
     assert.equal(
