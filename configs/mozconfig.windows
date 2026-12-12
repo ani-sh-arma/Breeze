@@ -31,10 +31,8 @@ ac_add_options --with-app-basename=Breeze
 ac_add_options --with-distribution-id=org.breezebrowser
 
 # Strip Mozilla telemetry, crash reporting, default browser agent, and upstream updater
+# (HealthReport & Normandy are stripped at runtime via breeze-prefs.js)
 export MOZ_TELEMETRY_REPORTING=
-export MOZ_DATA_REPORTING=
-export MOZ_SERVICES_HEALTHREPORT=
-export MOZ_CRASHREPORTER=
 ac_add_options --disable-crashreporter
 ac_add_options --disable-updater
 ac_add_options --disable-default-browser-agent
