@@ -77,6 +77,10 @@ const SPACE_ICON_PATHS = Object.freeze({
   folder: ["M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z"],
   heart: ["M8 13s-5-3.2-5-6.5A2.7 2.7 0 0 1 8 4.8a2.7 2.7 0 0 1 5 1.7C13 9.8 8 13 8 13z"],
   plus: ["M8 3.5v9", "M3.5 8h9"],
+  settings: [
+    "M8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+    "M13.5 8a5.5 5.5 0 0 0-.1-1l1.2-.9-1.1-1.9-1.4.4a5.4 5.4 0 0 0-1.7-1L10.1 2H7.9l-.3 1.6a5.4 5.4 0 0 0-1.7 1l-1.4-.4-1.1 1.9 1.2.9a5.5 5.5 0 0 0 0 2l-1.2.9 1.1 1.9 1.4-.4a5.4 5.4 0 0 0 1.7 1l.3 1.6h2.2l.3-1.6a5.4 5.4 0 0 0 1.7-1l1.4.4 1.1-1.9-1.2-.9c.1-.3.1-.7.1-1z",
+  ],
 });
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -338,6 +342,246 @@ export function saveSpaces(list, prefsBranch = typeof Services !== "undefined" ?
 // ============================================================================
 
 const windowStates = new WeakMap();
+const spaceMenuControllers = new WeakMap();
+
+function openBreezeSettings(win) {
+  const uri = "chrome://breeze/content/breeze-preferences.xhtml";
+  if (typeof win?.switchToTabHavingURI === "function") {
+    win.switchToTabHavingURI(uri, true);
+    return;
+  }
+  if (win?.gBrowser && typeof win.gBrowser.addTrustedTab === "function") {
+    const tab = win.gBrowser.addTrustedTab(uri);
+    win.gBrowser.selectedTab = tab;
+  }
+}
+
+export function closeSpaceContextMenu(win) {
+  const prev = spaceMenuControllers.get(win);
+  if (prev) {
+    prev.ac.abort();
+    spaceMenuControllers.delete(win);
+  }
+  try {
+    win?.document?.getElementById("breeze-space-menu")?.remove();
+  } catch {
+    // ignore
+  }
+}
+
+export function openSpaceContextMenu(win, spaceId) {
+  const doc = win?.document;
+  if (!doc?.documentElement || !spaceId) return false;
+
+  const spaces = loadSpaces();
+  const space = spaces.find((s) => s.id === spaceId);
+  if (!space) return false;
+
+  closeSpaceContextMenu(win);
+
+  const ac = new AbortController();
+  let draftColour = Number.isInteger(space.colour) ? space.colour : 0;
+  let draftIcon = SPACE_ICONS.includes(space.icon) ? space.icon : "home";
+
+  const panel = doc.createElement("div");
+  panel.id = "breeze-space-menu";
+  panel.className = "breeze-floating-card breeze-space-menu";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", `Edit ${space.name}`);
+  panel.setAttribute("data-space-id", space.id);
+
+  const head = doc.createElement("div");
+  head.className = "breeze-card-head";
+  head.appendChild(
+    Object.assign(doc.createElement("span"), {
+      className: "breeze-card-title",
+      textContent: `Edit Space · ${space.name}`,
+    })
+  );
+  const closeBtn = doc.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "breeze-card-close";
+  closeBtn.setAttribute("aria-label", "Close Space Editor");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", () => closeSpaceContextMenu(win), { signal: ac.signal });
+  head.appendChild(closeBtn);
+  panel.appendChild(head);
+
+  const body = doc.createElement("div");
+  body.className = "breeze-space-menu-body";
+
+  const nameLabel = doc.createElement("label");
+  nameLabel.className = "breeze-space-menu-label";
+  nameLabel.textContent = "Name";
+  const nameInput = doc.createElement("input");
+  nameInput.id = "breeze-space-menu-name";
+  nameInput.className = "breeze-space-menu-input";
+  nameInput.type = "text";
+  nameInput.maxLength = 40;
+  nameInput.value = space.name;
+  nameLabel.appendChild(nameInput);
+  body.appendChild(nameLabel);
+
+  const colourLabel = doc.createElement("div");
+  colourLabel.className = "breeze-space-menu-label";
+  colourLabel.textContent = "Accent";
+  const swatches = doc.createElement("div");
+  swatches.className = "breeze-space-swatches";
+  const swatchBtns = [];
+  SPACE_COLORS.forEach((hex, idx) => {
+    const sw = doc.createElement("button");
+    sw.type = "button";
+    sw.className = "breeze-space-swatch";
+    sw.setAttribute("data-colour", String(idx));
+    sw.setAttribute("aria-label", `Colour ${idx}`);
+    sw.setAttribute("aria-pressed", idx === draftColour ? "true" : "false");
+    const fill = doc.createElement("span");
+    fill.className = "breeze-space-swatch-fill";
+    fill.style.backgroundColor = hex;
+    sw.appendChild(fill);
+    sw.addEventListener(
+      "click",
+      () => {
+        draftColour = idx;
+        for (const b of swatchBtns) {
+          b.setAttribute("aria-pressed", b === sw ? "true" : "false");
+        }
+      },
+      { signal: ac.signal }
+    );
+    swatchBtns.push(sw);
+    swatches.appendChild(sw);
+  });
+  colourLabel.appendChild(swatches);
+  body.appendChild(colourLabel);
+
+  const iconLabel = doc.createElement("div");
+  iconLabel.className = "breeze-space-menu-label";
+  iconLabel.textContent = "Icon";
+  const iconGrid = doc.createElement("div");
+  iconGrid.className = "breeze-space-icons";
+  const iconBtns = [];
+  for (const ic of SPACE_ICONS) {
+    const ib = doc.createElement("button");
+    ib.type = "button";
+    ib.className = "breeze-space-icon-btn";
+    ib.setAttribute("data-icon", ic);
+    ib.setAttribute("aria-label", ic);
+    ib.setAttribute("aria-pressed", ic === draftIcon ? "true" : "false");
+    ib.appendChild(buildSvgIcon(doc, ic));
+    ib.addEventListener(
+      "click",
+      () => {
+        draftIcon = ic;
+        for (const b of iconBtns) {
+          b.setAttribute("aria-pressed", b === ib ? "true" : "false");
+        }
+      },
+      { signal: ac.signal }
+    );
+    iconBtns.push(ib);
+    iconGrid.appendChild(ib);
+  }
+  iconLabel.appendChild(iconGrid);
+  body.appendChild(iconLabel);
+
+  let sharedCheck = null;
+  if (space.id !== DEFAULT_SPACE_ID) {
+    const sharedWrap = doc.createElement("label");
+    sharedWrap.className = "breeze-space-menu-check";
+    sharedCheck = doc.createElement("input");
+    sharedCheck.id = "breeze-space-menu-shared";
+    sharedCheck.type = "checkbox";
+    sharedCheck.checked = Boolean(space.sharesSignIns);
+    sharedWrap.appendChild(sharedCheck);
+    sharedWrap.appendChild(Object.assign(doc.createElement("span"), { textContent: "Share sign-ins with Personal" }));
+    body.appendChild(sharedWrap);
+  }
+
+  panel.appendChild(body);
+
+  const foot = doc.createElement("div");
+  foot.className = "breeze-card-foot breeze-space-menu-foot";
+
+  const saveBtn = doc.createElement("button");
+  saveBtn.id = "breeze-space-menu-save";
+  saveBtn.type = "button";
+  saveBtn.className = "breeze-card-action";
+  saveBtn.textContent = "Save";
+  const commitEdits = () => {
+    const nextName = nameInput.value.trim() || space.name;
+    const patch = { name: nextName, colour: draftColour, icon: draftIcon };
+    if (sharedCheck) patch.sharesSignIns = Boolean(sharedCheck.checked);
+    updateSpace(win, space.id, patch);
+    renderSpaceChrome(win);
+    closeSpaceContextMenu(win);
+  };
+  saveBtn.addEventListener("click", commitEdits, { signal: ac.signal });
+  foot.appendChild(saveBtn);
+
+  if (space.id !== DEFAULT_SPACE_ID) {
+    const delBtn = doc.createElement("button");
+    delBtn.id = "breeze-space-menu-delete";
+    delBtn.type = "button";
+    delBtn.className = "breeze-card-danger";
+    delBtn.textContent = "Delete Space";
+    delBtn.addEventListener(
+      "click",
+      () => {
+        deleteSpace(space.id, win);
+        closeSpaceContextMenu(win);
+      },
+      { signal: ac.signal }
+    );
+    foot.appendChild(delBtn);
+  }
+
+  panel.appendChild(foot);
+  doc.documentElement.appendChild(panel);
+
+  nameInput.addEventListener(
+    "keydown",
+    (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        commitEdits();
+      }
+    },
+    { signal: ac.signal }
+  );
+
+  win.addEventListener(
+    "keydown",
+    (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        closeSpaceContextMenu(win);
+      }
+    },
+    { capture: true, signal: ac.signal }
+  );
+  win.addEventListener(
+    "mousedown",
+    (ev) => {
+      if (!panel.contains(ev.target)) {
+        closeSpaceContextMenu(win);
+      }
+    },
+    { capture: true, signal: ac.signal }
+  );
+  win.gBrowser?.tabContainer?.addEventListener("TabSelect", () => closeSpaceContextMenu(win), {
+    signal: ac.signal,
+  });
+  win.addEventListener("unload", () => closeSpaceContextMenu(win), { once: true, signal: ac.signal });
+
+  spaceMenuControllers.set(win, { ac, panel });
+  try {
+    nameInput.focus();
+  } catch {
+    // ignore
+  }
+  return true;
+}
 
 function isPrivateWin(win) {
   if (!win) return false;
@@ -574,7 +818,15 @@ function renderSpaceChrome(win) {
   addBtn.setAttribute("aria-label", "New Space");
   addBtn.appendChild(buildSvgIcon(doc, "plus"));
 
-  dock.replaceChildren(tablist, addBtn);
+  const settingsBtn = doc.createElement("button");
+  settingsBtn.type = "button";
+  settingsBtn.className = "breeze-space-util breeze-space-settings";
+  settingsBtn.setAttribute("data-action", "open-settings");
+  settingsBtn.setAttribute("title", "Breeze Settings (Ctrl+,)");
+  settingsBtn.setAttribute("aria-label", "Breeze Settings");
+  settingsBtn.appendChild(buildSvgIcon(doc, "settings"));
+
+  dock.replaceChildren(tablist, addBtn, settingsBtn);
 }
 
 function partitionWindowTabs(win, activeSpaceId) {
@@ -906,13 +1158,18 @@ export function attachSpacesController(win) {
     reconcileRestoredWindow();
   }
 
-  // Event delegation on #sidebar-container for Space Dock clicks (single listener!)
+  // Event delegation on #sidebar-container for Space Dock clicks & right-click quick editor
   const sidebarContainer = win.document?.getElementById("sidebar-container");
   if (sidebarContainer) {
     sidebarContainer.addEventListener(
       "click",
       (ev) => {
         if (!isSpacesEnabled() || state.isPrivate) return;
+        const utilBtn = ev.target?.closest?.(".breeze-space-util");
+        if (utilBtn?.getAttribute("data-action") === "open-settings") {
+          openBreezeSettings(win);
+          return;
+        }
         const btn = ev.target?.closest?.(".breeze-space-dot");
         if (!btn) return;
         if (btn.getAttribute("data-action") === "add-space") {
@@ -921,6 +1178,18 @@ export function attachSpacesController(win) {
         }
         const sid = btn.getAttribute("data-space-id");
         if (sid) switchSpace(win, sid);
+      },
+      { signal: ac.signal }
+    );
+    sidebarContainer.addEventListener(
+      "contextmenu",
+      (ev) => {
+        if (!isSpacesEnabled() || state.isPrivate) return;
+        const btn = ev.target?.closest?.(".breeze-space-dot[data-space-id]");
+        const sid = btn?.getAttribute("data-space-id");
+        if (!sid) return;
+        ev.preventDefault();
+        openSpaceContextMenu(win, sid);
       },
       { signal: ac.signal }
     );
@@ -1048,6 +1317,7 @@ export function attachSpacesController(win) {
       }
     }
     clearSpaceChrome(win);
+    closeSpaceContextMenu(win);
     state.lastTabBySpace.clear();
     windowStates.delete(win);
   };

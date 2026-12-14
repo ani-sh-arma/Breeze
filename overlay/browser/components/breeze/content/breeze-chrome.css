@@ -372,7 +372,8 @@
   flex-direction: column;
 }
 
-:root[breeze-theme] .breeze-space-dot {
+:root[breeze-theme] .breeze-space-dot,
+:root[breeze-theme] .breeze-space-util {
   appearance: none;
   width: 28px;
   height: 28px;
@@ -389,7 +390,8 @@
   transition: opacity 110ms ease, transform 110ms ease;
 }
 
-:root[breeze-theme] .breeze-space-dot:hover {
+:root[breeze-theme] .breeze-space-dot:hover,
+:root[breeze-theme] .breeze-space-util:hover {
   background-color: var(--breeze-hover);
   color: var(--breeze-ink);
 }
@@ -545,6 +547,245 @@
 :root[breeze-theme] .breeze-card-foot {
   padding: 8px 10px 10px;
   border-top: 1px solid var(--breeze-hairline);
+}
+
+/* ============================================================================
+ * 4B. SPACE DOCK QUICK EDITOR MENU & CTRL+K COMMAND BAR (SOLID SURFACE)
+ * ============================================================================ */
+
+:root[breeze-theme] .breeze-space-menu {
+  top: auto;
+  bottom: 54px;
+  inset-inline-start: 10px;
+  inset-inline-end: auto;
+  width: 280px;
+}
+
+:root[breeze-theme] .breeze-space-menu-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+:root[breeze-theme] .breeze-space-menu-label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--breeze-muted);
+}
+
+:root[breeze-theme] .breeze-space-menu-input {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 7px;
+  border: 1px solid var(--breeze-card-border);
+  background-color: var(--breeze-tile);
+  color: var(--breeze-ink);
+  padding: 6px 8px;
+  font-size: 12.5px;
+}
+
+:root[breeze-theme] .breeze-space-swatches,
+:root[breeze-theme] .breeze-space-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+:root[breeze-theme] .breeze-space-swatch,
+:root[breeze-theme] .breeze-space-icon-btn {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--breeze-hairline);
+  background-color: var(--breeze-tile);
+  color: var(--breeze-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+:root[breeze-theme] .breeze-space-swatch-fill {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+}
+
+:root[breeze-theme] .breeze-space-swatch[aria-pressed="true"],
+:root[breeze-theme] .breeze-space-icon-btn[aria-pressed="true"] {
+  border-color: var(--breeze-accent);
+  background-color: var(--breeze-tab-active-bg);
+  color: var(--breeze-ink);
+}
+
+:root[breeze-theme] .breeze-space-menu-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--breeze-ink);
+}
+
+:root[breeze-theme] .breeze-space-menu-foot {
+  display: flex;
+  gap: 6px;
+}
+
+:root[breeze-theme] .breeze-space-menu-foot .breeze-card-action {
+  flex: 1 1 auto;
+}
+
+:root[breeze-theme] .breeze-space-menu-foot .breeze-card-danger {
+  width: auto;
+}
+
+:root[breeze-theme] #breeze-command-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background-color: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 84px;
+}
+
+:root[breeze-theme] #breeze-command-bar {
+  width: min(560px, calc(100vw - 32px));
+  max-height: 460px;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--breeze-card-bg);
+  color: var(--breeze-ink);
+  border: 1px solid var(--breeze-card-border);
+  border-radius: 12px;
+  box-shadow: var(--breeze-float-shadow, 0 12px 32px rgba(0, 0, 0, 0.34));
+  overflow: hidden;
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+
+:root[breeze-theme] .breeze-cmd-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--breeze-hairline);
+  background-color: var(--breeze-sidebar-bg);
+}
+
+:root[breeze-theme] .breeze-cmd-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  appearance: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--breeze-ink);
+  font-size: 13.5px;
+}
+
+:root[breeze-theme] .breeze-cmd-esc {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 10.5px;
+  color: var(--breeze-muted);
+  background-color: var(--breeze-tile);
+  border: 1px solid var(--breeze-hairline);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+
+:root[breeze-theme] .breeze-cmd-list {
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-y: auto;
+}
+
+:root[breeze-theme] .breeze-cmd-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--breeze-muted);
+}
+
+:root[breeze-theme] .breeze-cmd-row {
+  appearance: none;
+  width: 100%;
+  text-align: start;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--breeze-ink);
+  cursor: pointer;
+}
+
+:root[breeze-theme] .breeze-cmd-row:hover {
+  background-color: var(--breeze-hover);
+}
+
+:root[breeze-theme] .breeze-cmd-row[aria-selected="true"] {
+  background-color: var(--breeze-tab-active-bg);
+  border-color: var(--breeze-card-border);
+}
+
+:root[breeze-theme] .breeze-cmd-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+:root[breeze-theme] .breeze-cmd-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] .breeze-cmd-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+:root[breeze-theme] .breeze-cmd-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--breeze-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[breeze-theme] .breeze-cmd-sub {
+  font-size: 11px;
+  color: var(--breeze-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[breeze-theme] .breeze-cmd-badge {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--breeze-muted);
+  background-color: var(--breeze-tile);
+  border: 1px solid var(--breeze-hairline);
+  border-radius: 6px;
+  padding: 2px 7px;
 }
 
 /* ============================================================================

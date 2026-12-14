@@ -51,6 +51,8 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     closeUnveilPanel: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
     registerDuskActor: `${MODULE_BASE}BreezeDuskParent.sys.mjs`,
     toggleDuskForTab: `${MODULE_BASE}BreezeDuskParent.sys.mjs`,
+    toggleCommandBar: `${MODULE_BASE}BreezeCommandBar.sys.mjs`,
+    closeCommandBar: `${MODULE_BASE}BreezeCommandBar.sys.mjs`,
   });
 }
 
@@ -158,6 +160,7 @@ function buildCommandHandlers() {
     "view.unveil": (win) => lazy.toggleUnveilPanel(win),
     "privacy.toggleShield": (win) => lazy.toggleShieldForTab(win),
     "app.passwords": (win) => openAboutLogins(win),
+    "tabs.search": (win) => lazy.toggleCommandBar(win),
     "app.settings": (win) => openBreezePreferences(win),
   };
 }
@@ -180,6 +183,7 @@ export function initBreezeWindow(win) {
     "unload",
     () => {
       unloaded = true;
+      safeCall("closeCommandBar", () => lazy.closeCommandBar(win));
       safeCall("closeUnveilPanel", () => lazy.closeUnveilPanel(win));
       safeCall("detachShortcutsController", () => detachShortcutsController(win));
       safeCall("detachShieldController", () => lazy.detachShieldController(win));

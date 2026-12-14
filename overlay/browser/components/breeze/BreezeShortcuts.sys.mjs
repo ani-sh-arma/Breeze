@@ -38,6 +38,7 @@ export const BREEZE_SHORTCUTS = Object.freeze([
   { id: "view.unveil", section: "Tools", title: "Manage Hidden Elements (Unveil)", defaultCombo: "Ctrl+Shift+U" },
   { id: "privacy.toggleShield", section: "Tools", title: "Pause / Resume Breeze Shield on Site", defaultCombo: "Alt+Shift+S" },
   { id: "app.passwords", section: "General", title: "Open Passwords Manager", defaultCombo: "Ctrl+Alt+L" },
+  { id: "tabs.search", section: "General", title: "Search Open Tabs / Command Bar", defaultCombo: "Ctrl+K" },
   { id: "app.settings", section: "General", title: "Open Breeze Settings", defaultCombo: "Ctrl+," },
 ]);
 

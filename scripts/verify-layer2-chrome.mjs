@@ -835,6 +835,128 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
       return res;
     });
 
+    await runCheck('Phase 5 Polish: promo dismissed, Dock Settings/Quick Menu & Ctrl+K Command Bar', async () => {
+      const raw = await gecko.chromeEval(`(async () => {
+        const { initBreezeWindow } = ChromeUtils.importESModule(${modSpec('BreezeInit.sys.mjs')});
+        const spacesMod = ChromeUtils.importESModule(${modSpec('BreezeSpaces.sys.mjs')});
+        initBreezeWindow(window);
+        await new Promise((r) => ChromeUtils.idleDispatch(() => setTimeout(r, 120)));
+
+        const promoPrefDismissed = Services.prefs.getBoolPref("sidebar.verticalTabs.dragToPinPromo.dismissed", false);
+        const promoElementCount = document.querySelectorAll(".pinned-tabs-promo").length;
+        const hasDockSettingsBtn = Boolean(document.querySelector('#breeze-space-dock [data-action="open-settings"]'));
+
+        // Right-click Space Dock Quick Editor: rename + delete temporary Space
+        const tempSpace = spacesMod.createAndSwitchSpace(window, { name: "Menu Test", colour: 1, icon: "code" });
+        const menuOpened = spacesMod.openSpaceContextMenu(window, tempSpace.id);
+        const menuEl = document.getElementById("breeze-space-menu");
+        const menuBackdrop = menuEl ? getComputedStyle(menuEl).backdropFilter : "";
+        document.getElementById("breeze-space-menu-name").value = "Menu Renamed";
+        document.getElementById("breeze-space-menu-save").click();
+        await new Promise((r) => setTimeout(r, 60));
+        const renamedSpace = spacesMod.loadSpaces().find((s) => s.id === tempSpace.id);
+        const closedAfterSave = document.getElementById("breeze-space-menu") === null;
+
+        spacesMod.openSpaceContextMenu(window, tempSpace.id);
+        document.getElementById("breeze-space-menu-delete").click();
+        await new Promise((r) => setTimeout(r, 60));
+        const deletedViaMenu = !spacesMod.loadSpaces().some((s) => s.id === tempSpace.id);
+
+        // Live Ctrl+K Command Bar dispatch, filter, Space switch & Escape close
+        window.dispatchEvent(new window.KeyboardEvent("keydown", {
+          key: "k",
+          code: "KeyK",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }));
+        await new Promise((r) => setTimeout(r, 80));
+
+        const cmdBackdrop = document.getElementById("breeze-command-backdrop");
+        const cmdBar = document.getElementById("breeze-command-bar");
+        const cmdBackdropFilter = cmdBackdrop ? getComputedStyle(cmdBackdrop).backdropFilter : "";
+        const cmdBarBackdropFilter = cmdBar ? getComputedStyle(cmdBar).backdropFilter : "";
+        const initialRows = document.querySelectorAll("#breeze-command-list .breeze-cmd-row").length;
+
+        const cmdInput = document.getElementById("breeze-command-input");
+        cmdInput.value = "Switch to Space: Reading";
+        cmdInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+        const filteredRows = document.querySelectorAll("#breeze-command-list .breeze-cmd-row").length;
+        const firstEntryId = document.querySelector("#breeze-command-list .breeze-cmd-row")?.getAttribute("data-entry-id");
+
+        window.dispatchEvent(new window.KeyboardEvent("keydown", {
+          key: "Enter",
+          code: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }));
+        await new Promise((r) => setTimeout(r, 100));
+        const activeTitleAfterCmd = document.querySelector("#breeze-space-header .breeze-space-header-title")?.textContent;
+        const closedAfterExec = document.getElementById("breeze-command-bar") === null;
+
+        // Re-open with Ctrl+K and close with Escape
+        window.dispatchEvent(new window.KeyboardEvent("keydown", {
+          key: "k",
+          code: "KeyK",
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        }));
+        await new Promise((r) => setTimeout(r, 60));
+        const reopened = Boolean(document.getElementById("breeze-command-bar"));
+        window.dispatchEvent(new window.KeyboardEvent("keydown", {
+          key: "Escape",
+          code: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }));
+        await new Promise((r) => setTimeout(r, 60));
+        const closedAfterEsc = document.getElementById("breeze-command-bar") === null;
+
+        spacesMod.switchSpace(window, spacesMod.DEFAULT_SPACE_ID);
+
+        return JSON.stringify({
+          promoPrefDismissed,
+          promoElementCount,
+          hasDockSettingsBtn,
+          menuOpened,
+          menuBackdrop,
+          renamedName: renamedSpace?.name,
+          closedAfterSave,
+          deletedViaMenu,
+          cmdBackdropFilter,
+          cmdBarBackdropFilter,
+          initialRows,
+          filteredRows,
+          firstEntryId,
+          activeTitleAfterCmd,
+          closedAfterExec,
+          reopened,
+          closedAfterEsc,
+        });
+      })()`, { awaitPromise: true });
+
+      const res = JSON.parse(raw);
+      assert.equal(res.promoPrefDismissed, true);
+      assert.equal(res.promoElementCount, 0);
+      assert.equal(res.hasDockSettingsBtn, true);
+      assert.equal(res.menuOpened, true);
+      assert.equal(res.menuBackdrop, 'none');
+      assert.equal(res.renamedName, 'Menu Renamed');
+      assert.equal(res.closedAfterSave, true);
+      assert.equal(res.deletedViaMenu, true);
+      assert.equal(res.cmdBackdropFilter, 'none');
+      assert.equal(res.cmdBarBackdropFilter, 'none');
+      assert.ok(res.initialRows >= 5);
+      assert.equal(res.filteredRows, 1);
+      assert.ok(String(res.firstEntryId || '').startsWith('space:'));
+      assert.equal(res.activeTitleAfterCmd, 'Reading');
+      assert.equal(res.closedAfterExec, true);
+      assert.equal(res.reopened, true);
+      assert.equal(res.closedAfterEsc, true);
+      return res;
+    });
+
     await runCheck('Phase 3 Leak Stress Gate: 20 Space switches + 5 window cycles (Themes + Spaces + Sleep + Shield + Unveil) === 0 ghost windows', async () => {
       const raw = await gecko.chromeEval(`(async () => {
         const spacesMod = ChromeUtils.importESModule(${modSpec('BreezeSpaces.sys.mjs')});

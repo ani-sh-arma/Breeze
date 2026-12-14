@@ -82,6 +82,7 @@ import {
   setDuskSiteOverride,
   buildDuskCss,
 } from '../overlay/browser/components/breeze/BreezeDuskParent.sys.mjs';
+import { filterCommandEntries } from '../overlay/browser/components/breeze/BreezeCommandBar.sys.mjs';
 
 function hexToRgb(hex) {
   const clean = hex.replace('#', '');
@@ -189,6 +190,9 @@ export async function runLayer1({ strict = process.argv.includes('--strict') } =
 
     const parsedSettings = parseShortcutCombo('Ctrl+,');
     assert.equal(matchesKeyEvent({ ctrlKey: true, altKey: false, shiftKey: false, metaKey: false, key: ',' }, parsedSettings), true);
+
+    const parsedCmdBar = parseShortcutCombo('Ctrl+K');
+    assert.equal(matchesKeyEvent({ ctrlKey: true, altKey: false, shiftKey: false, metaKey: false, key: 'k' }, parsedCmdBar), true);
 
     const parsedPlus = parseShortcutCombo('Ctrl++');
     assert.deepEqual(parsedPlus, { ctrl: true, alt: false, shift: false, meta: false, key: '=' });
@@ -410,6 +414,22 @@ export async function runLayer1({ strict = process.argv.includes('--strict') } =
     return { modesVerified: 2 };
   });
 
+  await runCheck('Phase 5 BreezeCommandBar.sys.mjs: query tokenization, relevance ranking & limits', () => {
+    const sample = [
+      { id: 'act', section: 'Actions', title: 'Toggle Dusk Darkening', subtitle: 'Per-site darkener', keywords: 'dusk' },
+      { id: 'tab-1', section: 'Tabs', title: 'Breeze Benchmarks', subtitle: 'github.com · Work · Sleeping', keywords: 'tab' },
+      { id: 'exact', section: 'Tabs', title: 'Dusk', subtitle: 'dusk.dev · Personal', keywords: 'tab' },
+    ];
+    assert.equal(filterCommandEntries('', sample, 2).length, 2);
+    const hits = filterCommandEntries('dusk', sample, 10);
+    assert.equal(hits.length, 2);
+    assert.equal(hits[0].id, 'exact');
+    const multi = filterCommandEntries('work sleeping', sample, 10);
+    assert.equal(multi.length, 1);
+    assert.equal(multi[0].id, 'tab-1');
+    return { rankedTopId: hits[0].id, multiTokenCount: multi.length };
+  });
+
   await runCheck('Anti-Zen CSS, JS & Chrome XHTML CSP detectors catch synthetic violations (zero false negatives)', () => {
     const badCss = `
       #sidebar-main { backdrop-filter: blur(20px); transition: background-color 120ms ease; }
@@ -506,6 +526,7 @@ export async function runLayer1({ strict = process.argv.includes('--strict') } =
       'overlay/browser/components/breeze/BreezeCurtainChild.sys.mjs',
       'overlay/browser/components/breeze/BreezeDuskParent.sys.mjs',
       'overlay/browser/components/breeze/BreezeDuskChild.sys.mjs',
+      'overlay/browser/components/breeze/BreezeCommandBar.sys.mjs',
       'overlay/browser/components/breeze/BreezeInit.sys.mjs',
       'overlay/browser/components/breeze/content/breeze-chrome.css',
       'overlay/browser/components/breeze/content/breeze-content.css',
@@ -517,11 +538,13 @@ export async function runLayer1({ strict = process.argv.includes('--strict') } =
       'overlay/browser/components/breeze/test/unit/test_breeze_themes_and_shortcuts.js',
       'overlay/browser/components/breeze/test/unit/test_breeze_phase2_sleep_and_spaces.js',
       'overlay/browser/components/breeze/test/unit/test_breeze_phase3_shield_curtain_dusk.js',
+      'overlay/browser/components/breeze/test/unit/test_breeze_phase5_commandbar.js',
       'overlay/browser/components/breeze/test/browser/browser.toml',
       'overlay/browser/components/breeze/test/browser/browser_breeze_phase0_smoke.js',
       'overlay/browser/components/breeze/test/browser/browser_breeze_phase1_ui.js',
       'overlay/browser/components/breeze/test/browser/browser_breeze_phase2_spaces_and_sleep.js',
       'overlay/browser/components/breeze/test/browser/browser_breeze_phase3_tools_and_settings.js',
+      'overlay/browser/components/breeze/test/browser/browser_breeze_phase5_polish.js',
     ];
     for (const rel of requiredFiles) {
       assert.ok(fs.existsSync(path.join(PROJECT_ROOT, rel)), `Missing required file: ${rel}`);

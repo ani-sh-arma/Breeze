@@ -5,3 +5,4 @@ head = ""
 ["test_breeze_themes_and_shortcuts.js"]
 ["test_breeze_phase2_sleep_and_spaces.js"]
 ["test_breeze_phase3_shield_curtain_dusk.js"]
+["test_breeze_phase5_commandbar.js"]

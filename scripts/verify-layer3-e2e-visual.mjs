@@ -501,6 +501,29 @@ export async function runLayer3() {
       assert.ok(newtabCanvasSample.luma < 45);
       visualAudit['phase1-newtab-dark.png'] = { canvasRgb: newtabCanvasSample.rgb, canvasLuma: newtabCanvasSample.luma };
 
+      // Phase 5 Quick Command Bar (Ctrl+K) visual screenshot on GitHub Dark
+      await gecko.chromeEval(`(async () => {
+        const cmdMod = ChromeUtils.importESModule(${modSpec('BreezeCommandBar.sys.mjs')});
+        cmdMod.openCommandBar(window);
+        await new Promise((r) => setTimeout(r, 180));
+        return true;
+      })()`, { awaitPromise: true });
+      const cmdPath = path.join(shotsDir, 'phase5-command-bar.png');
+      const cmdDecoded = decodePng(await gecko.captureScreenshot(gecko.chromeContext, cmdPath));
+      assert.equal(cmdDecoded.width, 1280);
+      assert.equal(cmdDecoded.height, 800);
+      const cmdCardSample = sampleRegionMedianRgb(cmdDecoded, { x: 460, y: 180, w: 360, h: 160 });
+      visualAudit['phase5-command-bar.png'] = {
+        size: `${cmdDecoded.width}x${cmdDecoded.height}`,
+        cardRgb: cmdCardSample.rgb,
+        cardLuma: cmdCardSample.luma,
+      };
+      await gecko.chromeEval(`(() => {
+        const cmdMod = ChromeUtils.importESModule(${modSpec('BreezeCommandBar.sys.mjs')});
+        cmdMod.closeCommandBar(window);
+        return true;
+      })()`);
+
       return visualAudit;
     });
   } finally {
