@@ -30,6 +30,8 @@ export const BREEZE_REQUIRED_INVARIANTS = Object.freeze({
   "network.cookie.cookieBehavior": 5,
   "privacy.query_stripping.enabled": true,
   "sidebar.animation.enabled": false,
+  "sidebar.verticalTabs.dragToPinPromo.dismissed": true,
+  "browser.aboutwelcome.enabled": false,
   "widget.gtk.rounded-bottom-corners.enabled": false,
 });
 

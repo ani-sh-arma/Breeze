@@ -130,6 +130,8 @@ export const ANTI_ZEN_PREF_POLICY = Object.freeze({
     'network.cookie.cookieBehavior': 5,
     'privacy.query_stripping.enabled': true,
     'sidebar.animation.enabled': false,
+    'sidebar.verticalTabs.dragToPinPromo.dismissed': true,
+    'browser.aboutwelcome.enabled': false,
     'widget.gtk.rounded-bottom-corners.enabled': false,
   },
   maxInt: {

@@ -64,6 +64,14 @@ pref("privacy.userContext.ui.enabled", true);
 pref("browser.tabs.allowTabDetach", true);
 pref("browser.compactmode.show", true);
 pref("browser.uidensity", 1); // Compact density
+pref("sidebar.verticalTabs.dragToPinPromo.dismissed", true); // Clean Zen-style sidebar without purple promo card
+pref("browser.ctrlTab.sortByRecentlyUsed", true); // MRU Ctrl+Tab switcher matching Breeze UX
+pref("browser.aboutwelcome.enabled", false); // Skip Firefox onboarding splash
+pref("trailhead.firstrun.didSeeAboutWelcome", true);
+pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons", false);
+pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", false);
+pref("browser.startup.homepage_override.mstone", "ignore");
+pref("browser.shell.checkDefaultBrowser", false);
 
 // Clean New Tab & URL Bar (zero sponsored tiles, zero Pocket, zero clutter)
 pref("browser.newtabpage.activity-stream.feeds.topsites", false);
