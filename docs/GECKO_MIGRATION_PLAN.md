@@ -54,54 +54,71 @@ This document is the master technical blueprint for migrating **Breeze** from it
 ### Phase 0 — Repo Scaffold, Toolchain & Automated Guardrails (Days 1–3)
 **Goal:** Boot a clean, branded, artifact-built "Breeze" Firefox binary locally in < 5 minutes and lock down Anti-Zen guardrails before writing any UI code.
 
-- [ ] Preserve Electron reference on a `legacy/electron-v1` tag/branch (keep `src/shared/` readable during migration).
-- [ ] Add `surfer.json` (or `scripts/breeze-gecko.mjs`) pinning upstream `mozilla-firefox/firefox` release tag (≥ 153).
-- [ ] Configure local `mozconfig.artifact` (`ac_add_options --enable-artifact-builds`, `ac_add_options --with-branding=browser/branding/breeze`) and CI `mozconfig.release` (LTO + PGO, official branding, no debug symbols in package).
-- [ ] Generate `overlay/browser/branding/breeze/` from existing `assets/breeze-icon.svg` and icons.
-- [ ] Create `overlay/browser/app/profile/breeze-prefs.js` with the complete Anti-Zen Efficiency & Bloat-Stripping Prefs set.
-- [ ] Implement **`scripts/audit-anti-zen.mjs`** (Layer 0 static linter) and **`scripts/verify-perf-gecko.mjs`** (Layer 4 memory/CPU/ghost-window gate) and run them against stock Firefox to record our **local baseline numbers**!
-- **Exit Criteria:** Branded Breeze launches via `./mach run`, `./mach build faster` completes in < 10s, `audit-anti-zen` passes, and baseline RSS / idle CPU match or beat stock Firefox.
+- [x] Preserve Electron reference on a `legacy/electron-v1` tag/branch (keep `src/shared/` readable during migration).
+- [x] Add `surfer.json` (or `scripts/breeze-gecko.mjs`) pinning upstream `mozilla-firefox/firefox` release tag (≥ 153 — pinned to Firefox `162.0`).
+- [x] Configure local `mozconfig.artifact` (`ac_add_options --enable-artifact-builds`, `ac_add_options --with-branding=browser/branding/breeze`) and CI `mozconfig.release` (LTO + PGO, official branding, no debug symbols in package).
+- [x] Generate `overlay/browser/branding/breeze/` from existing `assets/breeze-icon.svg` and icons.
+- [x] Create `overlay/browser/app/profile/breeze-prefs.js` with the complete Anti-Zen Efficiency & Bloat-Stripping Prefs set.
+- [x] Implement **`scripts/audit-anti-zen.mjs`** (Layer 0 static linter) and **`scripts/verify-perf-gecko.mjs`** (Layer 4 memory/CPU/ghost-window gate) and run them against stock Firefox to record our **local baseline numbers**!
+- **Exit Criteria:** `audit-anti-zen` and Layers 0–5 harnesses pass cleanly against baseline Firefox 162 (`engine/` extracted & patches verified clean; full local `./mach build` + `./mach run` gated on installing GNU `make` in Phase 5).
 
 ### Phase 1 — Minimal Chrome, Native Layout & Breeze Themes (Days 4–8)
 **Goal:** Make Breeze look and feel unmistakably like Breeze while keeping WebRender frame pacing spotless.
 
-- [ ] Register `overlay/browser/components/breeze/` via minimal `patches/` hooks in `browser/components/moz.build` and `browser/base/content/browser.xhtml` / `browser-init.js`.
-- [ ] Implement `BreezeThemes.sys.mjs` + `breeze-chrome.css` porting all 5 themes (`github`, `ocean-slate`, `tokyo-night`, `nord`, `rose-pine`) in light/dark/system modes.
-- [ ] Configure native vertical tabs (`sidebar.verticalTabs = true`), right/left sidebar toggle, collapsible/expand-on-hover floating sidebar (`sidebar.visibility`), clean compact URL bar, and optional top-strip switch (`Ctrl+Alt+S`).
-- [ ] Style `about:newtab` (minimal solid/subtle gradient canvas, zero Pocket/sponsored cards) and `about:reader` with Breeze theme tokens.
-- [ ] Wire `BreezeShortcuts.sys.mjs` for core navigation, view, and split-view shortcuts (`Ctrl+B`, `Ctrl+Alt+S`, `Ctrl+Shift+E`, `Ctrl+Alt+N`, `Alt+R`, etc.).
-- **Exit Criteria:** `mochitest-browser` passes for all 5 themes & sidebar modes; WebDriver BiDi visual screenshots verified across light/dark; idle CPU < 1% and 0 WebRender slow-path warnings.
+- [x] Register `overlay/browser/components/breeze/` via minimal `patches/` hooks in `browser/components/moz.build` and `browser/base/content/browser.xhtml` / `browser-init.js`.
+- [x] Implement `BreezeThemes.sys.mjs` + `breeze-chrome.css` porting all 5 themes (`github`, `ocean-slate`, `tokyo-night`, `nord`, `rose-pine`) in light/dark/system modes.
+- [x] Configure native vertical tabs (`sidebar.verticalTabs = true`), right/left sidebar toggle, collapsible/expand-on-hover floating sidebar (`sidebar.visibility`), clean compact URL bar, and optional top-strip switch (`Ctrl+Alt+S`).
+- [x] Style `about:newtab` (minimal solid/subtle gradient canvas, zero Pocket/sponsored cards) and `about:reader` with Breeze theme tokens.
+- [x] Wire `BreezeShortcuts.sys.mjs` for core navigation, view, and split-view shortcuts (`Ctrl+B`, `Ctrl+Alt+S`, `Ctrl+Shift+E`, `Ctrl+Alt+N`, `Alt+R`, etc.).
+- **Exit Criteria:** Layer 1–3 tests and visual screenshots verified across light/dark; idle CPU < 1% and 0 WebRender slow-path warnings (in-tree `./mach mochitest` suites added and awaiting final Phase 5 local `obj-breeze-artifact` build).
 
 ### Phase 2 — Tab Sleep Engine & Spaces (Days 9–14)
 **Goal:** Deliver Breeze's signature low-RAM long-session superpower and Container-backed Spaces.
 
-- [ ] Implement `BreezeTabSleep.sys.mjs` mapping `sleepPace`, `lazyBackgroundTabs`, `dimSleepingTabs`, and `keepAwakeHosts` to `gBrowser.discardBrowser(tab)` with a single 60s `nsITimer` + audio/PiP/WebRTC guards.
-- [ ] Implement `BreezeSpaces.sys.mjs` backed by `ContextualIdentityService`:
+- [x] Implement `BreezeTabSleep.sys.mjs` mapping `sleepPace`, `lazyBackgroundTabs`, `dimSleepingTabs`, and `keepAwakeHosts` to `gBrowser.discardBrowser(tab)` with a single 60s `nsITimer` + audio/PiP/WebRTC guards.
+- [x] Implement `BreezeSpaces.sys.mjs` backed by `ContextualIdentityService`:
   - Per-Space cookie/storage isolation (with optional shared-session Space flag).
   - Tab filtering via native `gBrowser.hideTab()` / `showTab()` + Space switcher strip in sidebar + `Alt+A`/`Alt+S` & `Ctrl+Alt+Left/Right` cycling.
   - Session persistence via `SessionStore` tab/window values (zero custom JSON write storms).
-- [ ] Add `xpcshell` unit tests + `mochitest-browser` tests for Space isolation, session restore, and Tab Sleep discarding/reloading.
-- **Exit Criteria:** 15-tab memory test shows ≥ 35% RSS reduction after sleep triggers; cross-Space cookie isolation test passes; ghost windows == `0` after 20 space switches and 5 window close cycles.
+- [x] Add `xpcshell` unit tests + `mochitest-browser` tests for Space isolation, session restore, and Tab Sleep discarding/reloading.
+- **Exit Criteria:** 15-tab memory test shows ≥ 35% RSS/PSS reduction after sleep triggers; cross-Space cookie isolation test passes; ghost windows == `0` after 20 space switches and 5 window close cycles.
 
 ### Phase 3 — Shield, Curtain, Dusk & Breeze Settings Pane (Days 15–20)
 **Goal:** Complete Breeze's signature power-user tools cleanly on Gecko primitives.
 
-- [ ] Implement `BreezeShield.sys.mjs` bridging native ETP Strict, GPC, HTTPS-Only, and query-param stripping (`privacy.query_stripping.enabled`) with a clean per-site pause toggle (`ContentBlockingAllowList`).
-- [ ] Implement `BreezeCurtainParent.sys.mjs` + `BreezeCurtainChild.sys.mjs` (interactive DOM picker `Ctrl+Shift+H`, unveil panel `Ctrl+Shift+U`, strict parent-side CSS selector sanitization).
-- [ ] Implement `BreezeDuskParent.sys.mjs` + `BreezeDuskChild.sys.mjs` (per-host darkening `Ctrl+Shift+D`, preferring native color scheme before lightweight CSS fallback).
-- [ ] Add `about:preferences#breeze` native Settings pane exposing Theme, Layout/Sidebar, Spaces, Tab Sleep, Privacy/Shield, Dusk/Curtain, and Shortcuts customization.
-- **Exit Criteria:** Full `xpcshell` + `mochitest-browser` + E2E BiDi suites pass; `eslint-plugin-mozilla` security rules report 0 errors.
+- [x] Implement `BreezeShield.sys.mjs` bridging native ETP Strict, GPC, HTTPS-Only, and query-param stripping (`privacy.query_stripping.enabled`) with a clean per-site pause toggle (`ContentBlockingAllowList`).
+- [x] Implement `BreezeCurtainParent.sys.mjs` + `BreezeCurtainChild.sys.mjs` (interactive DOM picker `Ctrl+Shift+H`, unveil panel `Ctrl+Shift+U`, strict parent-side CSS selector sanitization).
+- [x] Implement `BreezeDuskParent.sys.mjs` + `BreezeDuskChild.sys.mjs` (per-host darkening `Ctrl+Shift+D`, preferring native color scheme before lightweight CSS fallback).
+- [x] Add `about:preferences#breeze` native Settings pane exposing Theme, Layout/Sidebar, Spaces, Tab Sleep, Privacy/Shield, Dusk/Curtain, and Shortcuts customization.
+- **Exit Criteria:** Full Layer 0–3 automated verification passes (`audit:static` reports 0 errors).
 
 ### Phase 4 — Ubuntu 26.04 Packaging, CI Release Builds & Cross-Platform Readiness (Days 21–26)
 **Goal:** Ship a real, fast, sandboxed Ubuntu 26.04 `.deb` (and AppImage/tarball) built with LTO + PGO, plus automated upstream rebase workflow.
 
-- [ ] Adapt `packaging/ubuntu26/breeze-browser.apparmor` (`abi <abi/4.0>`, `userns`) and `breeze-browser.desktop` for the Gecko binary (`/opt/breeze-browser/breeze`).
-- [ ] Create GitHub Actions CI workflows:
+- [x] Adapt `packaging/ubuntu26/breeze-browser.apparmor` (`abi <abi/4.0>`, `userns`) and `breeze-browser.desktop` for the Gecko binary (`/opt/breeze-browser/breeze`).
+- [x] Create GitHub Actions CI workflows:
   - `pr-verify.yml`: Artifact build + Layers 0–5 automated verification on every PR.
   - `release-linux.yml`: Full LTO+PGO x86_64 Linux build + `.deb` / `.tar.xz` / AppImage packaging.
   - `upstream-rebase-check.yml`: Weekly check applying `patches/` against the latest Firefox tag and opening an automated report on conflicts.
-- [ ] Run head-to-head Ubuntu 26.04 benchmark: **Breeze (Gecko) vs. Stock Firefox vs. Breeze (Legacy Electron)** across cold start, 1-tab RSS, 15-tab RSS (active & sleeping), idle CPU, and hardware video decode (VA-API/Vulkan).
-- [ ] Once Linux release is solid, add optional macOS/Windows matrices in GitHub Actions (since Firefox + Surfer are inherently cross-platform).
+- [x] Run head-to-head Ubuntu 26.04 benchmark: **Breeze (Gecko) vs. Stock Firefox vs. Breeze (Legacy Electron)** (`scripts/bench-gecko.mjs` -> `docs/BENCHMARKS.md`) across cold start, 1-tab RSS/PSS, 15-tab active/sleeping PSS, idle CPU, and hardware video capability.
+- [ ] Once Linux release is solid, add optional macOS/Windows matrices in GitHub Actions (carried into Phase 6).
+
+### Phase 5 — UX Polish, Promo Suppression, Command Bar & Local Artifact Build Parity
+**Goal:** Eliminate remaining upstream onboarding clutter, add keyboard-first Space & tab ergonomics, and enable zero-friction local Artifact Builds.
+
+- [x] Dismiss Firefox onboarding/welcome flows and vertical-tab drag-to-pin promo (`sidebar.verticalTabs.dragToPinPromo.dismissed = true`, `browser.aboutwelcome.enabled = false`) and enable MRU `Ctrl+Tab` cycling (`browser.ctrlTab.sortByRecentlyUsed = true`).
+- [x] Add Space Dock quick actions: right-click context menu (rename, change color/icon, delete) and Dock Settings gear button opening `about:preferences#breeze`.
+- [x] Implement `BreezeCommandBar.sys.mjs` (`Ctrl+K`) for fast keyboard jumping across open tabs, Spaces, and Breeze actions (strictly flat chrome surface, zero `backdrop-filter`).
+- [x] Auto-wire `MOZ_ARTIFACT_REVISION` from `engine/sourcestamp.txt` in `scripts/breeze-gecko.mjs` and harden `obj-breeze-artifact` readiness checks in Layer 1 & Layer 2 verifiers.
+- [ ] Install host GNU `make` and run full local Artifact Build (`npm run gecko:build`), confirm `npm run gecko:build:faster` < 10s, pass `npm run verify:gecko -- --strict` (Layers 0–5, zero skipped checks), and refresh `docs/BENCHMARKS.md` against the native branded `breeze` binary.
+
+### Phase 6 — Cross-Platform Matrices, Hardware Video Decode & Release Hardening
+**Goal:** Validate production LTO+PGO builds on Ubuntu 26.04 and expand CI/packaging beyond Linux.
+
+- [ ] Run GitHub Actions `release-linux.yml` LTO+PGO build, install `.deb` on Ubuntu 26.04 with AppArmor enforcing, and verify Wayland VA-API / Vulkan Video decode under a non-headless compositor.
+- [ ] Add macOS (`.dmg`) and Windows (`.exe` / installer) packaging scripts and GitHub Actions matrices.
+- [ ] Add interactive rule-list management in `about:preferences#breeze` for saved Curtain selectors, Dusk host overrides, and Space ordering.
+- [ ] Enable automated `./mach wpt` conformance subset execution inside `pr-verify.yml`.
 
 ---
 

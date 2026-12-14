@@ -117,10 +117,22 @@ function ensureEngineGitRepo() {
   }
 }
 
+function readUpstreamArtifactRevision() {
+  const stampPath = path.join(ENGINE_DIR, 'sourcestamp.txt');
+  if (!fs.existsSync(stampPath)) {
+    return null;
+  }
+  const content = fs.readFileSync(stampPath, 'utf8');
+  const match = content.match(/\/rev\/([0-9a-f]{40})\b/i);
+  return match ? match[1] : null;
+}
+
 function cmdStatus() {
   const surfer = loadSurfer();
   const engineExists = fs.existsSync(path.join(ENGINE_DIR, 'mach'));
-  const artifactBin = path.join(ENGINE_DIR, 'obj-breeze-artifact', 'dist', 'bin', surfer.binaryName || 'breeze');
+  const artifactObj = path.join(ENGINE_DIR, 'obj-breeze-artifact');
+  const artifactBin = path.join(artifactObj, 'dist', 'bin', surfer.binaryName || 'breeze');
+  const artifactTestsManifest = path.join(artifactObj, '_build_manifests', 'install', '_test_files');
   const patches = listPatches();
 
   const status = {
@@ -129,7 +141,9 @@ function cmdStatus() {
     sourceTarballUrl: surfer.version.sourceTarballUrl,
     sourceTarballSha256: surfer.version.sourceTarballSha256 || null,
     engineBootstrapped: engineExists,
+    upstreamArtifactRevision: readUpstreamArtifactRevision(),
     artifactBinaryPresent: fs.existsSync(artifactBin),
+    artifactTestsReady: fs.existsSync(artifactTestsManifest),
     artifactBinaryPath: artifactBin,
     patchCount: patches.length,
     patches: patches.map((p) => path.basename(p)),
@@ -213,11 +227,15 @@ function cmdApply({ release = false } = {}) {
   console.log(`[breeze-gecko] Installed ${path.relative(ROOT, mozSrc)} -> engine/mozconfig`);
 }
 
-function runMach(args) {
+function runMach(args, extraEnv = {}) {
   if (!fs.existsSync(path.join(ENGINE_DIR, 'mach'))) {
     throw new Error('engine/ is not fetched yet. Run `node scripts/breeze-gecko.mjs fetch` first.');
   }
-  const res = spawnSync('./mach', args, { cwd: ENGINE_DIR, stdio: 'inherit' });
+  const res = spawnSync('./mach', args, {
+    cwd: ENGINE_DIR,
+    stdio: 'inherit',
+    env: { ...process.env, ...extraEnv },
+  });
   process.exit(res.status ?? 1);
 }
 
@@ -232,10 +250,20 @@ switch (cmd) {
   case 'apply':
     cmdApply({ release: process.argv.includes('--release') });
     break;
-  case 'build':
-    cmdApply({ release: process.argv.includes('--release') });
-    runMach(['build']);
+  case 'build': {
+    const release = process.argv.includes('--release');
+    cmdApply({ release });
+    const extraEnv = {};
+    if (!release && !process.env.MOZ_ARTIFACT_REVISION) {
+      const rev = readUpstreamArtifactRevision();
+      if (rev) {
+        extraEnv.MOZ_ARTIFACT_REVISION = rev;
+        console.log(`[breeze-gecko] Auto-wired MOZ_ARTIFACT_REVISION=${rev} from engine/sourcestamp.txt`);
+      }
+    }
+    runMach(['build'], extraEnv);
     break;
+  }
   case 'build-faster':
     ensureEngineGitRepo();
     syncOverlayIntoEngine();

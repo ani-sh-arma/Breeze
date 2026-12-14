@@ -554,7 +554,11 @@ export async function runLayer1({ strict = process.argv.includes('--strict') } =
 
   const engineMach = path.join(PROJECT_ROOT, 'engine', 'mach');
   const artifactObj = path.join(PROJECT_ROOT, 'engine', 'obj-breeze-artifact');
-  if (fs.existsSync(engineMach) && fs.existsSync(artifactObj)) {
+  const artifactBin = path.join(artifactObj, 'dist', 'bin', 'breeze');
+  const testFilesManifest = path.join(artifactObj, '_build_manifests', 'install', '_test_files');
+  const artifactReady =
+    fs.existsSync(engineMach) && fs.existsSync(artifactBin) && fs.existsSync(testFilesManifest);
+  if (artifactReady) {
     await runCheck('Native Gecko ./mach xpcshell-test browser/components/breeze/test/unit/', () => {
       const res = spawnSync('./mach', ['xpcshell-test', '--sequential', 'browser/components/breeze/test/unit/'], {
         cwd: path.join(PROJECT_ROOT, 'engine'),
