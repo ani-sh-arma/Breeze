@@ -194,6 +194,7 @@ export async function launchGeckoBiDi({
   extraPrefs = {},
   binaryOverride = null,
   startUrl = 'about:blank',
+  headless = true,
   timeoutMs = 25000,
 } = {}) {
   const resolved = binaryOverride
@@ -239,7 +240,7 @@ export async function launchGeckoBiDi({
   }
 
   const args = [
-    '--headless',
+    ...(headless ? ['--headless'] : []),
     '--no-remote',
     '-profile',
     profileDir,
@@ -248,13 +249,19 @@ export async function launchGeckoBiDi({
     startUrl,
   ];
 
+  const env = {
+    ...process.env,
+    MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1',
+  };
+  if (headless) {
+    env.MOZ_HEADLESS_WIDTH = '1280';
+    env.MOZ_HEADLESS_HEIGHT = '800';
+  } else if (process.env.WAYLAND_DISPLAY && !env.MOZ_ENABLE_WAYLAND) {
+    env.MOZ_ENABLE_WAYLAND = '1';
+  }
+
   const child = spawn(resolved.binary, args, {
-    env: {
-      ...process.env,
-      MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1',
-      MOZ_HEADLESS_WIDTH: '1280',
-      MOZ_HEADLESS_HEIGHT: '800',
-    },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
