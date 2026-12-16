@@ -33,6 +33,7 @@
     "test:e2e:gecko": "node scripts/verify-layer3-e2e-visual.mjs",
     "verify:perf:gecko": "node scripts/verify-perf-gecko.mjs",
     "verify:hwvideo:gecko": "node scripts/verify-hwvideo-wayland.mjs",
+    "verify:wpt:gecko": "node scripts/verify-wpt-subset.mjs",
     "verify:compliance": "node scripts/verify-layer5-compliance.mjs",
     "verify:gecko": "node scripts/verify-all-gecko.mjs"
   },

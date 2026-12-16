@@ -175,7 +175,7 @@ export async function runLayer1({ strict = process.argv.includes('--strict') } =
     return ratios;
   });
 
-  await runCheck('BreezeShortcuts.sys.mjs: Phase 1–3 shortcuts (21 commands), 0 conflicts, arrow keys, Ctrl+, & clean link stripping', () => {
+  await runCheck('BreezeShortcuts.sys.mjs: Phase 1–5 shortcuts (24 commands), 0 conflicts, arrow keys, Ctrl+, & clean link stripping', () => {
     assert.ok(BREEZE_SHORTCUTS.length >= 21);
     assert.deepEqual(detectShortcutConflicts({}), []);
 
@@ -512,6 +512,16 @@ export async function runLayer1({ strict = process.argv.includes('--strict') } =
       'overlay/browser/branding/breeze/default64.png',
       'overlay/browser/branding/breeze/default128.png',
       'overlay/browser/branding/breeze/content/icon.svg',
+      'overlay/browser/branding/breeze/branding.nsi',
+      'overlay/browser/branding/breeze/firefox.ico',
+      'overlay/browser/branding/breeze/firefox.icns',
+      'overlay/browser/branding/breeze/background.png',
+      'overlay/browser/branding/breeze/dsstore',
+      'scripts/generate-branding-assets.mjs',
+      'scripts/package-gecko-macos.mjs',
+      'scripts/package-gecko-windows.mjs',
+      'scripts/verify-hwvideo-wayland.mjs',
+      'scripts/verify-wpt-subset.mjs',
       'overlay/browser/components/breeze/moz.build',
       'overlay/browser/components/breeze/jar.mn',
       'overlay/browser/components/breeze/BreezePrefs.sys.mjs',

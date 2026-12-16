@@ -50,6 +50,15 @@ jobs:
           export PATH="/usr/sbin:/sbin:${PATH}"
           apparmor_parser -p packaging/ubuntu26/breeze-browser.apparmor >/dev/null
 
+      - name: Validate Linux, macOS & Windows packaging staging dry-runs
+        run: |
+          node scripts/package-gecko-linux.mjs --dry-run-stage
+          node scripts/package-gecko-macos.mjs --dry-run-stage
+          node scripts/package-gecko-windows.mjs --dry-run-stage
+
+      - name: Verify curated WPT subset manifests
+        run: npm run verify:wpt:gecko -- --list
+
   gecko-verify:
     name: Gecko Artifact Build & 6-Layer Verification
     needs: fast-audit
@@ -116,10 +125,13 @@ jobs:
       - name: Build Breeze Gecko (Artifact Mode)
         run: npm run gecko:build
 
-      - name: Run 6-layer Breeze Gecko verification suite
+      - name: Run 6-layer Breeze Gecko verification suite (strict)
         run: |
           export PATH="/usr/sbin:/sbin:${PATH}"
-          xvfb-run -a npm run verify:gecko
+          xvfb-run -a npm run verify:gecko -- --strict
+
+      - name: Run curated WPT conformance subset
+        run: xvfb-run -a npm run verify:wpt:gecko -- --strict
 
       - name: Upload verification screenshots and summary
         if: always()
@@ -129,4 +141,5 @@ jobs:
           path: |
             build/verify-gecko/*.png
             build/verify-gecko/summary.json
+            build/verify-gecko/wpt-summary.json
           if-no-files-found: warn

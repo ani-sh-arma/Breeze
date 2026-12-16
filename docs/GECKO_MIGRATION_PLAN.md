@@ -101,7 +101,7 @@ This document is the master technical blueprint for migrating **Breeze** from it
   - `release-linux.yml`: Full LTO+PGO x86_64 Linux build + `.deb` / `.tar.xz` / AppImage packaging.
   - `upstream-rebase-check.yml`: Weekly check applying `patches/` against the latest Firefox tag and opening an automated report on conflicts.
 - [x] Run head-to-head Ubuntu 26.04 benchmark: **Breeze (Gecko) vs. Stock Firefox vs. Breeze (Legacy Electron)** (`scripts/bench-gecko.mjs` -> `docs/BENCHMARKS.md`) across cold start, 1-tab RSS/PSS, 15-tab active/sleeping PSS, idle CPU, and hardware video capability.
-- [ ] Once Linux release is solid, add optional macOS/Windows matrices in GitHub Actions (carried into Phase 6).
+- [x] Once Linux release is solid, add optional macOS/Windows matrices in GitHub Actions (delivered in Phase 6).
 
 ### Phase 5 — UX Polish, Promo Suppression, Command Bar & Local Artifact Build Parity
 **Goal:** Eliminate remaining upstream onboarding clutter, add keyboard-first Space & tab ergonomics, and enable zero-friction local Artifact Builds.
@@ -115,10 +115,11 @@ This document is the master technical blueprint for migrating **Breeze** from it
 ### Phase 6 — Cross-Platform Matrices, Hardware Video Decode & Release Hardening
 **Goal:** Validate production LTO+PGO builds on Ubuntu 26.04 and expand CI/packaging beyond Linux.
 
-- [ ] Run GitHub Actions `release-linux.yml` LTO+PGO build, install `.deb` on Ubuntu 26.04 with AppArmor enforcing, and verify Wayland VA-API / Vulkan Video decode under a non-headless compositor.
-- [ ] Add macOS (`.dmg`) and Windows (`.exe` / installer) packaging scripts and GitHub Actions matrices.
-- [ ] Add interactive rule-list management in `about:preferences#breeze` for saved Curtain selectors, Dusk host overrides, and Space ordering.
-- [ ] Enable automated `./mach wpt` conformance subset execution inside `pr-verify.yml`.
+- [x] Add automated non-headless Wayland WebRender & VA-API/Vulkan Video verification harness (`npm run verify:hwvideo:gecko`) and confirm hardware WebRender + VA-API decode on Ubuntu 26.04 Wayland.
+- [ ] Run GitHub Actions `release-linux.yml` LTO+PGO build remotely and install the produced `.deb` on Ubuntu 26.04 with AppArmor enforcing.
+- [x] Add macOS (`.dmg`) and Windows (`.exe` / `.zip`) branding assets, packagers (`scripts/package-gecko-macos.mjs`, `scripts/package-gecko-windows.mjs`), and GitHub Actions release matrices.
+- [x] Add interactive rule-list management in `about:preferences#breeze` for saved Curtain selectors, Dusk host overrides, and Space ordering.
+- [x] Add automated `./mach wpt` conformance subset runner (`npm run verify:wpt:gecko`) and enforce strict verification inside `pr-verify.yml`.
 
 ---
 
