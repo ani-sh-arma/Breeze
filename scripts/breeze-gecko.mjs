@@ -149,6 +149,14 @@ function cmdStatus() {
     patches: patches.map((p) => path.basename(p)),
     mozconfigArtifact: fs.existsSync(path.join(ROOT, surfer.buildOptions.artifactMozconfig)),
     mozconfigRelease: fs.existsSync(path.join(ROOT, surfer.buildOptions.releaseMozconfig)),
+    mozconfigMacos: Boolean(
+      surfer.buildOptions.macosMozconfig &&
+        fs.existsSync(path.join(ROOT, surfer.buildOptions.macosMozconfig))
+    ),
+    mozconfigWindows: Boolean(
+      surfer.buildOptions.windowsMozconfig &&
+        fs.existsSync(path.join(ROOT, surfer.buildOptions.windowsMozconfig))
+    ),
   };
 
   console.log(JSON.stringify(status, null, 2));
@@ -202,7 +210,31 @@ function cmdFetch() {
   console.log(`[breeze-gecko] Upstream Firefox ${ver} ready in engine/`);
 }
 
-function cmdApply({ release = false } = {}) {
+function parseTargetArg() {
+  const arg = process.argv.find((a) => a.startsWith('--target='));
+  if (arg) return arg.slice('--target='.length).trim().toLowerCase();
+  const idx = process.argv.indexOf('--target');
+  if (idx !== -1 && process.argv[idx + 1]) return process.argv[idx + 1].trim().toLowerCase();
+  return 'linux';
+}
+
+function resolveMozconfigPath(surfer, { release = false, target = 'linux' } = {}) {
+  if (target === 'macos') {
+    return path.join(ROOT, surfer.buildOptions.macosMozconfig || 'configs/mozconfig.macos');
+  }
+  if (target === 'windows') {
+    return path.join(ROOT, surfer.buildOptions.windowsMozconfig || 'configs/mozconfig.windows');
+  }
+  if (target !== 'linux') {
+    throw new Error(`Unknown build target "${target}". Expected: linux | macos | windows`);
+  }
+  return path.join(
+    ROOT,
+    release ? surfer.buildOptions.releaseMozconfig : surfer.buildOptions.artifactMozconfig
+  );
+}
+
+function cmdApply({ release = false, target = 'linux' } = {}) {
   ensureEngineGitRepo();
   const surfer = loadSurfer();
 
@@ -219,10 +251,7 @@ function cmdApply({ release = false } = {}) {
     execFileSync('git', ['apply', patch], { cwd: ENGINE_DIR, stdio: 'inherit' });
   }
 
-  const mozSrc = path.join(
-    ROOT,
-    release ? surfer.buildOptions.releaseMozconfig : surfer.buildOptions.artifactMozconfig
-  );
+  const mozSrc = resolveMozconfigPath(surfer, { release, target });
   fs.copyFileSync(mozSrc, path.join(ENGINE_DIR, 'mozconfig'));
   console.log(`[breeze-gecko] Installed ${path.relative(ROOT, mozSrc)} -> engine/mozconfig`);
 }
@@ -248,13 +277,14 @@ switch (cmd) {
     cmdFetch();
     break;
   case 'apply':
-    cmdApply({ release: process.argv.includes('--release') });
+    cmdApply({ release: process.argv.includes('--release'), target: parseTargetArg() });
     break;
   case 'build': {
     const release = process.argv.includes('--release');
-    cmdApply({ release });
+    const target = parseTargetArg();
+    cmdApply({ release, target });
     const extraEnv = {};
-    if (!release && !process.env.MOZ_ARTIFACT_REVISION) {
+    if (!release && target === 'linux' && !process.env.MOZ_ARTIFACT_REVISION) {
       const rev = readUpstreamArtifactRevision();
       if (rev) {
         extraEnv.MOZ_ARTIFACT_REVISION = rev;

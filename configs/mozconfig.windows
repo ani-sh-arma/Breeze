@@ -7,9 +7,9 @@
 # ac_add_options --enable-artifact-builds
 #
 # Packaging note:
-#   Before running `./mach package` or NSIS installer targets on Windows, ensure
-#   Windows branding assets (firefox.ico, branding.nsi, VisualElementsManifest.xml)
-#   are populated under overlay/browser/branding/breeze/.
+#   Windows NSIS, icon, BMP banner & VisualElements assets (`branding.nsi`,
+#   `*.ico`, `wiz*.bmp`, `*VisualElements*`) are populated under
+#   `overlay/browser/branding/breeze/` (regenerable via `scripts/generate-branding-assets.mjs`).
 
 mk_add_options AUTOCLOBBER=1
 

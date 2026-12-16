@@ -171,6 +171,33 @@ export async function runLayer5() {
     return { apparmorAbi: '4.0', userns: true, apparmorParser: 'passed', desktopFileValidate: 'passed' };
   });
 
+  await runCheck('Cross-platform macOS & Windows branding/packaging dry-run conformance', () => {
+    const macRes = spawnSync(
+      'node',
+      [path.join(PROJECT_ROOT, 'scripts', 'package-gecko-macos.mjs'), '--dry-run-stage'],
+      { cwd: PROJECT_ROOT, encoding: 'utf8' }
+    );
+    assert.equal(macRes.status, 0, `macOS dry-run failed:\n${macRes.stdout}\n${macRes.stderr}`);
+    const macReport = JSON.parse(macRes.stdout);
+    assert.equal(macReport.ok, true);
+
+    const winRes = spawnSync(
+      'node',
+      [path.join(PROJECT_ROOT, 'scripts', 'package-gecko-windows.mjs'), '--dry-run-stage'],
+      { cwd: PROJECT_ROOT, encoding: 'utf8' }
+    );
+    assert.equal(winRes.status, 0, `Windows dry-run failed:\n${winRes.stdout}\n${winRes.stderr}`);
+    const winReport = JSON.parse(winRes.stdout);
+    assert.equal(winReport.ok, true);
+
+    return {
+      macosIcons: macReport.icons.length,
+      windowsIcons: winReport.icons.length,
+      windowsTiles: winReport.tiles.length,
+      windowsBmps: winReport.bmps.length,
+    };
+  });
+
   return {
     layer: 5,
     name: 'Web Standards, Security Isolation & Ubuntu 26.04 Packaging Conformance',

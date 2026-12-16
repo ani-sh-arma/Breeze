@@ -15,7 +15,9 @@
     "generateBranding": false,
     "brandingDir": "browser/branding/breeze",
     "artifactMozconfig": "configs/mozconfig.artifact",
-    "releaseMozconfig": "configs/mozconfig.release"
+    "releaseMozconfig": "configs/mozconfig.release",
+    "macosMozconfig": "configs/mozconfig.macos",
+    "windowsMozconfig": "configs/mozconfig.windows"
   },
   "brands": {
     "release": {

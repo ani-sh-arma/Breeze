@@ -7,9 +7,10 @@
 # ac_add_options --enable-artifact-builds
 #
 # Packaging note:
-#   Before running `./mach package` (.dmg) on macOS, ensure macOS bundle assets
-#   (firefox.icns, disk.icns, document.icns, Assets.car, dsstore, background.png)
-#   are populated under overlay/browser/branding/breeze/.
+#   macOS icon & DMG assets (`firefox.icns`, `disk.icns`, `document.icns`,
+#   `dsstore`, `background.png`) live in `overlay/browser/branding/breeze/`.
+#   Before running `./mach build` on macOS, compile `Assets.car` with
+#   `npm run pack:gecko:macos -- --prepare-assets` (`xcrun actool`).
 
 mk_add_options AUTOCLOBBER=1
 

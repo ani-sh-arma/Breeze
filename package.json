@@ -24,6 +24,8 @@
     "gecko:package": "node scripts/breeze-gecko.mjs package",
     "gecko:run": "node scripts/breeze-gecko.mjs run",
     "pack:gecko:linux": "node scripts/package-gecko-linux.mjs",
+    "pack:gecko:macos": "node scripts/package-gecko-macos.mjs",
+    "pack:gecko:windows": "node scripts/package-gecko-windows.mjs",
     "bench:gecko": "node scripts/bench-gecko-compare.mjs",
     "audit:static": "node scripts/audit-anti-zen.mjs",
     "verify:unit:gecko": "node scripts/verify-layer1-unit.mjs",

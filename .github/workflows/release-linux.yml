@@ -97,6 +97,14 @@ jobs:
           export PATH="/usr/sbin:/sbin:${PATH}"
           node scripts/package-gecko-linux.mjs --dist=engine/obj-breeze-release/dist/breeze
 
+      - name: Verify installed .deb, AppArmor profile & Gecko binary launch
+        run: |
+          export PATH="/usr/sbin:/sbin:${PATH}"
+          sudo dpkg -i build/release/breeze-browser_*_amd64.deb
+          apparmor_parser -p /etc/apparmor.d/breeze-browser >/dev/null
+          desktop-file-validate /usr/share/applications/breeze-browser.desktop
+          xvfb-run -a /opt/breeze-browser/breeze --version
+
       - name: Generate SHA256SUMS.txt
         working-directory: build/release
         run: |
@@ -134,12 +142,16 @@ jobs:
             --verify-tag || gh release upload "${GITHUB_REF_NAME}" "${artifacts[@]}" --clobber
 
   macos:
-    name: macOS arm64 (Cross-Platform Readiness)
-    if: ${{ inputs.include_cross_platform == true }}
+    name: macOS ${{ matrix.arch }} (Cross-Platform Release)
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.include_cross_platform == true }}
     runs-on: macos-latest
     timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
     env:
-      BREEZE_MACOS_ARCH: arm64
+      BREEZE_MACOS_ARCH: ${{ matrix.arch }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -169,35 +181,51 @@ jobs:
           path: build/firefox-*.source.tar.xz
           key: firefox-source-${{ steps.pin.outputs.version }}-${{ steps.pin.outputs.sha256 }}
 
-      - name: Fetch pinned Firefox & apply Breeze overlay + configs/mozconfig.macos
+      - name: Fetch pinned Firefox, apply Breeze overlay & compile macOS Assets.car
         run: |
           npm run gecko:fetch
-          node scripts/breeze-gecko.mjs apply
-          cp configs/mozconfig.macos engine/mozconfig
+          node scripts/breeze-gecko.mjs apply --target=macos
+          node scripts/package-gecko-macos.mjs --prepare-assets
 
       - name: Bootstrap macOS Gecko toolchain
         working-directory: engine
         run: ./mach --no-interactive bootstrap --application-choice="browser" --no-agentic-tools
 
-      - name: Build & package macOS release
-        # Note: Full .dmg packaging requires macOS .icns/Assets.car assets under overlay/browser/branding/breeze/.
+      - name: Build & package macOS release (${{ matrix.arch }})
         working-directory: engine
         run: |
           ./mach build
           ./mach package
 
+      - name: Stage macOS release artifacts & checksums
+        run: |
+          node scripts/package-gecko-macos.mjs --arch="${{ matrix.arch }}"
+          (cd build/release && shasum -a 256 breeze-browser_*_macos_${{ matrix.arch }}.* > "SHA256SUMS-macos-${{ matrix.arch }}.txt")
+
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: breeze-macos-arm64
+          name: breeze-macos-${{ matrix.arch }}
           path: |
-            engine/obj-breeze-macos-*/dist/*.dmg
-            engine/obj-breeze-macos-*/dist/*.tar.*
-          if-no-files-found: warn
+            build/release/breeze-browser_*_macos_${{ matrix.arch }}.*
+            build/release/SHA256SUMS-macos-*.txt
+          if-no-files-found: error
+
+      - name: Attach macOS artifacts to GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          artifacts=(build/release/breeze-browser_*_macos_${{ matrix.arch }}.* build/release/SHA256SUMS-macos-*.txt)
+          gh release create "${GITHUB_REF_NAME}" "${artifacts[@]}" \
+            --title "Breeze ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag || gh release upload "${GITHUB_REF_NAME}" "${artifacts[@]}" --clobber
 
   windows:
-    name: Windows x86_64 (Cross-Platform Readiness)
-    if: ${{ inputs.include_cross_platform == true }}
+    name: Windows x86_64 (Cross-Platform Release)
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.include_cross_platform == true }}
     runs-on: windows-latest
     timeout-minutes: 360
     steps:
@@ -235,8 +263,7 @@ jobs:
         shell: bash
         run: |
           npm run gecko:fetch
-          node scripts/breeze-gecko.mjs apply
-          cp configs/mozconfig.windows engine/mozconfig
+          node scripts/breeze-gecko.mjs apply --target=windows
 
       - name: Install MozillaBuild toolchain
         shell: powershell
@@ -246,17 +273,35 @@ jobs:
           }
 
       - name: Bootstrap, build & package Windows x86_64 release
-        # Note: Full Windows installer packaging requires .ico/.nsi assets under overlay/browser/branding/breeze/.
         shell: cmd
         run: |
           set MSYSTEM=MINGW64
-          C:\mozilla-build\msys2\usr\bin\bash.exe -lc "cd engine && ./mach --no-interactive bootstrap --application-choice=browser --no-agentic-tools && ./mach build && ./mach package"
+          C:\mozilla-build\msys2\usr\bin\bash.exe -lc "cd engine && ./mach --no-interactive bootstrap --application-choice=browser --no-agentic-tools && ./mach build && ./mach package && ./mach build installer"
+
+      - name: Stage Windows release artifacts & checksums
+        shell: bash
+        run: |
+          node scripts/package-gecko-windows.mjs --arch=x86_64
+          (cd build/release && sha256sum breeze-browser_*_windows_x86_64_* > SHA256SUMS-windows-x86_64.txt)
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: breeze-windows-x86_64
           path: |
-            engine/obj-breeze-windows/dist/*.zip
-            engine/obj-breeze-windows/dist/install/sea/*.exe
-          if-no-files-found: warn
+            build/release/breeze-browser_*_windows_x86_64_*
+            build/release/SHA256SUMS-windows-*.txt
+          if-no-files-found: error
+
+      - name: Attach Windows artifacts to GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          artifacts=(build/release/breeze-browser_*_windows_x86_64_* build/release/SHA256SUMS-windows-*.txt)
+          gh release create "${GITHUB_REF_NAME}" "${artifacts[@]}" \
+            --title "Breeze ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag || gh release upload "${GITHUB_REF_NAME}" "${artifacts[@]}" --clobber
