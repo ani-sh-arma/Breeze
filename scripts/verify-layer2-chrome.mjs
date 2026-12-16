@@ -679,7 +679,7 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
         doc.querySelector('.theme-card[data-theme-id="tokyo-night"]')?.click();
         const themeAfterClick = Services.prefs.getStringPref("breeze.theme.id", "");
 
-        // Test creating a Space with Slate (0) colour via Settings UI
+        // Test creating a Space with Slate (0) colour + Space Reordering via Settings UI
         doc.querySelector('.rail-item[data-category="spaces"]')?.click();
         await new Promise((r) => setTimeout(r, 60));
         const spaceInput = doc.getElementById("space-name-input");
@@ -689,9 +689,48 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
         doc.querySelector('#breeze-add-space-form button[type="submit"]').click();
         await new Promise((r) => setTimeout(r, 60));
         const slateSpace = spacesMod.loadSpaces().find((s) => s.name === "Slate Test");
+        const beforeOrder = spacesMod.loadSpaces().map((s) => s.id);
+        let movedUpId = null;
         if (slateSpace) {
-          spacesMod.deleteSpace(window, slateSpace.id);
+          doc.querySelector('#breeze-spaces-list .list-row[data-space-id="' + slateSpace.id + '"] button[data-action="move-space-up"]')?.click();
+          await new Promise((r) => setTimeout(r, 60));
+          const afterOrder = spacesMod.loadSpaces().map((s) => s.id);
+          movedUpId = afterOrder[beforeOrder.length - 2];
+          spacesMod.deleteSpace(slateSpace.id, window);
         }
+
+        // Test Dusk & Curtain rule management in Tools section (add, toggle, unsafe rejection, individual remove)
+        doc.querySelector('.rail-item[data-category="tools"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        doc.getElementById("dusk-host-input").value = "https://www.example.org/docs";
+        doc.getElementById("dusk-state-select").value = "true";
+        doc.querySelector('#breeze-add-dusk-site-form button[type="submit"]').click();
+        await new Promise((r) => setTimeout(r, 60));
+        const duskRowAdded = Boolean(doc.querySelector('#breeze-dusk-sites-list .list-row[data-dusk-host="example.org"]'));
+        doc.querySelector('#breeze-dusk-sites-list .list-row[data-dusk-host="example.org"] button[data-action="toggle-dusk-site"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        const duskToggledOff = JSON.parse(Services.prefs.getStringPref("breeze.dusk.sites", "{}"))["example.org"] === false;
+        doc.querySelector('#breeze-dusk-sites-list .list-row[data-dusk-host="example.org"] button[data-action="remove-dusk-site"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        const duskRemoved = doc.querySelector('#breeze-dusk-sites-list .list-row[data-dusk-host="example.org"]') === null;
+
+        // Unsafe selector rejected in Curtain form
+        doc.getElementById("curtain-host-input").value = "example.org";
+        doc.getElementById("curtain-selector-input").value = "div { background: url(https://evil.test) }";
+        doc.querySelector('#breeze-add-curtain-rule-form button[type="submit"]').click();
+        await new Promise((r) => setTimeout(r, 40));
+        const curtainErrVisible = !doc.getElementById("curtain-form-error").hidden;
+
+        // Valid selector added + individually removed via UI
+        doc.getElementById("curtain-host-input").value = "example.org";
+        doc.getElementById("curtain-selector-input").value = "#promo-bar";
+        doc.getElementById("curtain-label-input").value = "Promo Bar";
+        doc.querySelector('#breeze-add-curtain-rule-form button[type="submit"]').click();
+        await new Promise((r) => setTimeout(r, 60));
+        const curtainAdded = Boolean(doc.querySelector('#breeze-curtain-rules-list .rule-item[data-selector="#promo-bar"]'));
+        doc.querySelector('#breeze-curtain-rules-list .rule-item[data-selector="#promo-bar"] button[data-action="remove-curtain-rule"]')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        const curtainRemoved = doc.querySelector('#breeze-curtain-rules-list .rule-item[data-selector="#promo-bar"]') === null;
 
         // Test interactive Shortcut Rebind + Reset
         doc.querySelector('.rail-item[data-category="shortcuts"]')?.click();
@@ -724,6 +763,13 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
           inlineScripts,
           themeAfterClick,
           slateColour: slateSpace?.colour,
+          reorderedSpaceMatch: movedUpId === slateSpace?.id,
+          duskRowAdded,
+          duskToggledOff,
+          duskRemoved,
+          curtainErrVisible,
+          curtainAdded,
+          curtainRemoved,
           shortcutRows,
           reboundFold: overridesAfterRebind["view.fold"],
           resetFoldHasKey: Object.prototype.hasOwnProperty.call(overridesAfterReset, "view.fold"),
@@ -737,6 +783,13 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
       assert.equal(res.inlineScripts, 0);
       assert.equal(res.themeAfterClick, 'tokyo-night');
       assert.equal(res.slateColour, 0);
+      assert.equal(res.reorderedSpaceMatch, true);
+      assert.equal(res.duskRowAdded, true);
+      assert.equal(res.duskToggledOff, true);
+      assert.equal(res.duskRemoved, true);
+      assert.equal(res.curtainErrVisible, true);
+      assert.equal(res.curtainAdded, true);
+      assert.equal(res.curtainRemoved, true);
       assert.ok(res.shortcutRows >= 21, `Expected >= 21 shortcut rows, found ${res.shortcutRows}`);
       assert.equal(res.reboundFold, 'Ctrl+Shift+Y');
       assert.equal(res.resetFoldHasKey, false);

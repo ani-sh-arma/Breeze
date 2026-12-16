@@ -412,7 +412,7 @@ function buildSpacesSection() {
 
   const spaces = SpacesMod.loadSpaces();
   const listEl = el("div", { class: "item-list", id: "breeze-spaces-list" });
-  for (const sp of spaces) {
+  spaces.forEach((sp, idx) => {
     const row = el("div", { class: "list-row", "data-space-id": sp.id });
     const left = el("div", { class: "list-row-left" });
     const dot = el("span", { class: "space-dot-swatch" });
@@ -432,8 +432,54 @@ function buildSpacesSection() {
     );
     row.appendChild(left);
 
+    const actions = el("div", { class: "space-actions" });
+    const upBtn = el(
+      "button",
+      {
+        type: "button",
+        class: "btn-mini btn-icon-mini",
+        "data-action": "move-space-up",
+        "aria-label": `Move ${sp.name} up`,
+        disabled: idx === 0,
+      },
+      "↑"
+    );
+    upBtn.addEventListener(
+      "click",
+      () => {
+        if (SpacesMod.reorderSpace(sp.id, -1, getTopChromeWin())) {
+          flashSaved("Space order updated");
+          renderActiveSection();
+        }
+      },
+      { signal: sectionAc.signal }
+    );
+    actions.appendChild(upBtn);
+
+    const downBtn = el(
+      "button",
+      {
+        type: "button",
+        class: "btn-mini btn-icon-mini",
+        "data-action": "move-space-down",
+        "aria-label": `Move ${sp.name} down`,
+        disabled: idx === spaces.length - 1,
+      },
+      "↓"
+    );
+    downBtn.addEventListener(
+      "click",
+      () => {
+        if (SpacesMod.reorderSpace(sp.id, 1, getTopChromeWin())) {
+          flashSaved("Space order updated");
+          renderActiveSection();
+        }
+      },
+      { signal: sectionAc.signal }
+    );
+    actions.appendChild(downBtn);
+
     if (sp.id !== SpacesMod.DEFAULT_SPACE_ID) {
-      const actions = el("div", { class: "space-actions" });
       const renameBtn = el("button", { type: "button", class: "btn-mini" }, "Rename");
       renameBtn.addEventListener(
         "click",
@@ -488,10 +534,10 @@ function buildSpacesSection() {
         { signal: sectionAc.signal }
       );
       actions.appendChild(delBtn);
-      row.appendChild(actions);
     }
+    row.appendChild(actions);
     listEl.appendChild(row);
-  }
+  });
   listCard.appendChild(listEl);
 
   const form = el("form", { class: "inline-form", id: "breeze-add-space-form" });
@@ -784,28 +830,104 @@ function buildToolsSection() {
   );
 
   const duskEntries = Object.entries(dusk.sites);
-  const duskChips = el("div", { class: "chip-list" });
+  const duskList = el("div", { class: "item-list", id: "breeze-dusk-sites-list" });
   if (duskEntries.length === 0) {
-    duskChips.appendChild(el("span", { class: "empty-note" }, "No per-site Dusk overrides saved yet."));
+    duskList.appendChild(el("span", { class: "empty-note" }, "No per-site Dusk overrides saved yet."));
   } else {
     for (const [host, state] of duskEntries) {
-      const chip = el("span", { class: "chip" }, `${host} (${state ? "On" : "Off"})`);
-      const rm = el("button", { type: "button", class: "chip-remove", "aria-label": `Clear Dusk override for ${host}` }, "×");
+      const row = el("div", { class: "list-row", "data-dusk-host": host });
+      const left = el("div", { class: "list-row-left" });
+      left.appendChild(el("strong", {}, host));
+      left.appendChild(el("span", { class: "badge-muted" }, state ? "Always Darken" : "Never Darken"));
+      row.appendChild(left);
+
+      const actions = el("div", { class: "space-actions" });
+      const toggleBtn = el(
+        "button",
+        { type: "button", class: "btn-mini", "data-action": "toggle-dusk-site" },
+        state ? "Set Off" : "Set On"
+      );
+      toggleBtn.addEventListener(
+        "click",
+        () => {
+          const updated = DuskMod.setDuskSiteOverride(DuskMod.readDuskConfig().sites, host, !state);
+          DuskMod.saveDuskSites(updated.sites);
+          DuskMod.broadcastDuskToOpenTabs();
+          flashSaved(`${host} ${!state ? "darkened" : "excluded"}`);
+          renderActiveSection();
+        },
+        { signal: sectionAc.signal }
+      );
+      actions.appendChild(toggleBtn);
+
+      const rm = el(
+        "button",
+        { type: "button", class: "btn-mini", "data-action": "remove-dusk-site", "aria-label": `Clear Dusk override for ${host}` },
+        "Remove"
+      );
       rm.addEventListener(
         "click",
         () => {
           const updated = DuskMod.setDuskSiteOverride(DuskMod.readDuskConfig().sites, host, null);
           DuskMod.saveDuskSites(updated.sites);
-          flashSaved();
+          DuskMod.broadcastDuskToOpenTabs();
+          flashSaved(`Cleared ${host}`);
           renderActiveSection();
         },
         { signal: sectionAc.signal }
       );
-      chip.appendChild(rm);
-      duskChips.appendChild(chip);
+      actions.appendChild(rm);
+      row.appendChild(actions);
+      duskList.appendChild(row);
     }
   }
-  duskCard.appendChild(duskChips);
+  duskCard.appendChild(duskList);
+
+  const duskForm = el("form", { class: "inline-form", id: "breeze-add-dusk-site-form" });
+  const duskHostInput = el("input", {
+    type: "text",
+    class: "text-input",
+    id: "dusk-host-input",
+    placeholder: "e.g. docs.example.com",
+    "aria-label": "Dusk website host",
+  });
+  const duskStateSelect = el("select", {
+    class: "select-input",
+    id: "dusk-state-select",
+    "aria-label": "Dusk override state",
+  });
+  duskStateSelect.appendChild(el("option", { value: "true" }, "Always Darken (On)"));
+  duskStateSelect.appendChild(el("option", { value: "false" }, "Never Darken (Off)"));
+  duskForm.appendChild(duskHostInput);
+  duskForm.appendChild(duskStateSelect);
+  duskForm.appendChild(el("button", { type: "submit", class: "btn-primary" }, "Save Rule"));
+
+  const duskErrEl = el("div", { class: "form-error-note", id: "dusk-form-error", role: "alert" });
+  duskErrEl.hidden = true;
+
+  duskForm.addEventListener(
+    "submit",
+    (ev) => {
+      ev.preventDefault();
+      const normalizedHost = DuskMod.normalizeDuskHost(duskHostInput.value);
+      if (!normalizedHost) {
+        duskErrEl.textContent = "Enter a valid http/https hostname.";
+        duskErrEl.hidden = false;
+        return;
+      }
+      duskErrEl.hidden = true;
+      duskErrEl.textContent = "";
+      const desiredState = duskStateSelect.value !== "false";
+      const updated = DuskMod.setDuskSiteOverride(DuskMod.readDuskConfig().sites, normalizedHost, desiredState);
+      DuskMod.saveDuskSites(updated.sites);
+      DuskMod.broadcastDuskToOpenTabs();
+      flashSaved("Dusk rule saved");
+      renderActiveSection();
+    },
+    { signal: sectionAc.signal }
+  );
+  duskCard.appendChild(duskForm);
+  duskCard.appendChild(duskErrEl);
   wrap.appendChild(duskCard);
 
   // Element Curtain rules card
@@ -813,7 +935,7 @@ function buildToolsSection() {
   curtainCard.appendChild(el("h3", { class: "card-heading" }, "Element Curtain — Hidden Elements (Ctrl+Shift+H / U)"));
   const store = CurtainMod.loadCurtainStore();
   const hosts = Object.keys(store);
-  const listEl = el("div", { class: "item-list" });
+  const listEl = el("div", { class: "item-list", id: "breeze-curtain-rules-list" });
   if (hosts.length === 0) {
     listEl.appendChild(
       el("span", { class: "empty-note" }, "No hidden elements saved. Press Ctrl+Shift+H on any website to zap clutter.")
@@ -821,13 +943,18 @@ function buildToolsSection() {
   } else {
     for (const host of hosts) {
       const rules = store[host];
-      const row = el("div", { class: "list-row" });
+      const group = el("div", { class: "rule-group", "data-curtain-host": host });
+      const groupHead = el("div", { class: "rule-group-head" });
       const left = el("div", { class: "list-row-left" });
       left.appendChild(el("strong", {}, host));
       left.appendChild(el("span", { class: "badge-muted" }, `${rules.length} hidden`));
-      row.appendChild(left);
+      groupHead.appendChild(left);
 
-      const clearBtn = el("button", { type: "button", class: "btn-danger" }, "Restore All");
+      const clearBtn = el(
+        "button",
+        { type: "button", class: "btn-danger", "data-action": "clear-curtain-host" },
+        "Restore All"
+      );
       clearBtn.addEventListener(
         "click",
         () => {
@@ -837,11 +964,108 @@ function buildToolsSection() {
         },
         { signal: sectionAc.signal }
       );
-      row.appendChild(clearBtn);
-      listEl.appendChild(row);
+      groupHead.appendChild(clearBtn);
+      group.appendChild(groupHead);
+
+      const itemsWrap = el("div", { class: "rule-items" });
+      for (const rule of rules) {
+        const itemRow = el("div", { class: "rule-item", "data-selector": rule.selector });
+        const meta = el("div", { class: "rule-item-meta" });
+        meta.appendChild(el("span", { class: "setting-label" }, rule.label || "Element"));
+        meta.appendChild(el("code", { class: "rule-selector-code" }, rule.selector));
+
+        const rmBtn = el(
+          "button",
+          {
+            type: "button",
+            class: "btn-mini",
+            "data-action": "remove-curtain-rule",
+            "aria-label": `Remove ${rule.selector} on ${host}`,
+          },
+          "Remove"
+        );
+        rmBtn.addEventListener(
+          "click",
+          () => {
+            CurtainMod.unhideSelectorForHost(host, rule.selector, getTopChromeWin());
+            flashSaved(`Removed rule on ${host}`);
+            renderActiveSection();
+          },
+          { signal: sectionAc.signal }
+        );
+        itemRow.appendChild(meta);
+        itemRow.appendChild(rmBtn);
+        itemsWrap.appendChild(itemRow);
+      }
+      group.appendChild(itemsWrap);
+      listEl.appendChild(group);
     }
   }
   curtainCard.appendChild(listEl);
+
+  const curtainForm = el("form", { class: "inline-form", id: "breeze-add-curtain-rule-form" });
+  const curtainHostInput = el("input", {
+    type: "text",
+    class: "text-input",
+    id: "curtain-host-input",
+    placeholder: "Site (e.g. example.com)",
+    "aria-label": "Curtain website host",
+  });
+  const curtainSelectorInput = el("input", {
+    type: "text",
+    class: "text-input",
+    id: "curtain-selector-input",
+    placeholder: "CSS selector (e.g. #cookie-banner)",
+    maxlength: "256",
+    "aria-label": "Curtain CSS selector",
+  });
+  const curtainLabelInput = el("input", {
+    type: "text",
+    class: "text-input",
+    id: "curtain-label-input",
+    placeholder: "Label (optional)",
+    maxlength: "48",
+    "aria-label": "Curtain rule label",
+  });
+  curtainForm.appendChild(curtainHostInput);
+  curtainForm.appendChild(curtainSelectorInput);
+  curtainForm.appendChild(curtainLabelInput);
+  curtainForm.appendChild(el("button", { type: "submit", class: "btn-primary" }, "Hide Selector"));
+
+  const curtainErrEl = el("div", { class: "form-error-note", id: "curtain-form-error", role: "alert" });
+  curtainErrEl.hidden = true;
+
+  curtainForm.addEventListener(
+    "submit",
+    (ev) => {
+      ev.preventDefault();
+      const res = CurtainMod.addVeilRule(CurtainMod.loadCurtainStore(), curtainHostInput.value, {
+        selector: curtainSelectorInput.value,
+        label: curtainLabelInput.value,
+      });
+      if (!res.added) {
+        const messages = {
+          "invalid-host": "Enter a valid http/https hostname (e.g. example.com).",
+          "unsafe-selector": "Unsafe or invalid CSS selector rejected (no @rules, url(), braces, or root selectors).",
+          duplicate: "That selector is already hidden on this site.",
+          "host-limit": "Maximum rules per site reached.",
+          "store-limit": "Maximum stored sites reached.",
+        };
+        curtainErrEl.textContent = messages[res.reason] || "Unable to add Curtain rule.";
+        curtainErrEl.hidden = false;
+        return;
+      }
+      curtainErrEl.hidden = true;
+      curtainErrEl.textContent = "";
+      const saved = CurtainMod.saveCurtainStore(res.store);
+      CurtainMod.broadcastCurtainCssForHost(res.host, saved);
+      flashSaved("Curtain rule saved");
+      renderActiveSection();
+    },
+    { signal: sectionAc.signal }
+  );
+  curtainCard.appendChild(curtainForm);
+  curtainCard.appendChild(curtainErrEl);
   wrap.appendChild(curtainCard);
   return wrap;
 }

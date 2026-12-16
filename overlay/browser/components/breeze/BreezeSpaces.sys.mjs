@@ -1064,6 +1064,16 @@ export function deleteSpace(spaceId, win = null) {
   return true;
 }
 
+export function reorderSpace(spaceId, delta, win = null) {
+  const res = moveSpaceRecord(loadSpaces(), spaceId, delta);
+  if (!res.moved) return false;
+  saveSpaces(res.list);
+  if (win && windowStates.has(win)) {
+    renderSpaceChrome(win);
+  }
+  return true;
+}
+
 export function getActiveSpace(win) {
   const state = windowStates.get(win);
   const spaces = loadSpaces();
