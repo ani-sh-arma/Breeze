@@ -121,6 +121,15 @@ This document is the master technical blueprint for migrating **Breeze** from it
 - [x] Add interactive rule-list management in `about:preferences#breeze` for saved Curtain selectors, Dusk host overrides, and Space ordering.
 - [x] Add automated `./mach wpt` conformance subset runner (`npm run verify:wpt:gecko`) and enforce strict verification inside `pr-verify.yml` (`7/7` manifest paths verified via `--list`; local `./mach wpt --strict` execution on Python 3.14 awaits host `g++` + `python3-dev` for `wptrunner`'s `ujson` wheel and runs in GitHub CI).
 
+### Phase 7 — Zen-Grade Daily-Driver Polish
+**Goal:** Deliver daily-driver ergonomics (compact mode, essentials, unified site controls, native `about:breeze`, cross-platform `Accel` shortcuts, and first-run onboarding) with **zero new upstream patches** and strict Anti-Zen compliance.
+
+- [x] **True Zen Compact Mode & Floating URL Bar (`BreezeLayout.sys.mjs`, `breeze-chrome.css`):** Auto-hiding `#navigator-toolbox` (`breeze.ui.compactToolbar`, compositor-only `opacity`/`transform <= 110ms`, zero blur), floating `Alt+E` address bar reusing native `#urlbar`, sidebar width presets (`S`/`M`/`L` via `breeze.ui.sidebarWidth`, zero `width` transition), and `Accel+B` compact icon rail (`breeze.ui.foldToRail`).
+- [x] **Zen Essentials Grid & Direct Space Ergonomics (`BreezeSpaces.sys.mjs`, `breeze-chrome.css`):** Compact `38x38` icon tile grid over native `#pinned-tabs-container[orient="vertical"]` (`breeze.ui.essentialsGrid`), `Alt+1..9` direct Space switching (`switchSpaceByIndex`), drag-tab-to-Space dock support (`moveTabToSpace` + `.breeze-space-drop-target`), and optional `breeze.tabs.pinsGoHome`.
+- [x] **Unified Breeze Site Card & Action Toasts (`BreezeSiteCard.sys.mjs`, `BreezeToast.sys.mjs`, `BreezeShield.sys.mjs`):** Solid-surface `#breeze-site-card` popover unifying Shield status/pause, Dusk toggle, Curtain hide/unveil count, Keep Awake toggle, and site permissions summary, backed by lightweight non-animated toast confirmations (`breeze.ui.showToasts`).
+- [x] **Native `about:breeze` Entry Point & Cross-Platform `Accel` Shortcuts (`BreezeAbout.sys.mjs`, `BreezeShortcuts.sys.mjs`):** Dynamic JS `nsIAboutModule` registration for `about:breeze` and `about:breeze-welcome` (`ALLOW_SCRIPT | IS_SECURE_CHROME_UI`, never `URI_SAFE_FOR_UNTRUSTED_CONTENT`), App Menu `"Breeze Settings"` entry, and `Accel`/`CmdOrCtrl` mapping (`Cmd` on macOS, `Ctrl` on Linux/Windows) plus Phase 7 shortcut bindings. Switched `breeze-preferences.xhtml` and `breeze-welcome.xhtml` assets to absolute `chrome://breeze/content/` URIs so opaque `about:` loads resolve cleanly.
+- [x] **Minimal First-Run Onboarding & Browser Import (`BreezeOnboarding.sys.mjs`, `breeze-welcome.{xhtml,css,js}`):** Strict-CSP, automation-safe single-screen welcome page (Theme + Look + Layout picker, native `moz-src:///browser/components/migration/MigrationUtils.sys.mjs` importer, optional uBlock Origin AMO link), plus Settings UI controls and native `xpcshell` + `browser-chrome` tests verified via `npm run verify:gecko -- --strict`.
+
 ---
 
 ## 4. Six-Layer Autonomous Agent Testing & Verification Architecture

@@ -28,7 +28,7 @@ Every rule below prevents idle CPU, GPU/battery, and memory regressions common i
 |---|---|
 | [`surfer.json`](surfer.json) | Upstream `mozilla-firefox/firefox` `162.0` pin, SHA-256 verification, and mozconfig mapping |
 | [`patches/`](patches/README.md) | Minimal 3-patch queue (`0001-wire-breeze-component.patch`, `0002-load-breeze-prefs.patch`, `0003-init-breeze-chrome.patch`) |
-| [`overlay/browser/components/breeze/`](overlay/browser/components/breeze/) | 14 `.sys.mjs` ES modules (`BreezeInit`, `BreezePrefs`, `BreezeThemes`, `BreezeLayout`, `BreezeShortcuts`, `BreezeSpaces`, `BreezeTabSleep`, `BreezeShield`, `BreezeCurtainParent`/`Child`, `BreezeDuskParent`/`Child`, `BreezeCommandBar`, `BreezeHostUtils`), chrome/content CSS, `breeze-preferences.xhtml`, `jar.mn`, `moz.build`, and tests |
+| [`overlay/browser/components/breeze/`](overlay/browser/components/breeze/) | 18 `.sys.mjs` ES modules (`BreezeAbout`, `BreezeCommandBar`, `BreezeCurtainParent`/`Child`, `BreezeDuskParent`/`Child`, `BreezeHostUtils`, `BreezeInit`, `BreezeLayout`, `BreezeOnboarding`, `BreezePrefs`, `BreezeShield`, `BreezeShortcuts`, `BreezeSiteCard`, `BreezeSpaces`, `BreezeTabSleep`, `BreezeThemes`, `BreezeToast`), chrome/content CSS, `breeze-preferences.xhtml`, `breeze-welcome.xhtml`, `jar.mn`, `moz.build`, and tests |
 | [`overlay/browser/app/profile/breeze-prefs.js`](overlay/browser/app/profile/breeze-prefs.js) | 107 curated efficiency, privacy, bloat-stripping, and UX default prefs |
 | [`overlay/browser/branding/breeze/`](overlay/browser/branding/breeze/) | Breeze branding assets (generated from `assets/breeze-icon.svg`), Fluent/DTD strings, and Windows/macOS installer branding |
 | [`packaging/ubuntu26/`](packaging/ubuntu26/README.md) | Native Ubuntu 26.04 AppArmor (`abi/4.0`, `userns`) profile and Freedesktop `.desktop` entry |
@@ -47,7 +47,7 @@ Every rule below prevents idle CPU, GPU/battery, and memory regressions common i
 - **Element Curtain:** Interactive element picker (`Ctrl+Shift+H`), Unveil panel (`Ctrl+Shift+U`), strict parent-side CSS selector sanitization (`BreezeCurtainParent`/`Child.sys.mjs`), and a Settings rule manager.
 - **Dusk Smart Darkener:** Per-site darkening (`Ctrl+Shift+D`, `BreezeDuskParent`/`Child.sys.mjs`) that prefers native dark mode before lightweight CSS fallback, with a Settings host override manager.
 - **Command Bar & MRU `Ctrl+Tab`:** Solid-surface `Ctrl+K` Command Bar (`BreezeCommandBar.sys.mjs`) to jump across open/sleeping tabs, Spaces, and Breeze actions, paired with MRU tab cycling (`browser.ctrlTab.sortByRecentlyUsed = true`) and suppressed upstream onboarding/promo clutter.
-- **Native Breeze Settings:** `Ctrl+,` (or the Space Dock gear icon) opens [`chrome://breeze/content/breeze-preferences.xhtml`](overlay/browser/components/breeze/content/breeze-preferences.xhtml) for Themes, Layout, Spaces & ordering, Tab Sleep, Privacy Shield, Curtain rules, Dusk overrides, and Shortcuts.
+- **Native Breeze Settings (`about:breeze`) & Onboarding (`about:breeze-welcome`):** `Ctrl+,` / `Cmd+,` (or the Space Dock gear icon / App Menu `"Breeze Settings"`) opens `about:breeze` for Themes, Layout, Compact Mode, Sidebar Width (`S`/`M`/`L`), Essentials Grid, Spaces & ordering, Tab Sleep, Privacy Shield, Curtain rules, Dusk overrides, and cross-platform `Accel` Shortcuts. First-run desktop profiles see a minimal single-screen welcome page with native `MigrationUtils` browser import and an optional uBlock Origin link.
 
 ---
 
