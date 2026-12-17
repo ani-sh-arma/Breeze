@@ -5,3 +5,6 @@ browser.jar:
   content/breeze/breeze-preferences.xhtml (content/breeze-preferences.xhtml)
   content/breeze/breeze-preferences.css (content/breeze-preferences.css)
   content/breeze/breeze-preferences.js (content/breeze-preferences.js)
+  content/breeze/breeze-welcome.xhtml (content/breeze-welcome.xhtml)
+  content/breeze/breeze-welcome.css (content/breeze-welcome.css)
+  content/breeze/breeze-welcome.js (content/breeze-welcome.js)

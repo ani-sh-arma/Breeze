@@ -9,3 +9,8 @@ breeze-appdir = "browser"
 ["test_breeze_phase3_shield_curtain_dusk.js"]
 ["test_breeze_phase5_commandbar.js"]
 ["test_breeze_init_lifecycle.js"]
+["test_breeze_phase7_about_shortcuts.js"]
+["test_breeze_phase7_layout.js"]
+["test_breeze_phase7_onboarding.js"]
+["test_breeze_phase7_spaces.js"]
+["test_breeze_phase7_toast_sitecard.js"]

@@ -19,6 +19,10 @@ import {
   toggleSidebarVsTopStrip,
   toggleFloatingSidebar,
   toggleSidebarPosition,
+  toggleCompactToolbar,
+  cycleSidebarWidthPreset,
+  toggleFloatingUrlBar,
+  closeFloatingUrlBar,
   splitCurrentTab,
   separateSplitView,
   toggleReaderMode,
@@ -39,12 +43,21 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     attachSpacesController: `${MODULE_BASE}BreezeSpaces.sys.mjs`,
     detachSpacesController: `${MODULE_BASE}BreezeSpaces.sys.mjs`,
     cycleSpace: `${MODULE_BASE}BreezeSpaces.sys.mjs`,
+    switchSpaceByIndex: `${MODULE_BASE}BreezeSpaces.sys.mjs`,
     attachTabSleepController: `${MODULE_BASE}BreezeTabSleep.sys.mjs`,
     detachTabSleepController: `${MODULE_BASE}BreezeTabSleep.sys.mjs`,
     toggleKeepAwakeForTab: `${MODULE_BASE}BreezeTabSleep.sys.mjs`,
     attachShieldController: `${MODULE_BASE}BreezeShield.sys.mjs`,
     detachShieldController: `${MODULE_BASE}BreezeShield.sys.mjs`,
     toggleShieldForTab: `${MODULE_BASE}BreezeShield.sys.mjs`,
+    closeSiteCard: `${MODULE_BASE}BreezeSiteCard.sys.mjs`,
+    showToast: `${MODULE_BASE}BreezeToast.sys.mjs`,
+    clearToasts: `${MODULE_BASE}BreezeToast.sys.mjs`,
+    registerAboutPages: `${MODULE_BASE}BreezeAbout.sys.mjs`,
+    isAboutPageRegistered: `${MODULE_BASE}BreezeAbout.sys.mjs`,
+    attachAppMenuEntry: `${MODULE_BASE}BreezeAbout.sys.mjs`,
+    detachAppMenuEntry: `${MODULE_BASE}BreezeAbout.sys.mjs`,
+    maybeOpenOnboarding: `${MODULE_BASE}BreezeOnboarding.sys.mjs`,
     registerCurtainActor: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
     startElementPicker: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
     toggleUnveilPanel: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
@@ -76,7 +89,16 @@ function ensureContentStylesheetRegistered() {
   }
 }
 
-function copyTextToClipboard(win, text) {
+function notifyToast(win, message, tone = "info") {
+  if (!win || !message || typeof lazy.showToast !== "function") return;
+  try {
+    lazy.showToast(win, message, { tone });
+  } catch {
+    // ignore if toast module unavailable in minimal unit harness
+  }
+}
+
+function copyTextToClipboard(win, text, label = "Link copied") {
   if (!text || typeof Cc === "undefined" || typeof Ci === "undefined") return;
   try {
     const cb = Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper);
@@ -84,6 +106,8 @@ function copyTextToClipboard(win, text) {
     const anchor = win?.gURLBar?.textbox || win?.gURLBar;
     if (anchor && typeof win?.ConfirmationHint?.show === "function") {
       win.ConfirmationHint.show(anchor, "confirmation-hint-copy-url");
+    } else {
+      notifyToast(win, label, "success");
     }
   } catch (err) {
     BreezeLogger.error("copyTextToClipboard failed:", err);
@@ -92,12 +116,20 @@ function copyTextToClipboard(win, text) {
 
 export function openBreezePreferences(win) {
   if (!win) return;
+  let targetUri = BREEZE_PREFERENCES_URI;
+  try {
+    if (typeof lazy.isAboutPageRegistered === "function" && lazy.isAboutPageRegistered("breeze")) {
+      targetUri = "about:breeze";
+    }
+  } catch {
+    // fallback to chrome://breeze/content/breeze-preferences.xhtml
+  }
   if (typeof win.switchToTabHavingURI === "function") {
-    win.switchToTabHavingURI(BREEZE_PREFERENCES_URI, true);
+    win.switchToTabHavingURI(targetUri, true);
     return;
   }
   if (win.gBrowser && typeof win.gBrowser.addTrustedTab === "function") {
-    const tab = win.gBrowser.addTrustedTab(BREEZE_PREFERENCES_URI);
+    const tab = win.gBrowser.addTrustedTab(targetUri);
     win.gBrowser.selectedTab = tab;
   }
 }
@@ -120,6 +152,15 @@ function buildCommandHandlers() {
     "view.sidebar": (win) => toggleSidebarVsTopStrip(win),
     "view.floatingSidebar": () => toggleFloatingSidebar(),
     "view.sidebarSide": (win) => toggleSidebarPosition(win),
+    "view.floatingUrlBar": (win) => toggleFloatingUrlBar(win),
+    "view.compactToolbar": (win) => {
+      const enabled = toggleCompactToolbar(win);
+      notifyToast(win, enabled ? "Compact toolbar enabled" : "Compact toolbar disabled", "info");
+    },
+    "view.sidebarWidth": (win) => {
+      const next = cycleSidebarWidthPreset(win);
+      notifyToast(win, `Sidebar width: ${String(next).toUpperCase()}`, "info");
+    },
     "tabs.split": (win) => splitCurrentTab(win),
     "tabs.separateSplit": (win) => separateSplitView(win),
     "view.reader": (win) => toggleReaderMode(win),
@@ -137,20 +178,45 @@ function buildCommandHandlers() {
     "tabs.pin": (win) => {
       const tab = win?.gBrowser?.selectedTab;
       if (!tab) return;
-      if (tab.pinned) win.gBrowser.unpinTab(tab);
-      else win.gBrowser.pinTab(tab);
+      if (tab.pinned) {
+        win.gBrowser.unpinTab(tab);
+        notifyToast(win, "Tab unpinned", "info");
+      } else {
+        win.gBrowser.pinTab(tab);
+        notifyToast(win, "Tab pinned to Essentials", "info");
+      }
     },
     "tabs.mute": (win) => {
       const tab = win?.gBrowser?.selectedTab;
       if (tab && typeof tab.toggleMuteAudio === "function") {
+        const wasMuted = Boolean(tab.muted);
         tab.toggleMuteAudio();
+        notifyToast(win, wasMuted ? "Tab unmuted" : "Tab muted", "info");
       }
     },
-    "tabs.keepAwake": (win) => lazy.toggleKeepAwakeForTab(win),
+    "tabs.keepAwake": (win) => {
+      const res = lazy.toggleKeepAwakeForTab(win);
+      if (res?.host) {
+        notifyToast(
+          win,
+          res.keptAwake ? `Keeping ${res.host} awake` : `${res.host} can sleep normally`,
+          res.keptAwake ? "success" : "info"
+        );
+      }
+    },
     "spaces.next": (win) => lazy.cycleSpace(win, 1),
     "spaces.previous": (win) => lazy.cycleSpace(win, -1),
     "spaces.nextAlt": (win) => lazy.cycleSpace(win, 1),
     "spaces.previousAlt": (win) => lazy.cycleSpace(win, -1),
+    "spaces.jump1": (win) => lazy.switchSpaceByIndex(win, 1),
+    "spaces.jump2": (win) => lazy.switchSpaceByIndex(win, 2),
+    "spaces.jump3": (win) => lazy.switchSpaceByIndex(win, 3),
+    "spaces.jump4": (win) => lazy.switchSpaceByIndex(win, 4),
+    "spaces.jump5": (win) => lazy.switchSpaceByIndex(win, 5),
+    "spaces.jump6": (win) => lazy.switchSpaceByIndex(win, 6),
+    "spaces.jump7": (win) => lazy.switchSpaceByIndex(win, 7),
+    "spaces.jump8": (win) => lazy.switchSpaceByIndex(win, 8),
+    "spaces.jump9": (win) => lazy.switchSpaceByIndex(win, 9),
     "view.dusk": (win) => {
       Promise.resolve(lazy.toggleDuskForTab(win)).catch((err) =>
         BreezeLogger.error("toggleDuskForTab failed:", err)
@@ -195,7 +261,11 @@ export function initBreezeWindow(win) {
         delayedStartupObserver = null;
       }
       safeCall("closeCommandBar", () => lazy.closeCommandBar(win));
+      safeCall("closeSiteCard", () => lazy.closeSiteCard(win));
+      safeCall("closeFloatingUrlBar", () => closeFloatingUrlBar(win));
+      safeCall("clearToasts", () => lazy.clearToasts(win));
       safeCall("closeUnveilPanel", () => lazy.closeUnveilPanel(win));
+      safeCall("detachAppMenuEntry", () => lazy.detachAppMenuEntry(win));
       safeCall("detachShortcutsController", () => detachShortcutsController(win));
       safeCall("detachShieldController", () => lazy.detachShieldController(win));
       safeCall("detachTabSleepController", () => lazy.detachTabSleepController(win));
@@ -209,6 +279,7 @@ export function initBreezeWindow(win) {
 
   // Immediate first-paint safe setup
   ensureContentStylesheetRegistered();
+  safeCall("registerAboutPages", () => lazy.registerAboutPages?.());
   safeCall("attachThemeController", () => attachThemeController(win));
   safeCall("attachLayoutController", () => attachLayoutController(win));
 
@@ -221,9 +292,11 @@ export function initBreezeWindow(win) {
     safeCall("attachSpacesController", () => lazy.attachSpacesController(win));
     safeCall("attachTabSleepController", () => lazy.attachTabSleepController(win));
     safeCall("attachShieldController", () => lazy.attachShieldController(win));
+    safeCall("attachAppMenuEntry", () => lazy.attachAppMenuEntry(win, openBreezePreferences));
     safeCall("attachShortcutsController", () =>
       attachShortcutsController(win, buildCommandHandlers())
     );
+    safeCall("maybeOpenOnboarding", () => lazy.maybeOpenOnboarding(win));
   };
 
   const scheduleDeferredAttach = () => {

@@ -33,6 +33,7 @@ const ShieldMod = importBreezeModule("BreezeShield.sys.mjs");
 const CurtainMod = importBreezeModule("BreezeCurtainParent.sys.mjs");
 const DuskMod = importBreezeModule("BreezeDuskParent.sys.mjs");
 const ShortcutsMod = importBreezeModule("BreezeShortcuts.sys.mjs");
+const OnboardingMod = importBreezeModule("BreezeOnboarding.sys.mjs");
 
 const CATEGORIES = [
   {
@@ -368,6 +369,71 @@ function buildAppearanceSection() {
 
   layoutCard.appendChild(
     buildToggleRow(
+      "Compact Auto-Hide Toolbar",
+      "Auto-hide the top toolbar in vertical layout (compositor-only, zero blur). Press Alt+E for floating URL bar.",
+      Services.prefs.getBoolPref("breeze.ui.compactToolbar", false),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.ui.compactToolbar", checked);
+        LayoutMod.syncLayoutAttributes(getTopChromeWin());
+      },
+      "pref-compact-toolbar"
+    )
+  );
+
+  layoutCard.appendChild(
+    buildSegmentedRow(
+      "Sidebar Width",
+      "Fixed width preset for the expanded vertical sidebar.",
+      [
+        { value: "s", label: "S (190px)" },
+        { value: "m", label: "M (240px)" },
+        { value: "l", label: "L (300px)" },
+      ],
+      LayoutMod.normalizeSidebarWidthPreset(Services.prefs.getStringPref("breeze.ui.sidebarWidth", "m")),
+      (val) => {
+        LayoutMod.setSidebarWidthPreset(val, getTopChromeWin());
+      }
+    )
+  );
+
+  layoutCard.appendChild(
+    buildToggleRow(
+      "Fold Sidebar to Icon Rail",
+      "Collapse the expanded sidebar into a slim icon rail instead of hiding it completely.",
+      Services.prefs.getBoolPref("breeze.ui.foldToRail", true),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.ui.foldToRail", checked);
+      },
+      "pref-fold-to-rail"
+    )
+  );
+
+  layoutCard.appendChild(
+    buildToggleRow(
+      "Essentials Icon Grid",
+      "Display pinned vertical tabs as a compact icon tile grid across all Spaces.",
+      Services.prefs.getBoolPref("breeze.ui.essentialsGrid", true),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.ui.essentialsGrid", checked);
+      },
+      "pref-essentials-grid"
+    )
+  );
+
+  layoutCard.appendChild(
+    buildToggleRow(
+      "Action Toast Confirmations",
+      "Show brief non-animated notifications for Shield, Dusk, Keep Awake, and tab actions.",
+      Services.prefs.getBoolPref("breeze.ui.showToasts", true),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.ui.showToasts", checked);
+      },
+      "pref-show-toasts"
+    )
+  );
+
+  layoutCard.appendChild(
+    buildToggleRow(
       "Reduce Animations",
       "Disable all chrome transitions immediately for crisp zero-latency interaction.",
       Services.prefs.getBoolPref("breeze.ui.reduceAnimations", false),
@@ -378,6 +444,28 @@ function buildAppearanceSection() {
       "pref-reduce-animations"
     )
   );
+
+  const welcomeRow = el("div", { class: "setting-row" });
+  const welcomeCopy = el("div", { class: "setting-copy" });
+  welcomeCopy.appendChild(el("span", { class: "setting-label" }, "First-Run Setup"));
+  welcomeCopy.appendChild(
+    el("span", { class: "setting-desc" }, "Re-open the welcome screen to pick a preset or import browser data.")
+  );
+  const welcomeBtn = el(
+    "button",
+    { type: "button", class: "btn-subtle", id: "pref-reopen-welcome-btn" },
+    "Open Welcome Screen"
+  );
+  welcomeBtn.addEventListener(
+    "click",
+    () => {
+      OnboardingMod.openOnboarding(getTopChromeWin());
+    },
+    { signal: sectionAc.signal }
+  );
+  welcomeRow.appendChild(welcomeCopy);
+  welcomeRow.appendChild(welcomeBtn);
+  layoutCard.appendChild(welcomeRow);
 
   wrap.appendChild(layoutCard);
   return wrap;

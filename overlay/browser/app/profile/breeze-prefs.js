@@ -162,4 +162,15 @@ pref("breeze.dusk.enabled", false);
 pref("breeze.dusk.mode", "colours"); // colours | filter
 pref("breeze.dusk.sites", "{}");
 
+// Phase 7: Zen-Grade Daily-Driver Polish (Compact Mode, Essentials, Toasts, Onboarding)
+pref("breeze.ui.compactToolbar", false); // Auto-hiding top #navigator-toolbox (compositor-only, zero blur)
+pref("breeze.ui.sidebarWidth", "m"); // s (190px) | m (240px) | l (300px)
+pref("breeze.ui.foldToRail", true); // Accel+B collapses expanded sidebar to compact icon rail
+pref("breeze.ui.sidebarRail", false); // Mirror state for compact icon rail when SidebarController is absent
+pref("breeze.ui.essentialsGrid", true); // Compact icon tile grid for native vertical pinned tabs
+pref("breeze.tabs.pinsGoHome", false); // Return pinned tab to its saved home URL on demand
+pref("breeze.ui.showToasts", true); // Lightweight non-animated action toast confirmations
+pref("breeze.onboarding.completed", false); // Shown once on first run for real desktop profiles
+pref("breeze.onboarding.suppressAutoOpen", false); // Explicit opt-out for automated/headless profiles
+
 pref("breeze.log.level", "Warn");

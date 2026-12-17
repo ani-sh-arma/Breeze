@@ -789,6 +789,261 @@
 }
 
 /* ============================================================================
+ * 4C. PHASE 7: COMPACT MODE, FLOATING URL BAR, ESSENTIALS GRID & SITE CARD
+ * ============================================================================ */
+
+/* Sidebar width presets (S: 190px, M: 240px, L: 300px — zero width transition) */
+:root[breeze-theme][breeze-sidebar-width="s"] {
+  --breeze-sidebar-width: 190px;
+}
+
+:root[breeze-theme][breeze-sidebar-width="m"] {
+  --breeze-sidebar-width: 240px;
+}
+
+:root[breeze-theme][breeze-sidebar-width="l"] {
+  --breeze-sidebar-width: 300px;
+}
+
+:root[breeze-theme] #sidebar-container:not([hidden]):has(sidebar-main[expanded]) {
+  width: var(--breeze-sidebar-width, 240px);
+  min-width: var(--breeze-sidebar-width, 240px);
+}
+
+/* Compact auto-hiding top toolbar (compositor-only opacity + transform <= 110ms) */
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox {
+  position: fixed;
+  top: 0;
+  inset-inline: 0;
+  z-index: 9000;
+  opacity: 0;
+  transform: translateY(calc(-100% + 4px));
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox:hover,
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox:focus-within,
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox:has(#urlbar[open]),
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox:has(#urlbar[focused="true"]) {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"][breeze-floating-urlbar="true"] #navigator-toolbox {
+  opacity: 1;
+  transform: none;
+}
+
+/* Floating Alt+E URL bar (native #urlbar + solid matte backdrop, zero blur) */
+:root[breeze-theme]:not([breeze-floating-urlbar="true"]) #breeze-floating-urlbar-backdrop {
+  display: none;
+}
+
+#breeze-floating-urlbar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 8999;
+  background-color: rgba(0, 0, 0, 0.35);
+  transition: none;
+  animation: none;
+}
+
+:root[breeze-theme][breeze-floating-urlbar="true"] #urlbar {
+  position: fixed !important;
+  top: 72px !important;
+  inset-inline: 0 !important;
+  margin-inline: auto !important;
+  width: min(640px, calc(100vw - 48px)) !important;
+  max-width: 640px !important;
+  z-index: 9500 !important;
+  box-shadow: var(--breeze-float-shadow, 0 12px 32px rgba(0, 0, 0, 0.34)) !important;
+}
+
+/* Zen Essentials Grid for native vertical pinned tabs */
+:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"] {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  padding: 6px 8px 8px !important;
+  margin-bottom: 4px !important;
+  border-bottom: 1px solid var(--breeze-hairline) !important;
+}
+
+:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"]:empty {
+  padding: 0 !important;
+  margin-bottom: 0 !important;
+  border-bottom: none !important;
+}
+
+:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"] .tabbrowser-tab[pinned="true"] {
+  flex: 0 0 38px !important;
+  width: 38px !important;
+  min-width: 38px !important;
+  height: 38px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"] .tabbrowser-tab[pinned="true"] .tab-content {
+  justify-content: center !important;
+  align-items: center !important;
+  padding: 0 !important;
+}
+
+:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"] .tabbrowser-tab[pinned="true"] .tab-icon-stack {
+  margin-inline: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"] .tabbrowser-tab[pinned="true"] .tab-label-container,
+:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"] .tabbrowser-tab[pinned="true"] .tab-close-button {
+  display: none !important;
+}
+
+:root[breeze-theme][breeze-essentials-grid="true"] #sidebar-container:has(sidebar-main:not([expanded])) #pinned-tabs-container[orient="vertical"] {
+  flex-direction: column !important;
+  align-items: center !important;
+  padding-inline: 4px !important;
+}
+
+/* Drag-tab-to-Space drop highlight */
+:root[breeze-theme] .breeze-space-dot.breeze-space-drop-target {
+  border-color: var(--breeze-accent) !important;
+  background-color: var(--breeze-accent-soft) !important;
+  transform: scale(1.08);
+}
+
+/* Unified Breeze Site Card */
+:root[breeze-theme] .breeze-site-card {
+  width: 344px;
+  max-height: 460px;
+  background-color: var(--breeze-card-bg);
+}
+
+:root[breeze-theme] .breeze-site-row {
+  align-items: center;
+  padding: 7px 9px;
+}
+
+:root[breeze-theme] .breeze-site-status {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--breeze-muted);
+  margin-top: 1px;
+}
+
+:root[breeze-theme] .breeze-site-status[data-tone="safe"] {
+  color: var(--breeze-safe);
+}
+
+:root[breeze-theme] .breeze-site-status[data-tone="unsafe"] {
+  color: var(--breeze-unsafe);
+}
+
+:root[breeze-theme] .breeze-site-status[data-tone="muted"] {
+  color: var(--breeze-muted);
+}
+
+:root[breeze-theme] .breeze-site-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] .breeze-site-card .breeze-card-action {
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
+:root[breeze-theme] .breeze-site-card .breeze-card-action:hover:not(:disabled) {
+  background-color: var(--breeze-hover);
+  border-color: var(--breeze-faint);
+}
+
+:root[breeze-theme] .breeze-site-card .breeze-card-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:root[breeze-theme] .breeze-site-perm-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+:root[breeze-theme] .breeze-site-perm-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background-color: var(--breeze-ground);
+  border: 1px solid var(--breeze-hairline);
+  color: var(--breeze-muted);
+}
+
+:root[breeze-theme] .breeze-site-perm-pill[data-perm-state="allowed"] {
+  color: var(--breeze-safe);
+  border-color: var(--breeze-safe);
+}
+
+:root[breeze-theme] .breeze-site-perm-pill[data-perm-state="blocked"] {
+  color: var(--breeze-unsafe);
+  border-color: var(--breeze-unsafe);
+}
+
+:root[breeze-theme] .breeze-site-settings-btn {
+  width: 100%;
+  text-align: center;
+}
+
+/* Crisp, instant action toast pill (strictly NO transitions or animations) */
+:root[breeze-theme] #breeze-toast-container {
+  position: fixed;
+  bottom: 20px;
+  inset-inline: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 10001;
+}
+
+:root[breeze-theme] .breeze-toast-pill {
+  background-color: var(--breeze-toast-bg);
+  color: var(--breeze-ink);
+  border: 1px solid var(--breeze-toast-border);
+  border-inline-start: 3px solid var(--breeze-accent);
+  box-shadow: var(--breeze-toast-shadow, 0 8px 24px rgba(0, 0, 0, 0.28));
+  border-radius: 9px;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  max-width: min(420px, calc(100vw - 32px));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: none;
+  animation: none;
+}
+
+:root[breeze-theme] .breeze-toast-pill[data-tone="success"] {
+  border-inline-start-color: var(--breeze-safe);
+}
+
+:root[breeze-theme] .breeze-toast-pill[data-tone="warn"] {
+  border-inline-start-color: var(--breeze-unsafe);
+}
+
+:root[breeze-theme] .breeze-toast-pill[data-tone="info"] {
+  border-inline-start-color: var(--breeze-accent);
+}
+
+/* ============================================================================
  * 5. STAGE & REDUCED MOTION
  * ============================================================================ */
 
