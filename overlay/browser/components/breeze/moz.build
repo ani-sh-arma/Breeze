@@ -2,9 +2,9 @@
 JAR_MANIFESTS += ["jar.mn"]
 
 EXTRA_JS_MODULES.breeze += [
+    "BreezeCommandBar.sys.mjs",
     "BreezeCurtainChild.sys.mjs",
     "BreezeCurtainParent.sys.mjs",
-    "BreezeCommandBar.sys.mjs",
     "BreezeDuskChild.sys.mjs",
     "BreezeDuskParent.sys.mjs",
     "BreezeHostUtils.sys.mjs",
