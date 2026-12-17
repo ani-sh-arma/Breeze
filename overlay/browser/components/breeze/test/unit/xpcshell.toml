@@ -1,5 +1,7 @@
 [DEFAULT]
 head = ""
+firefox-appdir = "browser"
+breeze-appdir = "browser"
 
 ["test_breeze_prefs_invariants.js"]
 ["test_breeze_themes_and_shortcuts.js"]

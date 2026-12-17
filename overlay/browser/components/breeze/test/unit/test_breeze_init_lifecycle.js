@@ -11,8 +11,8 @@ const DELAYED_STARTUP_TOPIC = "browser-delayed-startup-finished";
 
 const activeMockWindows = new Set();
 
-function countObservers(topic) {
-  return [...Services.obs.enumerateObservers(topic)].length;
+function getObservers(topic) {
+  return [...Services.obs.enumerateObservers(topic)].map((o) => o?.wrappedJSObject || o);
 }
 
 function flushIdleDispatch() {
@@ -196,7 +196,7 @@ registerCleanupFunction(() => {
 });
 
 add_task(async function test_breeze_init_waits_for_delayed_startup() {
-  const baseline = countObservers(DELAYED_STARTUP_TOPIC);
+  const beforeSet = new Set(getObservers(DELAYED_STARTUP_TOPIC));
   const win = makeMockWindow({ gBrowserInit: { delayedStartupFinished: false } });
   const otherWin = makeMockWindow({ gBrowserInit: { delayedStartupFinished: false } });
   const root = win.document.documentElement;
@@ -210,11 +210,13 @@ add_task(async function test_breeze_init_waits_for_delayed_startup() {
   Assert.ok(root.hasAttribute("breeze-sidebar-side"), "Sidebar side attaches synchronously");
 
   // Secondary controllers wait for browser-delayed-startup-finished
+  const added = getObservers(DELAYED_STARTUP_TOPIC).filter((o) => !beforeSet.has(o));
   Assert.equal(
-    countObservers(DELAYED_STARTUP_TOPIC),
-    baseline + 1,
+    added.length,
+    1,
     "Delayed startup observer registered while delayedStartupFinished is false"
   );
+  const breezeObs = added[0];
   Assert.equal(win.document.getElementById("breeze-space-dock"), null);
   Assert.equal(win.document.getElementById("breeze-shield-indicator"), null);
   Assert.equal(win.document.getElementById("breeze-keyset"), null);
@@ -223,10 +225,9 @@ add_task(async function test_breeze_init_waits_for_delayed_startup() {
   // Notification for another window must be ignored
   Services.obs.notifyObservers(otherWin, DELAYED_STARTUP_TOPIC);
   await flushIdleDispatch();
-  Assert.equal(
-    countObservers(DELAYED_STARTUP_TOPIC),
-    baseline + 1,
-    "Wrong subject notification must not consume observer"
+  Assert.ok(
+    getObservers(DELAYED_STARTUP_TOPIC).includes(breezeObs),
+    "Breeze observer remains registered after wrong-subject notification"
   );
   Assert.equal(win.document.getElementById("breeze-space-dock"), null);
   Assert.equal(win.document.getElementById("breeze-shield-indicator"), null);
@@ -234,9 +235,8 @@ add_task(async function test_breeze_init_waits_for_delayed_startup() {
 
   // Matching notification unregisters observer and schedules deferred attach via idleDispatch
   Services.obs.notifyObservers(win, DELAYED_STARTUP_TOPIC);
-  Assert.equal(
-    countObservers(DELAYED_STARTUP_TOPIC),
-    baseline,
+  Assert.ok(
+    !getObservers(DELAYED_STARTUP_TOPIC).includes(breezeObs),
     "Observer removed once matching browser-delayed-startup-finished fires"
   );
   Assert.equal(
@@ -259,18 +259,19 @@ add_task(async function test_breeze_init_waits_for_delayed_startup() {
 });
 
 add_task(async function test_breeze_init_early_unload_before_delayed_startup() {
-  const baseline = countObservers(DELAYED_STARTUP_TOPIC);
+  const beforeSet = new Set(getObservers(DELAYED_STARTUP_TOPIC));
   const win = makeMockWindow({ gBrowserInit: { delayedStartupFinished: false } });
   const root = win.document.documentElement;
 
   initBreezeWindow(win);
-  Assert.equal(countObservers(DELAYED_STARTUP_TOPIC), baseline + 1);
+  const added = getObservers(DELAYED_STARTUP_TOPIC).filter((o) => !beforeSet.has(o));
+  Assert.equal(added.length, 1);
+  const breezeObs = added[0];
   Assert.ok(root.hasAttribute("breeze-theme"));
 
   win.dispatchUnload();
-  Assert.equal(
-    countObservers(DELAYED_STARTUP_TOPIC),
-    baseline,
+  Assert.ok(
+    !getObservers(DELAYED_STARTUP_TOPIC).includes(breezeObs),
     "Unload before delayed startup removes observer cleanly"
   );
 
@@ -284,9 +285,8 @@ add_task(async function test_breeze_init_early_unload_before_delayed_startup() {
 });
 
 add_task(async function test_breeze_init_immediate_when_delayed_startup_finished_or_missing() {
-  const baseline = countObservers(DELAYED_STARTUP_TOPIC);
-
   for (const gBrowserInit of [{ delayedStartupFinished: true }, undefined]) {
+    const beforeSet = new Set(getObservers(DELAYED_STARTUP_TOPIC));
     const win = makeMockWindow({ gBrowserInit });
     const root = win.document.documentElement;
 
@@ -294,8 +294,8 @@ add_task(async function test_breeze_init_immediate_when_delayed_startup_finished
     Assert.ok(root.hasAttribute("breeze-theme"));
     Assert.ok(root.hasAttribute("breeze-tabs-layout"));
     Assert.equal(
-      countObservers(DELAYED_STARTUP_TOPIC),
-      baseline,
+      getObservers(DELAYED_STARTUP_TOPIC).filter((o) => !beforeSet.has(o)).length,
+      0,
       "No delayed startup observer registered when already finished or gBrowserInit missing"
     );
     Assert.equal(win.document.getElementById("breeze-space-dock"), null);

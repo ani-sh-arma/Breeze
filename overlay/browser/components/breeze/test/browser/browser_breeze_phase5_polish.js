@@ -8,6 +8,7 @@ const { initBreezeWindow } = ChromeUtils.importESModule(
 );
 const {
   createAndSwitchSpace,
+  switchSpace,
   deleteSpace,
   loadSpaces,
   openSpaceContextMenu,
@@ -22,9 +23,23 @@ add_task(async function test_phase5_promos_dock_menu_and_command_bar() {
   initBreezeWindow(window);
   await new Promise((r) => ChromeUtils.idleDispatch(() => setTimeout(r, 80)));
 
+  const initialTabs = new Set(gBrowser.tabs);
+
   registerCleanupFunction(() => {
     closeCommandBar(window);
     closeSpaceContextMenu(window);
+    try {
+      switchSpace(window, DEFAULT_SPACE_ID);
+    } catch {}
+    for (const t of Array.from(gBrowser.tabs)) {
+      if (!initialTabs.has(t)) {
+        try {
+          BrowserTestUtils.removeTab(t);
+        } catch {}
+      } else if (t.hidden) {
+        gBrowser.showTab(t);
+      }
+    }
     Services.prefs.clearUserPref("breeze.spaces.list");
   });
 

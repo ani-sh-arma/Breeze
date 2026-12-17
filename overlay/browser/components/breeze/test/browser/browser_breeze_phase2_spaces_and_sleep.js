@@ -65,13 +65,23 @@ add_task(async function test_breeze_phase2_spaces_and_tab_sleep() {
   is(cycled.id, workSpace.id, "Cycling space advances to Work");
 
   const bgTab = BrowserTestUtils.addTab(gBrowser, "https://example.com/");
-  await BrowserTestUtils.browserLoaded(bgTab.linkedBrowser);
+  await BrowserTestUtils.browserLoaded(bgTab.linkedBrowser, false, "https://example.com/");
+  const busyDeadline = Date.now() + 2500;
+  while (bgTab.hasAttribute("busy") && Date.now() < busyDeadline) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  isnot(bgTab, gBrowser.selectedTab, "Background tab must not be selected");
+  ok(
+    bgTab.linkedBrowser?.currentURI?.spec?.startsWith("https://example.com"),
+    "Background tab must finish loading https://example.com before sleep check"
+  );
   markTabActive(bgTab, Date.now() - 45 * 60_000);
 
   const sweep = sweepWindowTabs(window, {
     nowMs: Date.now(),
     policy: { pace: "normal", keepAwakeHosts: [], tabLifeHours: 0, protectPinned: true },
   });
+  info(`Phase 2 sleep sweep result: ${JSON.stringify(sweep)}`);
   ok(sweep.discarded >= 1, "Idle background tab was discarded via gBrowser.discardBrowser");
   ok(!bgTab.linkedPanel || bgTab.hasAttribute("pending"), "Discarded tab has pending state");
 

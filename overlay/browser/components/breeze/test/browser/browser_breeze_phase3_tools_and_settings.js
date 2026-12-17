@@ -15,7 +15,7 @@ const {
 const { registerDuskActor, toggleDuskForTab } = ChromeUtils.importESModule(
   "resource:///modules/breeze/BreezeDuskParent.sys.mjs"
 );
-const { BREEZE_PREFERENCES_URI } = ChromeUtils.importESModule(
+const { BREEZE_PREFERENCES_URI, initBreezeWindow } = ChromeUtils.importESModule(
   "resource:///modules/breeze/BreezeInit.sys.mjs"
 );
 const { loadSpaces, saveSpaces } = ChromeUtils.importESModule(
@@ -123,29 +123,35 @@ add_task(async function test_phase3_shield_curtain_dusk_and_settings() {
   Services.prefs.clearUserPref("breeze.curtain.rules");
   BrowserTestUtils.removeTab(settingsTab);
 
-  // Open an HTTP fixture page to test Shield, Curtain (computed display:none via USER_SHEET), and Dusk
-  const tab = BrowserTestUtils.addTab(
-    gBrowser,
-    "data:text/html,<h1 id='target'>Hello</h1>"
-  );
-  // Load a real http URL for host-based Curtain/Dusk/Shield checks
-  BrowserTestUtils.startLoadingURIString(tab.linkedBrowser, "https://example.com/");
-  gBrowser.selectedTab = tab;
-  await BrowserTestUtils.browserLoaded(tab.linkedBrowser);
+  initBreezeWindow(window);
+  await new Promise((r) => ChromeUtils.idleDispatch(() => setTimeout(r, 80)));
+
+  // Open an HTTPS fixture page to test Shield, Curtain (computed display:none via USER_SHEET), and Dusk
+  const tab = await BrowserTestUtils.openNewForegroundTab(gBrowser, "https://example.com/");
 
   const shieldRes = toggleShieldForTab(window, tab);
   ok(shieldRes.paused, "Shield toggled to paused for example.com");
   const shieldRes2 = toggleShieldForTab(window, tab);
   ok(!shieldRes2.paused, "Shield toggled back to active for example.com");
 
-  const hideRes = hideSelectorOnCurrentSite(window, "h1", "Headline");
-  ok(hideRes.ok, "Curtain hid h1 selector cleanly");
-  await new Promise((r) => setTimeout(r, 80));
+  await SpecialPowers.spawn(tab.linkedBrowser, [], () => {
+    let target = content.document.getElementById("breeze-curtain-target");
+    if (!target) {
+      target = content.document.createElement("h1");
+      target.id = "breeze-curtain-target";
+      target.textContent = "Hello";
+      content.document.body.appendChild(target);
+    }
+  });
+
+  const hideRes = hideSelectorOnCurrentSite(window, "#breeze-curtain-target", "Headline");
+  ok(hideRes.ok, "Curtain hid #breeze-curtain-target selector cleanly");
+  await new Promise((r) => setTimeout(r, 100));
   const h1Display = await SpecialPowers.spawn(tab.linkedBrowser, [], () => {
-    const h1 = content.document.querySelector("h1");
+    const h1 = content.document.getElementById("breeze-curtain-target");
     return h1 ? content.getComputedStyle(h1).display : "";
   });
-  is(h1Display, "none", "Curtain USER_SHEET must hide h1 via computed style");
+  is(h1Display, "none", "Curtain USER_SHEET must hide #breeze-curtain-target via computed style");
 
   ok(toggleUnveilPanel(window), "Unveil panel opened");
   ok(document.getElementById("breeze-unveil-panel"), "Unveil panel DOM exists");

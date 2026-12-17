@@ -4,9 +4,28 @@ const { auditRuntimePrefs } = ChromeUtils.importESModule(
   "resource:///modules/breeze/BreezePrefs.sys.mjs"
 );
 
+const MOCHITEST_HARNESS_PREF_OVERRIDES = new Set([
+  "browser.tabs.unloadOnLowMemory",
+  "dom.security.https_only_mode",
+  "browser.contentblocking.category",
+]);
+
 add_task(async function test_breeze_phase0_chrome_and_leak_hygiene() {
-  const violations = auditRuntimePrefs(Services.prefs);
-  Assert.deepEqual(violations, [], "Runtime Anti-Zen prefs must hold in browser chrome");
+  const defaultViolations = auditRuntimePrefs(Services.prefs.getDefaultBranch(""));
+  Assert.deepEqual(
+    defaultViolations,
+    [],
+    "Compiled breeze-prefs.js defaults must satisfy all Anti-Zen invariants"
+  );
+
+  const unexpectedViolations = auditRuntimePrefs(Services.prefs).filter(
+    (v) => !MOCHITEST_HARNESS_PREF_OVERRIDES.has(v.key)
+  );
+  Assert.deepEqual(
+    unexpectedViolations,
+    [],
+    "Runtime Anti-Zen prefs (outside mochitest harness overrides) must hold in browser chrome"
+  );
 
   // Verify zero backdrop-filter on root chrome elements
   for (const id of ["navigator-toolbox", "vertical-tabs", "sidebar-main", "urlbar-background"]) {
