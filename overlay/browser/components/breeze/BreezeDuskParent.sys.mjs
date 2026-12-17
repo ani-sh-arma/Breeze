@@ -137,16 +137,34 @@ function isWindowChromeDark(win) {
 const ActorParentBase =
   typeof JSWindowActorParent !== "undefined" ? JSWindowActorParent : class {};
 
+function safeActorManager(actor) {
+  try {
+    return actor.manager || null;
+  } catch {
+    return null;
+  }
+}
+
+function safeActorBrowsingContext(actor) {
+  try {
+    return actor.browsingContext || null;
+  } catch {
+    return null;
+  }
+}
+
 export class BreezeDuskParent extends ActorParentBase {
   receiveMessage(message) {
     if (message.name !== "BreezeDusk:Query") return null;
+    const manager = safeActorManager(this);
+    const bc = safeActorBrowsingContext(this);
     const rawUrl =
-      this.manager?.documentURI?.spec ||
-      this.browsingContext?.currentWindowGlobal?.documentURI?.spec ||
-      this.browsingContext?.currentURI?.spec ||
+      manager?.documentURI?.spec ||
+      bc?.currentWindowGlobal?.documentURI?.spec ||
+      bc?.currentURI?.spec ||
       "";
     const config = readDuskConfig();
-    const topWin = this.browsingContext?.topChromeWindow || null;
+    const topWin = bc?.topChromeWindow || null;
     const chromeIsDark = isWindowChromeDark(topWin);
     const want = isDuskWantedForUrl(rawUrl, config, chromeIsDark);
     return {

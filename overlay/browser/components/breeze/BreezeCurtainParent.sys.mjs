@@ -154,8 +154,11 @@ export function isSafeCurtainSelector(selector) {
 
   const segments = splitTopLevelCombinators(trimmed);
   if (segments.length === 0) return false;
-  const subject = segments[segments.length - 1];
-  if (isDangerousSubject(subject)) return false;
+  if (isDangerousSubject(segments[segments.length - 1])) return false;
+
+  const unescapedSegments = splitTopLevelCombinators(unescaped);
+  if (unescapedSegments.length === 0) return false;
+  if (isDangerousSubject(unescapedSegments[unescapedSegments.length - 1])) return false;
 
   return true;
 }
@@ -340,18 +343,37 @@ export function authorizePickerForWindow(win) {
 const ActorParentBase =
   typeof JSWindowActorParent !== "undefined" ? JSWindowActorParent : class {};
 
+function safeActorManager(actor) {
+  try {
+    return actor.manager || null;
+  } catch {
+    return null;
+  }
+}
+
+function safeActorBrowsingContext(actor) {
+  try {
+    return actor.browsingContext || null;
+  } catch {
+    return null;
+  }
+}
+
 export class BreezeCurtainParent extends ActorParentBase {
   didDestroy() {
-    if (this.manager) {
-      activePickerGlobals.delete(this.manager);
+    const manager = safeActorManager(this);
+    if (manager) {
+      activePickerGlobals.delete(manager);
     }
   }
 
   receiveMessage(message) {
+    const manager = safeActorManager(this);
+    const bc = safeActorBrowsingContext(this);
     const rawUrl =
-      this.manager?.documentURI?.spec ||
-      this.browsingContext?.currentWindowGlobal?.documentURI?.spec ||
-      this.browsingContext?.currentURI?.spec ||
+      manager?.documentURI?.spec ||
+      bc?.currentWindowGlobal?.documentURI?.spec ||
+      bc?.currentURI?.spec ||
       "";
     const host = normalizeCurtainHost(rawUrl);
 
@@ -362,19 +384,19 @@ export class BreezeCurtainParent extends ActorParentBase {
     }
 
     if (message.name === "BreezeCurtain:PickerStopped") {
-      if (this.manager) activePickerGlobals.delete(this.manager);
-      const topWin = this.browsingContext?.topChromeWindow;
+      if (manager) activePickerGlobals.delete(manager);
+      const topWin = bc?.topChromeWindow;
       if (topWin) disarmPickerWindowEscape(topWin);
       return { ok: true };
     }
 
     if (message.name === "BreezeCurtain:Picked") {
       // Strictly reject unsolicited pick IPC if startElementPicker() was NOT invoked by user/chrome!
-      if (!this.manager || !activePickerGlobals.has(this.manager)) {
+      if (!manager || !activePickerGlobals.has(manager)) {
         return { ok: false, reason: "picker-not-active" };
       }
-      activePickerGlobals.delete(this.manager);
-      const topWin = this.browsingContext?.topChromeWindow;
+      activePickerGlobals.delete(manager);
+      const topWin = bc?.topChromeWindow;
       if (topWin) disarmPickerWindowEscape(topWin);
 
       if (!host) return { ok: false, reason: "invalid-host" };
