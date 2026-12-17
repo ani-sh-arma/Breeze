@@ -23,12 +23,14 @@ import { normalizeHttpHost } from "./BreezeHostUtils.sys.mjs";
 
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const SVG_NS = "http://www.w3.org/2000/svg";
+const MODULE_BASE = new URL("./", import.meta.url).href;
 
 const lazy = {};
 if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
   ChromeUtils.defineESModuleGetters(lazy, {
     ContentBlockingAllowList: "moz-src:///toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs",
     PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+    toggleSiteCard: `${MODULE_BASE}BreezeSiteCard.sys.mjs`,
   });
 }
 
@@ -325,19 +327,21 @@ export function updateShieldIndicator(win) {
   let ariaText;
   if (!status.applicable) {
     stateAttr = "internal";
-    titleText = status.config.enabled ? "Breeze Shield (Active)" : "Breeze Shield (Off)";
-    ariaText = titleText;
+    titleText = status.config.enabled
+      ? "Breeze Site Controls — Shield Active"
+      : "Breeze Site Controls — Shield Off";
+    ariaText = status.config.enabled ? "Breeze Shield (Active)" : "Breeze Shield (Off)";
   } else if (!status.config.enabled) {
     stateAttr = "disabled";
-    titleText = "Breeze Shield is Off — Enable in Breeze Settings";
+    titleText = "Breeze Site Controls — Shield is Off (Enable in Breeze Settings)";
     ariaText = "Breeze Shield Off";
   } else if (status.paused) {
     stateAttr = "paused";
-    titleText = `Breeze Shield Paused on ${status.host} — Click to resume`;
+    titleText = `Breeze Site Controls — Shield Paused on ${status.host}`;
     ariaText = "Breeze Shield Paused";
   } else {
     stateAttr = "active";
-    titleText = `Breeze Shield Active on ${status.host} — Click to pause`;
+    titleText = `Breeze Site Controls — Shield Active on ${status.host}`;
     ariaText = "Breeze Shield Active";
   }
 
@@ -369,12 +373,22 @@ export function attachShieldController(win) {
     btn.appendChild(buildShieldSvg(doc));
     container.prepend(btn);
   }
+  btn.setAttribute("aria-haspopup", "dialog");
+  btn.setAttribute("aria-expanded", "false");
 
   btn.addEventListener(
     "click",
     (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      try {
+        if (typeof lazy.toggleSiteCard === "function") {
+          lazy.toggleSiteCard(win);
+          return;
+        }
+      } catch {
+        // Fall back to direct Shield toggle when SiteCard module is unavailable
+      }
       toggleShieldForTab(win);
     },
     { signal: ac.signal }
