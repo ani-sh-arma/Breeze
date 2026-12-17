@@ -59,6 +59,17 @@ function startHeavyFixtureServer() {
   });
 }
 
+async function waitForDelayedStartup(gecko, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const done = await gecko
+      .chromeEval('Boolean(window.gBrowserInit?.delayedStartupFinished)')
+      .catch(() => false);
+    if (done) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
 async function getStartupMetrics(gecko) {
   const raw = await gecko.chromeEval(`(() => {
     const s = Services.startup.getStartupInfo();
@@ -103,7 +114,8 @@ export async function runLayer4() {
     });
     try {
       await stock.navigate(stock.contentContext, `${fixture.url}/idle`);
-      await new Promise((r) => setTimeout(r, 2000));
+      await waitForDelayedStartup(stock);
+      await new Promise((r) => setTimeout(r, 5000));
       const startup = await getStartupMetrics(stock);
       const idleCpu = await stock.sampleCpu(4000);
       reportData.stockBaseline = {
@@ -130,7 +142,8 @@ export async function runLayer4() {
         return true;
       })()`, { awaitPromise: true });
       await breeze.navigate(breeze.contentContext, `${fixture.url}/idle`);
-      await new Promise((r) => setTimeout(r, 2000));
+      await waitForDelayedStartup(breeze);
+      await new Promise((r) => setTimeout(r, 5000));
       const startup = await getStartupMetrics(breeze);
       const idleCpu = await breeze.sampleCpu(4000);
       const systemCpuPct = Math.round((idleCpu.cpuPercent / CPU_COUNT) * 100) / 100;

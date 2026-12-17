@@ -256,7 +256,27 @@ function cmdApply({ release = false, target = 'linux' } = {}) {
   console.log(`[breeze-gecko] Installed ${path.relative(ROOT, mozSrc)} -> engine/mozconfig`);
 }
 
-function runMach(args, extraEnv = {}) {
+function ensureArtifactBinaryAliases(surfer) {
+  const binDir = path.join(ENGINE_DIR, 'obj-breeze-artifact', 'dist', 'bin');
+  const appName = surfer?.binaryName || 'breeze';
+  if (appName === 'firefox' || !fs.existsSync(path.join(binDir, 'firefox'))) {
+    return;
+  }
+  for (const [srcName, aliasName] of [
+    ['firefox', appName],
+    ['firefox-bin', `${appName}-bin`],
+  ]) {
+    const srcPath = path.join(binDir, srcName);
+    const aliasPath = path.join(binDir, aliasName);
+    if (fs.existsSync(srcPath) && !fs.existsSync(aliasPath)) {
+      fs.rmSync(aliasPath, { force: true });
+      fs.symlinkSync(srcName, aliasPath);
+    }
+  }
+  console.log(`[breeze-gecko] Ensured artifact binary aliases in dist/bin (${appName} -> firefox)`);
+}
+
+function runMach(args, extraEnv = {}, { exitOnComplete = true } = {}) {
   if (!fs.existsSync(path.join(ENGINE_DIR, 'mach'))) {
     throw new Error('engine/ is not fetched yet. Run `node scripts/breeze-gecko.mjs fetch` first.');
   }
@@ -265,7 +285,11 @@ function runMach(args, extraEnv = {}) {
     stdio: 'inherit',
     env: { ...process.env, ...extraEnv },
   });
-  process.exit(res.status ?? 1);
+  const status = res.status ?? 1;
+  if (exitOnComplete) {
+    process.exit(status);
+  }
+  return status;
 }
 
 const cmd = process.argv[2] || 'status';
@@ -291,14 +315,23 @@ switch (cmd) {
         console.log(`[breeze-gecko] Auto-wired MOZ_ARTIFACT_REVISION=${rev} from engine/sourcestamp.txt`);
       }
     }
-    runMach(['build'], extraEnv);
+    const status = runMach(['build'], extraEnv, { exitOnComplete: false });
+    if (status === 0 && !release && target === 'linux') {
+      ensureArtifactBinaryAliases(loadSurfer());
+    }
+    process.exit(status);
     break;
   }
-  case 'build-faster':
+  case 'build-faster': {
     ensureEngineGitRepo();
     syncOverlayIntoEngine();
-    runMach(['build', 'faster']);
+    const status = runMach(['build', 'faster'], {}, { exitOnComplete: false });
+    if (status === 0) {
+      ensureArtifactBinaryAliases(loadSurfer());
+    }
+    process.exit(status);
     break;
+  }
   case 'package':
     ensureEngineGitRepo();
     runMach(['package']);

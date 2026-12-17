@@ -139,7 +139,7 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
     await runCheck('Native Gecko primitives ready: Vertical Tabs, Split View, Containers, Tab Discard', async () => {
       const raw = await gecko.chromeEval(`(async () => {
         const cis = globalThis.ContextualIdentityService
-          || ChromeUtils.importESModule("resource://gre/modules/ContextualIdentityService.sys.mjs").ContextualIdentityService;
+          || ChromeUtils.importESModule("moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs").ContextualIdentityService;
         const identities = cis.getPublicIdentities();
         const verticalTabsEl = document.getElementById("vertical-tabs") || document.querySelector("sidebar-main");
         const tab = gBrowser.addTrustedTab(${JSON.stringify(localSrv.idleUrl)}, { inBackground: true });
@@ -1070,7 +1070,7 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
     await runCheck('Native Gecko ./mach mochitest --headless browser/components/breeze/test/browser/', () => {
       const res = spawnSync(
         './mach',
-        ['mochitest', '--headless', 'browser/components/breeze/test/browser/'],
+        ['mochitest', '--headless', '--setpref=dom.security.https_only_mode=false', 'browser/components/breeze/test/browser/'],
         { cwd: path.join(PROJECT_ROOT, 'engine'), encoding: 'utf8' }
       );
       assert.equal(res.status, 0, `mach mochitest failed:\n${res.stdout}\n${res.stderr}`);

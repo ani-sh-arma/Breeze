@@ -62,7 +62,7 @@ function parseArgs(argv) {
     noDoc,
     skipElectron,
     idleSampleMs: quick ? 3000 : 10000,
-    settleMs: quick ? 1000 : 2000,
+    settleMs: quick ? 2000 : 5000,
     sleepSettleMs: quick ? 1200 : 1800,
     outJsonPath: outArg
       ? path.resolve(PROJECT_ROOT, outArg.slice('--out='.length))

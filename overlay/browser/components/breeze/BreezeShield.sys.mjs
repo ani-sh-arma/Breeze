@@ -27,7 +27,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const lazy = {};
 if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
   ChromeUtils.defineESModuleGetters(lazy, {
-    ContentBlockingAllowList: "resource://gre/modules/ContentBlockingAllowList.sys.mjs",
+    ContentBlockingAllowList: "moz-src:///toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs",
     PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
   });
 }

@@ -10,11 +10,12 @@ ac_add_options --with-app-name=breeze
 ac_add_options --with-app-basename=Breeze
 ac_add_options --with-distribution-id=org.breezebrowser
 
-# Strip Mozilla telemetry, crash reporting, and upstream updater
-# (HealthReport & Normandy are stripped at runtime via breeze-prefs.js)
+# Artifact Builds reuse Mozilla's precompiled libxul.so (whose static XPCOM
+# registry references CrashService.sys.mjs & UpdateService.sys.mjs), so
+# --disable-crashreporter / --disable-updater are kept in release mozconfigs
+# only; telemetry, crash reporting, and upstream updates remain disabled at
+# runtime via overlay/browser/app/profile/breeze-prefs.js.
 export MOZ_TELEMETRY_REPORTING=
-ac_add_options --disable-crashreporter
-ac_add_options --disable-updater
 
 # Keep objdir outside source paths and predictable for Breeze scripts
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-breeze-artifact

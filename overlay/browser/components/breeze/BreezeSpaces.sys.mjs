@@ -90,7 +90,7 @@ const WIN_SPACE_VALUE_KEY = "breeze-active-space";
 const lazy = {};
 if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
   ChromeUtils.defineESModuleGetters(lazy, {
-    ContextualIdentityService: "resource://gre/modules/ContextualIdentityService.sys.mjs",
+    ContextualIdentityService: "moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs",
     PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
   });
 }
