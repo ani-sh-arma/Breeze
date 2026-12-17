@@ -143,7 +143,14 @@ function main() {
 
   const res = spawnSync(
     './mach',
-    ['wpt', '--headless', '--no-pause', `--log-raw=${rawLogPath}`, ...BREEZE_WPT_SUBSETS],
+    [
+      'wpt',
+      '--headless',
+      '--no-pause',
+      '--setpref=dom.security.https_only_mode=false',
+      `--log-raw=${rawLogPath}`,
+      ...BREEZE_WPT_SUBSETS,
+    ],
     {
       cwd: ENGINE_DIR,
       encoding: 'utf8',

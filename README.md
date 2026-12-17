@@ -62,6 +62,8 @@ Local development uses **Firefox Artifact Builds** (`configs/mozconfig.artifact`
 ```bash
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends make
+# Optional (only needed for local `./mach wpt` virtualenv builds on Python 3.14):
+# sudo apt-get install -y --no-install-recommends g++ python3-dev
 npm install
 ```
 

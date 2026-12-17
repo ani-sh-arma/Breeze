@@ -100,6 +100,7 @@ jobs:
             apparmor \
             curl \
             desktop-file-utils \
+            g++ \
             libdbus-glib-1-2 \
             libgtk-3-0 \
             libnss3 \
