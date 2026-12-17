@@ -86,6 +86,19 @@ const SPACE_ICON_PATHS = Object.freeze({
 const SVG_NS = "http://www.w3.org/2000/svg";
 const TAB_SPACE_VALUE_KEY = "breeze-space-id";
 const WIN_SPACE_VALUE_KEY = "breeze-active-space";
+const PIN_HOME_URL_KEY = "breeze-pin-home-url";
+
+export const TAB_DROP_TYPE = "application/x-moz-tabbrowser-tab";
+
+function isHttpOrHttpsUrl(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 const lazy = {};
 if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
@@ -247,6 +260,18 @@ export function cycleSpaceId(list, currentId, delta = 1) {
   const start = idx >= 0 ? idx : 0;
   const nextIdx = (((start + delta) % len) + len) % len;
   return normalized[nextIdx].id;
+}
+
+export function getSpaceIdByIndex(list, oneBasedIndex) {
+  const normalized = normalizeSpacesList(list);
+  if (
+    !Number.isInteger(oneBasedIndex) ||
+    oneBasedIndex < 1 ||
+    oneBasedIndex > normalized.length
+  ) {
+    return null;
+  }
+  return normalized[oneBasedIndex - 1].id;
 }
 
 /**
@@ -785,7 +810,8 @@ function renderSpaceChrome(win) {
   tablist.setAttribute("role", "tablist");
   tablist.setAttribute("aria-label", "Breeze Spaces");
 
-  for (const space of spaces) {
+  for (let idx = 0; idx < spaces.length; idx++) {
+    const space = spaces[idx];
     const btn = doc.createElement("button");
     btn.type = "button";
     btn.className = "breeze-space-dot";
@@ -797,7 +823,8 @@ function renderSpaceChrome(win) {
     btn.setAttribute("aria-selected", isActive ? "true" : "false");
     btn.setAttribute("tabindex", isActive ? "0" : "-1");
     btn.setAttribute("data-space-id", space.id);
-    btn.setAttribute("title", space.name);
+    btn.setAttribute("data-space-index", String(idx + 1));
+    btn.setAttribute("title", idx < 9 ? `${space.name} (Alt+${idx + 1})` : space.name);
     btn.setAttribute("aria-label", space.name);
 
     btn.appendChild(buildSvgIcon(doc, space.icon));
@@ -977,6 +1004,118 @@ export function cycleSpace(win, delta = 1) {
   if (spaces.length <= 1) return spaces[0] || null;
   const nextId = cycleSpaceId(spaces, state.activeSpaceId, delta);
   return switchSpace(win, nextId);
+}
+
+export function switchSpaceByIndex(win, oneBasedIndex) {
+  const state = windowStates.get(win);
+  if (!state || state.isPrivate || !isSpacesEnabled()) return null;
+  const id = getSpaceIdByIndex(loadSpaces(), oneBasedIndex);
+  if (!id) return null;
+  return switchSpace(win, id);
+}
+
+export function moveTabToSpace(win, tab, targetSpaceId) {
+  if (!win?.gBrowser || !tab || tab.closing || !targetSpaceId) {
+    return { moved: false, reason: "invalid" };
+  }
+  if (tab.pinned) {
+    return { moved: false, reason: "pinned" };
+  }
+  const spaces = loadSpaces();
+  const targetSpace = spaces.find((s) => s.id === targetSpaceId);
+  if (!targetSpace) {
+    return { moved: false, reason: "unknown-space" };
+  }
+  if (getTabSpaceId(win, tab, DEFAULT_SPACE_ID) === targetSpace.id) {
+    return { moved: false, reason: "same-space", space: targetSpace };
+  }
+
+  setTabSpaceId(win, tab, targetSpace.id);
+
+  const state = windowStates.get(win);
+  if (state && targetSpace.id !== state.activeSpaceId) {
+    if (tab === win.gBrowser.selectedTab) {
+      const activeSpace = spaces.find((s) => s.id === state.activeSpaceId) || spaces[0];
+      let nextTab = Array.from(win.gBrowser.tabs || []).find(
+        (t) =>
+          t !== tab &&
+          !t.closing &&
+          !t.pinned &&
+          !t.hidden &&
+          getTabSpaceId(win, t, DEFAULT_SPACE_ID) === state.activeSpaceId
+      );
+      if (!nextTab) {
+        nextTab = openTabInSpace(win, activeSpace, "about:newtab");
+      }
+      if (nextTab) {
+        win.gBrowser.selectedTab = nextTab;
+      }
+    }
+    if (!tab.hidden) {
+      win.gBrowser.hideTab?.(tab);
+    }
+  } else if (tab.hidden) {
+    win.gBrowser.showTab?.(tab);
+  }
+
+  updateSpaceCountBadge(win);
+  renderSpaceChrome(win);
+  return { moved: true, tabSpaceId: targetSpace.id, space: targetSpace };
+}
+
+export function syncEssentialsAttribute(
+  win,
+  prefsBranch = typeof Services !== "undefined" ? Services.prefs : null
+) {
+  const root = win?.document?.documentElement;
+  if (!root) return false;
+  const enabled = prefsBranch ? prefsBranch.getBoolPref("breeze.ui.essentialsGrid", true) : true;
+  root.setAttribute("breeze-essentials-grid", enabled ? "true" : "false");
+  return enabled;
+}
+
+export function returnPinnedTabHome(
+  win,
+  tab,
+  prefsBranch = typeof Services !== "undefined" ? Services.prefs : null
+) {
+  if (!tab?.pinned || !prefsBranch?.getBoolPref?.("breeze.tabs.pinsGoHome", false)) {
+    return false;
+  }
+  let homeUrl =
+    tab.getAttribute?.(PIN_HOME_URL_KEY) || tab.__SS_extdata?.[PIN_HOME_URL_KEY] || "";
+  if (!homeUrl && typeof win?.SessionStore?.getTabValue === "function") {
+    try {
+      homeUrl = win.SessionStore.getTabValue(tab, PIN_HOME_URL_KEY) || "";
+    } catch {
+      homeUrl = "";
+    }
+  }
+  if (!isHttpOrHttpsUrl(homeUrl)) {
+    return false;
+  }
+  const currentUrl = tab.linkedBrowser?.currentURI?.spec || "";
+  if (currentUrl === homeUrl) {
+    return false;
+  }
+  const triggeringPrincipal =
+    typeof Services !== "undefined"
+      ? Services.scriptSecurityManager.getSystemPrincipal()
+      : undefined;
+  if (typeof tab.linkedBrowser?.loadURI === "function" && typeof Services !== "undefined") {
+    tab.linkedBrowser.loadURI(Services.io.newURI(homeUrl), {
+      triggeringPrincipal,
+    });
+    return true;
+  }
+  if (typeof win?.openLinkIn === "function") {
+    win.openLinkIn(homeUrl, "current", {
+      targetBrowser: tab.linkedBrowser,
+      triggeringPrincipal,
+    });
+    return true;
+  }
+  return false;
 }
 
 export function createAndSwitchSpace(win, opts = {}) {
@@ -1167,10 +1306,33 @@ export function attachSpacesController(win) {
   if (!priv) {
     reconcileRestoredWindow();
   }
+  syncEssentialsAttribute(win);
 
-  // Event delegation on #sidebar-container for Space Dock clicks & right-click quick editor
+  const hasDraggedTab = (ev) => {
+    const dt = ev?.dataTransfer;
+    if (!dt) return false;
+    if (Array.from(dt.types || []).includes(TAB_DROP_TYPE)) {
+      return true;
+    }
+    if (typeof dt.mozGetDataAt === "function") {
+      try {
+        return Boolean(dt.mozGetDataAt(TAB_DROP_TYPE, 0));
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+
+  // Event delegation on #sidebar-container for Space Dock clicks, right-click & tab drop
   const sidebarContainer = win.document?.getElementById("sidebar-container");
   if (sidebarContainer) {
+    const clearDropTargets = () => {
+      for (const el of sidebarContainer.querySelectorAll?.(".breeze-space-drop-target") || []) {
+        el.classList?.remove("breeze-space-drop-target");
+      }
+    };
+
     sidebarContainer.addEventListener(
       "click",
       (ev) => {
@@ -1200,6 +1362,60 @@ export function attachSpacesController(win) {
         if (!sid) return;
         ev.preventDefault();
         openSpaceContextMenu(win, sid);
+      },
+      { signal: ac.signal }
+    );
+    sidebarContainer.addEventListener(
+      "dragover",
+      (ev) => {
+        if (!isSpacesEnabled() || state.isPrivate || !hasDraggedTab(ev)) return;
+        const btn = ev.target?.closest?.(".breeze-space-dot[data-space-id]");
+        if (!btn) {
+          clearDropTargets();
+          return;
+        }
+        ev.preventDefault();
+        if (ev.dataTransfer) {
+          ev.dataTransfer.dropEffect = "move";
+        }
+        clearDropTargets();
+        btn.classList?.add("breeze-space-drop-target");
+      },
+      { signal: ac.signal }
+    );
+    sidebarContainer.addEventListener(
+      "dragleave",
+      (ev) => {
+        const btn = ev.target?.closest?.(".breeze-space-dot[data-space-id]");
+        if (!btn) return;
+        if (!ev.relatedTarget || !btn.contains?.(ev.relatedTarget)) {
+          btn.classList?.remove("breeze-space-drop-target");
+        }
+      },
+      { signal: ac.signal }
+    );
+    sidebarContainer.addEventListener(
+      "drop",
+      (ev) => {
+        clearDropTargets();
+        const btn = ev.target?.closest?.(".breeze-space-dot[data-space-id]");
+        const sid = btn?.getAttribute?.("data-space-id");
+        if (!sid || !isSpacesEnabled() || state.isPrivate) return;
+        let draggedTab = null;
+        try {
+          draggedTab = ev.dataTransfer?.mozGetDataAt?.(TAB_DROP_TYPE, 0) || null;
+        } catch {
+          draggedTab = null;
+        }
+        if (
+          !draggedTab ||
+          (draggedTab.ownerGlobal && draggedTab.ownerGlobal !== win) ||
+          draggedTab.pinned
+        ) {
+          return;
+        }
+        ev.preventDefault();
+        moveTabToSpace(win, draggedTab, sid);
       },
       { signal: ac.signal }
     );
@@ -1288,6 +1504,43 @@ export function attachSpacesController(win) {
       },
       { signal: ac.signal }
     );
+
+    tabContainer.addEventListener(
+      "TabPinned",
+      (ev) => {
+        const tab = ev?.target;
+        if (!tab) return;
+        const url = tab.linkedBrowser?.currentURI?.spec || "";
+        if (isHttpOrHttpsUrl(url)) {
+          tab.setAttribute?.(PIN_HOME_URL_KEY, url);
+          if (!state.isPrivate && typeof win.SessionStore?.setTabValue === "function") {
+            try {
+              win.SessionStore.setTabValue(tab, PIN_HOME_URL_KEY, url);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      },
+      { signal: ac.signal }
+    );
+
+    tabContainer.addEventListener(
+      "TabUnpinned",
+      (ev) => {
+        const tab = ev?.target;
+        if (!tab) return;
+        tab.removeAttribute?.(PIN_HOME_URL_KEY);
+        if (typeof win.SessionStore?.deleteTabValue === "function") {
+          try {
+            win.SessionStore.deleteTabValue(tab, PIN_HOME_URL_KEY);
+          } catch {
+            // ignore
+          }
+        }
+      },
+      { signal: ac.signal }
+    );
   }
 
   const prefObserver = {
@@ -1304,8 +1557,14 @@ export function attachSpacesController(win) {
       renderSpaceChrome(win);
     },
   };
+  const essentialsObserver = {
+    observe() {
+      syncEssentialsAttribute(win);
+    },
+  };
   if (typeof Services !== "undefined") {
     Services.prefs.addObserver("breeze.spaces.", prefObserver);
+    Services.prefs.addObserver("breeze.ui.essentialsGrid", essentialsObserver);
   }
 
   const cleanup = () => {
@@ -1325,8 +1584,18 @@ export function attachSpacesController(win) {
       } catch {
         // ignore
       }
+      try {
+        Services.prefs.removeObserver("breeze.ui.essentialsGrid", essentialsObserver);
+      } catch {
+        // ignore
+      }
     }
     clearSpaceChrome(win);
+    try {
+      win.document?.documentElement?.removeAttribute("breeze-essentials-grid");
+    } catch {
+      // ignore
+    }
     closeSpaceContextMenu(win);
     state.lastTabBySpace.clear();
     windowStates.delete(win);
