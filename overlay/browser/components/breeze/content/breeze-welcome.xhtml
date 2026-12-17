@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" breeze-theme="github" breeze-look="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src chrome: resource:; object-src 'none'; base-uri 'none'; form-action 'none'; script-src chrome: resource:; style-src chrome: resource:; img-src chrome: resource: data:;"
+    />
+    <title>Welcome to Breeze</title>
+    <link rel="stylesheet" href="chrome://breeze/content/breeze-welcome.css" />
+    <script type="module" src="chrome://breeze/content/breeze-welcome.js"></script>
+  </head>
+  <body>
+    <main id="breeze-welcome-root" class="welcome-stage" tabindex="-1">
+      <!-- Populated cleanly via safe DOM APIs in breeze-welcome.js -->
+    </main>
+  </body>
+</html>
