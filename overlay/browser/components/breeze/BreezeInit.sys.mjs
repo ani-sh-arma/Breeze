@@ -178,11 +178,22 @@ export function initBreezeWindow(win) {
   initializedWindows.add(win);
 
   let unloaded = false;
+  let deferredAttached = false;
+  let delayedStartupObserver = null;
+
   // Register unload cleanup FIRST so partial init failures or rapid close can never leak listeners
   win.addEventListener(
     "unload",
     () => {
       unloaded = true;
+      if (delayedStartupObserver && typeof Services !== "undefined" && Services.obs?.removeObserver) {
+        try {
+          Services.obs.removeObserver(delayedStartupObserver, "browser-delayed-startup-finished");
+        } catch {
+          // ignore
+        }
+        delayedStartupObserver = null;
+      }
       safeCall("closeCommandBar", () => lazy.closeCommandBar(win));
       safeCall("closeUnveilPanel", () => lazy.closeUnveilPanel(win));
       safeCall("detachShortcutsController", () => detachShortcutsController(win));
@@ -201,9 +212,10 @@ export function initBreezeWindow(win) {
   safeCall("attachThemeController", () => attachThemeController(win));
   safeCall("attachLayoutController", () => attachLayoutController(win));
 
-  // Defer secondary controllers slightly via idleDispatch to keep window startup crisp
+  // Defer secondary controllers until browser-delayed-startup-finished (or immediately if already finished)
   const attachDeferred = () => {
-    if (unloaded || win.closed) return;
+    if (unloaded || win.closed || deferredAttached) return;
+    deferredAttached = true;
     safeCall("registerCurtainActor", () => lazy.registerCurtainActor(MODULE_BASE));
     safeCall("registerDuskActor", () => lazy.registerDuskActor(MODULE_BASE));
     safeCall("attachSpacesController", () => lazy.attachSpacesController(win));
@@ -214,9 +226,38 @@ export function initBreezeWindow(win) {
     );
   };
 
-  if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.idleDispatch === "function") {
-    ChromeUtils.idleDispatch(attachDeferred);
+  const scheduleDeferredAttach = () => {
+    if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils?.idleDispatch === "function") {
+      ChromeUtils.idleDispatch(attachDeferred);
+    } else {
+      attachDeferred();
+    }
+  };
+
+  if (
+    win.gBrowserInit &&
+    !win.gBrowserInit.delayedStartupFinished &&
+    typeof Services !== "undefined" &&
+    typeof Services.obs?.addObserver === "function"
+  ) {
+    delayedStartupObserver = {
+      observe(subject) {
+        if (subject !== win && subject?.wrappedJSObject !== win) return;
+        if (delayedStartupObserver) {
+          try {
+            Services.obs.removeObserver(delayedStartupObserver, "browser-delayed-startup-finished");
+          } catch {
+            // ignore
+          }
+          delayedStartupObserver = null;
+        }
+        if (!unloaded && !win.closed) {
+          scheduleDeferredAttach();
+        }
+      },
+    };
+    Services.obs.addObserver(delayedStartupObserver, "browser-delayed-startup-finished");
   } else {
-    attachDeferred();
+    scheduleDeferredAttach();
   }
 }

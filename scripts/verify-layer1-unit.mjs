@@ -107,15 +107,205 @@ function contrastRatio(hex1, hex2) {
 
 function makeMockPrefsBranch(initial = {}) {
   const store = new Map(Object.entries(initial));
+  const observers = new Set();
+  const notify = (k) => {
+    for (const { prefix, observer } of Array.from(observers)) {
+      if (!prefix || k.startsWith(prefix)) {
+        observer.observe(null, 'nsPref:changed', k);
+      }
+    }
+  };
   return {
     getBoolPref: (k, fb) => (store.has(k) ? Boolean(store.get(k)) : fb),
-    setBoolPref: (k, v) => store.set(k, Boolean(v)),
+    setBoolPref: (k, v) => {
+      store.set(k, Boolean(v));
+      notify(k);
+    },
     getIntPref: (k, fb) => (store.has(k) ? Number(store.get(k)) : fb),
-    setIntPref: (k, v) => store.set(k, Number(v)),
+    setIntPref: (k, v) => {
+      store.set(k, Number(v));
+      notify(k);
+    },
     getStringPref: (k, fb) => (store.has(k) ? String(store.get(k)) : fb),
-    setStringPref: (k, v) => store.set(k, String(v)),
+    setStringPref: (k, v) => {
+      store.set(k, String(v));
+      notify(k);
+    },
+    addObserver: (prefix, observer) => observers.add({ prefix, observer }),
+    removeObserver: (prefix, observer) => {
+      for (const entry of observers) {
+        if (entry.prefix === prefix && entry.observer === observer) {
+          observers.delete(entry);
+        }
+      }
+    },
     _store: store,
+    _observers: observers,
   };
+}
+
+function makeMockObserverService() {
+  const topics = new Map();
+  return {
+    addObserver(observer, topic) {
+      if (!topics.has(topic)) topics.set(topic, new Set());
+      topics.get(topic).add(observer);
+    },
+    removeObserver(observer, topic) {
+      topics.get(topic)?.delete(observer);
+    },
+    notifyObservers(subject, topic, data = null) {
+      for (const observer of Array.from(topics.get(topic) || [])) {
+        observer.observe(subject, topic, data);
+      }
+    },
+    countObservers(topic) {
+      return topics.get(topic)?.size || 0;
+    },
+  };
+}
+
+function makeMockElement(tagName = 'div', id = '') {
+  const attrs = new Map();
+  const classes = new Set();
+  const styles = new Map();
+  const children = [];
+  const listeners = new Map();
+
+  const el = {
+    tagName,
+    get id() {
+      return attrs.get('id') || '';
+    },
+    set id(v) {
+      if (v) attrs.set('id', String(v));
+      else attrs.delete('id');
+    },
+    set className(v) {
+      classes.clear();
+      for (const c of String(v || '').split(/\s+/).filter(Boolean)) classes.add(c);
+    },
+    get className() {
+      return Array.from(classes).join(' ');
+    },
+    classList: {
+      add: (...cs) => cs.forEach((c) => classes.add(c)),
+      remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+      contains: (c) => classes.has(c),
+    },
+    parentNode: null,
+    children,
+    textContent: '',
+    type: '',
+    maxLength: 0,
+    style: {
+      colorScheme: '',
+      backgroundColor: '',
+      setProperty: (k, v) => styles.set(k, String(v)),
+      getPropertyValue: (k) => styles.get(k) || '',
+      removeProperty: (k) => styles.delete(k),
+    },
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    hasAttribute: (k) => attrs.has(k),
+    removeAttribute: (k) => attrs.delete(k),
+    appendChild(child) {
+      if (child.parentNode && child.parentNode !== el) {
+        child.remove();
+      }
+      child.parentNode = el;
+      children.push(child);
+      return child;
+    },
+    prepend(child) {
+      if (child.parentNode && child.parentNode !== el) {
+        child.remove();
+      }
+      child.parentNode = el;
+      children.unshift(child);
+      return child;
+    },
+    replaceChildren(...next) {
+      for (const c of children) c.parentNode = null;
+      children.length = 0;
+      for (const n of next) el.appendChild(n);
+    },
+    remove() {
+      if (!el.parentNode) return;
+      const idx = el.parentNode.children.indexOf(el);
+      if (idx >= 0) el.parentNode.children.splice(idx, 1);
+      el.parentNode = null;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener(type, fn, opts = {}) {
+      if (opts?.signal?.aborted) return;
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      const entry = { fn, once: Boolean(opts?.once) };
+      listeners.get(type).add(entry);
+      if (opts?.signal) {
+        opts.signal.addEventListener('abort', () => listeners.get(type)?.delete(entry), { once: true });
+      }
+    },
+    dispatchEvent(ev) {
+      const set = listeners.get(ev.type);
+      if (!set) return;
+      for (const entry of Array.from(set)) {
+        if (entry.once) set.delete(entry);
+        entry.fn(ev);
+      }
+    },
+  };
+  if (id) el.id = id;
+  return el;
+}
+
+function findMockElementById(node, targetId) {
+  if (node.id === targetId) return node;
+  for (const child of node.children) {
+    const hit = findMockElementById(child, targetId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function makeMockChromeWindow({ gBrowserInit } = {}) {
+  const root = makeMockElement('html');
+  const sidebarContainer = makeMockElement('vbox', 'sidebar-container');
+  const pageActionButtons = makeMockElement('hbox', 'page-action-buttons');
+  root.appendChild(sidebarContainer);
+  root.appendChild(pageActionButtons);
+
+  const tabContainer = makeMockElement('tabs', 'tabbrowser-tabs');
+  const winTarget = makeMockElement('window');
+
+  const win = {
+    closed: false,
+    document: {
+      documentElement: root,
+      createElement: (tag) => makeMockElement(tag),
+      createElementNS: (_ns, tag) => makeMockElement(tag),
+      createXULElement: (tag) => makeMockElement(tag),
+      getElementById: (id) => findMockElementById(root, id),
+      querySelector: () => null,
+    },
+    gBrowser: {
+      tabs: [],
+      selectedTab: null,
+      selectedBrowser: { currentURI: { spec: 'https://example.org/' } },
+      tabContainer,
+      addTab: () => ({}),
+    },
+    addEventListener: (type, fn, opts) => winTarget.addEventListener(type, fn, opts),
+    dispatchUnload: () => {
+      winTarget.dispatchEvent({ type: 'unload', target: win });
+      win.closed = true;
+    },
+  };
+  if (gBrowserInit !== undefined) {
+    win.gBrowserInit = gBrowserInit;
+  }
+  return win;
 }
 
 export async function runLayer1({ strict = process.argv.includes('--strict') } = {}) {
@@ -430,6 +620,141 @@ export async function runLayer1({ strict = process.argv.includes('--strict') } =
     return { rankedTopId: hits[0].id, multiTokenCount: multi.length };
   });
 
+  await runCheck('BreezeInit.sys.mjs: delayed-startup gating, early unload cleanup & immediate harness fallback', async () => {
+    const hadServices = Object.prototype.hasOwnProperty.call(globalThis, 'Services');
+    const prevServices = globalThis.Services;
+    const hadChromeUtils = Object.prototype.hasOwnProperty.call(globalThis, 'ChromeUtils');
+    const prevChromeUtils = globalThis.ChromeUtils;
+
+    try {
+      const prefs = makeMockPrefsBranch({
+        'breeze.theme.id': 'github',
+        'breeze.theme.look': 'dark',
+        'sidebar.verticalTabs': true,
+        'sidebar.position_start': true,
+        'breeze.sleep.dimSleepingTabs': true,
+      });
+      const obs = makeMockObserverService();
+      const idleQueue = [];
+      const flushIdle = () => {
+        while (idleQueue.length > 0) {
+          const fn = idleQueue.shift();
+          fn();
+        }
+      };
+
+      const moduleMap = new Map([
+        ['BreezeSpaces.sys.mjs', await import('../overlay/browser/components/breeze/BreezeSpaces.sys.mjs')],
+        ['BreezeTabSleep.sys.mjs', await import('../overlay/browser/components/breeze/BreezeTabSleep.sys.mjs')],
+        ['BreezeShield.sys.mjs', await import('../overlay/browser/components/breeze/BreezeShield.sys.mjs')],
+        ['BreezeCurtainParent.sys.mjs', await import('../overlay/browser/components/breeze/BreezeCurtainParent.sys.mjs')],
+        ['BreezeDuskParent.sys.mjs', await import('../overlay/browser/components/breeze/BreezeDuskParent.sys.mjs')],
+        ['BreezeCommandBar.sys.mjs', await import('../overlay/browser/components/breeze/BreezeCommandBar.sys.mjs')],
+      ]);
+
+      globalThis.Services = { prefs, obs };
+      globalThis.ChromeUtils = {
+        defineESModuleGetters(target, spec) {
+          for (const [prop, uri] of Object.entries(spec)) {
+            const filename = String(uri).split('/').pop();
+            const mod = moduleMap.get(filename);
+            if (!mod) throw new Error(`Unexpected lazy module in BreezeInit: ${uri}`);
+            Object.defineProperty(target, prop, {
+              configurable: true,
+              enumerable: true,
+              get: () => mod[prop],
+            });
+          }
+        },
+        idleDispatch(fn) {
+          idleQueue.push(fn);
+        },
+      };
+
+      const { initBreezeWindow } = await import(
+        `../overlay/browser/components/breeze/BreezeInit.sys.mjs?layer1=${Date.now()}`
+      );
+
+      // Path 1: Delayed startup pending (gBrowserInit.delayedStartupFinished === false)
+      const win1 = makeMockChromeWindow({ gBrowserInit: { delayedStartupFinished: false } });
+      const otherWin = makeMockChromeWindow({ gBrowserInit: { delayedStartupFinished: false } });
+      initBreezeWindow(win1);
+
+      assert.equal(win1.document.documentElement.getAttribute('breeze-theme'), 'github');
+      assert.equal(win1.document.documentElement.getAttribute('breeze-look'), 'dark');
+      assert.equal(win1.document.documentElement.getAttribute('breeze-tabs-layout'), 'vertical');
+      assert.equal(win1.document.documentElement.getAttribute('breeze-sidebar-side'), 'start');
+
+      assert.equal(obs.countObservers('browser-delayed-startup-finished'), 1);
+      assert.equal(idleQueue.length, 0);
+      assert.equal(win1.document.getElementById('breeze-space-dock'), null);
+      assert.equal(win1.document.getElementById('breeze-shield-indicator'), null);
+      assert.equal(win1.document.getElementById('breeze-keyset'), null);
+      assert.equal(win1.document.documentElement.getAttribute('breeze-dim-sleeping'), null);
+
+      // Wrong subject must be ignored
+      obs.notifyObservers(otherWin, 'browser-delayed-startup-finished');
+      assert.equal(obs.countObservers('browser-delayed-startup-finished'), 1);
+      assert.equal(idleQueue.length, 0);
+      assert.equal(win1.document.getElementById('breeze-space-dock'), null);
+
+      // Matching subject schedules deferred attach via idleDispatch
+      obs.notifyObservers(win1, 'browser-delayed-startup-finished');
+      assert.equal(obs.countObservers('browser-delayed-startup-finished'), 0);
+      assert.equal(idleQueue.length, 1);
+      assert.equal(win1.document.getElementById('breeze-space-dock'), null);
+
+      flushIdle();
+      assert.ok(win1.document.getElementById('breeze-space-dock'));
+      assert.ok(win1.document.getElementById('breeze-shield-indicator'));
+      assert.ok(win1.document.getElementById('breeze-keyset'));
+      assert.equal(win1.document.documentElement.getAttribute('breeze-dim-sleeping'), 'true');
+      win1.dispatchUnload();
+      assert.equal(win1.document.getElementById('breeze-space-dock'), null);
+      assert.equal(win1.document.getElementById('breeze-shield-indicator'), null);
+      assert.equal(win1.document.getElementById('breeze-keyset'), null);
+
+      // Path 2: Early unload before browser-delayed-startup-finished
+      const win2 = makeMockChromeWindow({ gBrowserInit: { delayedStartupFinished: false } });
+      initBreezeWindow(win2);
+      assert.equal(obs.countObservers('browser-delayed-startup-finished'), 1);
+      assert.equal(win2.document.documentElement.getAttribute('breeze-theme'), 'github');
+      win2.dispatchUnload();
+      assert.equal(obs.countObservers('browser-delayed-startup-finished'), 0);
+      obs.notifyObservers(win2, 'browser-delayed-startup-finished');
+      assert.equal(idleQueue.length, 0);
+      flushIdle();
+      assert.equal(win2.document.getElementById('breeze-space-dock'), null);
+      assert.equal(win2.document.getElementById('breeze-shield-indicator'), null);
+      assert.equal(win2.document.getElementById('breeze-keyset'), null);
+      assert.equal(win2.document.documentElement.getAttribute('breeze-dim-sleeping'), null);
+
+      // Path 3: Already finished / minimal harness startup (delayedStartupFinished === true or missing gBrowserInit)
+      for (const gBrowserInit of [{ delayedStartupFinished: true }, undefined]) {
+        const win3 = makeMockChromeWindow({ gBrowserInit });
+        initBreezeWindow(win3);
+        assert.equal(win3.document.documentElement.getAttribute('breeze-theme'), 'github');
+        assert.equal(win3.document.documentElement.getAttribute('breeze-tabs-layout'), 'vertical');
+        assert.equal(obs.countObservers('browser-delayed-startup-finished'), 0);
+        assert.equal(idleQueue.length, 1);
+        assert.equal(win3.document.getElementById('breeze-space-dock'), null);
+        flushIdle();
+        assert.ok(win3.document.getElementById('breeze-space-dock'));
+        assert.ok(win3.document.getElementById('breeze-shield-indicator'));
+        assert.ok(win3.document.getElementById('breeze-keyset'));
+        assert.equal(win3.document.documentElement.getAttribute('breeze-dim-sleeping'), 'true');
+        win3.dispatchUnload();
+      }
+
+      return { pathsVerified: 3, remainingDelayedObservers: obs.countObservers('browser-delayed-startup-finished') };
+    } finally {
+      if (hadServices) globalThis.Services = prevServices;
+      else delete globalThis.Services;
+      if (hadChromeUtils) globalThis.ChromeUtils = prevChromeUtils;
+      else delete globalThis.ChromeUtils;
+    }
+  });
+
   await runCheck('Anti-Zen CSS, JS & Chrome XHTML CSP detectors catch synthetic violations (zero false negatives)', () => {
     const badCss = `
       #sidebar-main { backdrop-filter: blur(20px); transition: background-color 120ms ease; }
@@ -549,6 +874,7 @@ export async function runLayer1({ strict = process.argv.includes('--strict') } =
       'overlay/browser/components/breeze/test/unit/test_breeze_phase2_sleep_and_spaces.js',
       'overlay/browser/components/breeze/test/unit/test_breeze_phase3_shield_curtain_dusk.js',
       'overlay/browser/components/breeze/test/unit/test_breeze_phase5_commandbar.js',
+      'overlay/browser/components/breeze/test/unit/test_breeze_init_lifecycle.js',
       'overlay/browser/components/breeze/test/browser/browser.toml',
       'overlay/browser/components/breeze/test/browser/browser_breeze_phase0_smoke.js',
       'overlay/browser/components/breeze/test/browser/browser_breeze_phase1_ui.js',
