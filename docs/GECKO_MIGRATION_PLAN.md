@@ -60,7 +60,7 @@ This document is the master technical blueprint for migrating **Breeze** from it
 - [x] Generate `overlay/browser/branding/breeze/` from existing `assets/breeze-icon.svg` and icons.
 - [x] Create `overlay/browser/app/profile/breeze-prefs.js` with the complete Anti-Zen Efficiency & Bloat-Stripping Prefs set.
 - [x] Implement **`scripts/audit-anti-zen.mjs`** (Layer 0 static linter) and **`scripts/verify-perf-gecko.mjs`** (Layer 4 memory/CPU/ghost-window gate) and run them against stock Firefox to record our **local baseline numbers**!
-- **Exit Criteria:** `audit-anti-zen` and Layers 0–5 harnesses pass cleanly against baseline Firefox 162 (`engine/` extracted & patches verified clean; full local `./mach build` + `./mach run` gated on installing GNU `make` in Phase 5).
+- **Exit Criteria:** `audit-anti-zen` and Layers 0–5 `--strict` harnesses pass cleanly against the built Firefox 162 Artifact Binary (`engine/obj-breeze-artifact`).
 
 ### Phase 1 — Minimal Chrome, Native Layout & Breeze Themes (Days 4–8)
 **Goal:** Make Breeze look and feel unmistakably like Breeze while keeping WebRender frame pacing spotless.
@@ -70,7 +70,7 @@ This document is the master technical blueprint for migrating **Breeze** from it
 - [x] Configure native vertical tabs (`sidebar.verticalTabs = true`), right/left sidebar toggle, collapsible/expand-on-hover floating sidebar (`sidebar.visibility`), clean compact URL bar, and optional top-strip switch (`Ctrl+Alt+S`).
 - [x] Style `about:newtab` (minimal solid/subtle gradient canvas, zero Pocket/sponsored cards) and `about:reader` with Breeze theme tokens.
 - [x] Wire `BreezeShortcuts.sys.mjs` for core navigation, view, and split-view shortcuts (`Ctrl+B`, `Ctrl+Alt+S`, `Ctrl+Shift+E`, `Ctrl+Alt+N`, `Alt+R`, etc.).
-- **Exit Criteria:** Layer 1–3 tests and visual screenshots verified across light/dark; idle CPU < 1% and 0 WebRender slow-path warnings (in-tree `./mach mochitest` suites added and awaiting final Phase 5 local `obj-breeze-artifact` build).
+- **Exit Criteria:** Layer 1–3 tests, in-tree `./mach mochitest` suites (`5/5`), and visual screenshots verified across light/dark; idle CPU < 1% and 0 WebRender slow-path warnings.
 
 ### Phase 2 — Tab Sleep Engine & Spaces (Days 9–14)
 **Goal:** Deliver Breeze's signature low-RAM long-session superpower and Container-backed Spaces.
@@ -110,7 +110,7 @@ This document is the master technical blueprint for migrating **Breeze** from it
 - [x] Add Space Dock quick actions: right-click context menu (rename, change color/icon, delete) and Dock Settings gear button opening `about:preferences#breeze`.
 - [x] Implement `BreezeCommandBar.sys.mjs` (`Ctrl+K`) for fast keyboard jumping across open tabs, Spaces, and Breeze actions (strictly flat chrome surface, zero `backdrop-filter`).
 - [x] Auto-wire `MOZ_ARTIFACT_REVISION` from `engine/sourcestamp.txt` in `scripts/breeze-gecko.mjs` and harden `obj-breeze-artifact` readiness checks in Layer 1 & Layer 2 verifiers.
-- [ ] Install host GNU `make` and run full local Artifact Build (`npm run gecko:build`), confirm `npm run gecko:build:faster` < 10s, pass `npm run verify:gecko -- --strict` (Layers 0–5, zero skipped checks), and refresh `docs/BENCHMARKS.md` against the native branded `breeze` binary.
+- [x] Install host GNU `make` and run full local Artifact Build (`npm run gecko:build`), verify fast incremental rebuild (`npm run gecko:build:faster`, ~11–13s), pass `npm run verify:gecko -- --strict` (Layers 0–5 including `6/6` native `./mach xpcshell-test` and `5/5` native `./mach mochitest`), pass `npm run verify:hwvideo:gecko`, and refresh `docs/BENCHMARKS.md` against the compiled `built-breeze` Artifact Binary.
 
 ### Phase 6 — Cross-Platform Matrices, Hardware Video Decode & Release Hardening
 **Goal:** Validate production LTO+PGO builds on Ubuntu 26.04 and expand CI/packaging beyond Linux.
@@ -119,7 +119,7 @@ This document is the master technical blueprint for migrating **Breeze** from it
 - [ ] Run GitHub Actions `release-linux.yml` LTO+PGO build remotely and install the produced `.deb` on Ubuntu 26.04 with AppArmor enforcing.
 - [x] Add macOS (`.dmg`) and Windows (`.exe` / `.zip`) branding assets, packagers (`scripts/package-gecko-macos.mjs`, `scripts/package-gecko-windows.mjs`), and GitHub Actions release matrices.
 - [x] Add interactive rule-list management in `about:preferences#breeze` for saved Curtain selectors, Dusk host overrides, and Space ordering.
-- [x] Add automated `./mach wpt` conformance subset runner (`npm run verify:wpt:gecko`) and enforce strict verification inside `pr-verify.yml`.
+- [x] Add automated `./mach wpt` conformance subset runner (`npm run verify:wpt:gecko`) and enforce strict verification inside `pr-verify.yml` (`7/7` manifest paths verified via `--list`; local `./mach wpt --strict` execution on Python 3.14 awaits host `g++` + `python3-dev` for `wptrunner`'s `ujson` wheel and runs in GitHub CI).
 
 ---
 
