@@ -285,7 +285,7 @@ function buildDebPackage({ distDir, outDir, stageDir, version, debArch }) {
     `Architecture: ${debArch}`,
     `Installed-Size: ${installedSizeKiB}`,
     'Maintainer: Breeze Browser <hello@breezebrowser.app>',
-    'Homepage: https://github.com/breeze-browser/breeze',
+    'Homepage: https://github.com/ani-sh-arma/Breeze',
     'Provides: gnome-www-browser, www-browser',
     'Depends: libc6 (>= 2.35), libstdc++6 (>= 12), libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libgdk-pixbuf-2.0-0, libdbus-1-3, libnss3, libfontconfig1, libfreetype6, libx11-xcb1, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libdrm2, libgbm1, libegl1, libwayland-client0, libwayland-egl1, libasound2t64 | libasound2',
     'Recommends: libva2, libva-drm2, libvulkan1, libpipewire-0.3-0t64 | libpipewire-0.3-0, libpulse0, libsecret-1-0, libpci3',
