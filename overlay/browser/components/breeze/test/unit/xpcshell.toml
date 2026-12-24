@@ -14,3 +14,8 @@ breeze-appdir = "browser"
 ["test_breeze_phase7_onboarding.js"]
 ["test_breeze_phase7_spaces.js"]
 ["test_breeze_phase7_toast_sitecard.js"]
+["test_breeze_phase8_drm_prefs.js"]
+["test_breeze_phase8_l10n_a11y.js"]
+["test_breeze_phase8_link_peek.js"]
+["test_breeze_phase8_tab_archive.js"]
+["test_breeze_phase8_updater.js"]

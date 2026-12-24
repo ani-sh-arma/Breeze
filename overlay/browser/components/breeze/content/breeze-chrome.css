@@ -1044,6 +1044,137 @@
 }
 
 /* ============================================================================
+ * 4D. PHASE 8: LINK PEEK MODAL & UPDATE NOTIFICATION BANNER (ZERO BLUR)
+ * ============================================================================ */
+
+:root[breeze-theme] #breeze-peek-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10002;
+  background-color: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 36px;
+}
+
+:root[breeze-theme] .breeze-peek-card {
+  width: min(920px, calc(100vw - 72px));
+  height: min(78vh, 720px);
+  display: flex;
+  flex-direction: column;
+  background-color: var(--breeze-card-bg);
+  border: 1px solid var(--breeze-card-border);
+  border-radius: 12px;
+  overflow: hidden;
+  transition: none;
+}
+
+:root[breeze-theme] .breeze-peek-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background-color: var(--breeze-frame);
+  border-bottom: 1px solid var(--breeze-hairline);
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] .breeze-peek-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--breeze-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[breeze-theme] .breeze-peek-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] .breeze-peek-btn {
+  appearance: none;
+  background-color: var(--breeze-ground);
+  color: var(--breeze-ink);
+  border: 1px solid var(--breeze-card-border);
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: none;
+}
+
+:root[breeze-theme] .breeze-peek-btn:hover {
+  background-color: var(--breeze-tile);
+  border-color: var(--breeze-faint);
+}
+
+:root[breeze-theme] .breeze-peek-btn:focus-visible {
+  outline: 2px solid var(--breeze-accent);
+  outline-offset: -1px;
+}
+
+:root[breeze-theme] .breeze-peek-close {
+  padding: 4px 8px;
+  font-size: 14px;
+  line-height: 1.1;
+}
+
+:root[breeze-theme] .breeze-peek-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  background-color: var(--breeze-ground);
+}
+
+:root[breeze-theme] .breeze-peek-browser {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+/* Crisp solid-surface Update Banner (zero blur, zero animations) */
+:root[breeze-theme] #breeze-update-banner {
+  position: fixed;
+  top: 48px;
+  inset-inline-end: 16px;
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background-color: var(--breeze-toast-bg);
+  color: var(--breeze-ink);
+  border: 1px solid var(--breeze-toast-border);
+  border-inline-start: 3px solid var(--breeze-accent);
+  box-shadow: var(--breeze-toast-shadow, 0 8px 24px rgba(0, 0, 0, 0.28));
+  font-size: 12px;
+  transition: none;
+  animation: none;
+}
+
+:root[breeze-theme] #breeze-update-banner button {
+  appearance: none;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--breeze-card-border);
+  background-color: var(--breeze-tab-active-bg);
+  color: var(--breeze-ink);
+}
+
+/* ============================================================================
  * 5. STAGE & REDUCED MOTION
  * ============================================================================ */
 

@@ -58,6 +58,11 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     attachAppMenuEntry: `${MODULE_BASE}BreezeAbout.sys.mjs`,
     detachAppMenuEntry: `${MODULE_BASE}BreezeAbout.sys.mjs`,
     maybeOpenOnboarding: `${MODULE_BASE}BreezeOnboarding.sys.mjs`,
+    registerLinkPeekActor: `${MODULE_BASE}BreezeLinkPeekParent.sys.mjs`,
+    closeLinkPeek: `${MODULE_BASE}BreezeLinkPeekParent.sys.mjs`,
+    checkForUpdates: `${MODULE_BASE}BreezeUpdater.sys.mjs`,
+    showUpdateBanner: `${MODULE_BASE}BreezeUpdater.sys.mjs`,
+    dismissUpdateBanner: `${MODULE_BASE}BreezeUpdater.sys.mjs`,
     registerCurtainActor: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
     startElementPicker: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
     toggleUnveilPanel: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
@@ -262,6 +267,8 @@ export function initBreezeWindow(win) {
       }
       safeCall("closeCommandBar", () => lazy.closeCommandBar(win));
       safeCall("closeSiteCard", () => lazy.closeSiteCard(win));
+      safeCall("closeLinkPeek", () => lazy.closeLinkPeek(win));
+      safeCall("dismissUpdateBanner", () => lazy.dismissUpdateBanner(win));
       safeCall("closeFloatingUrlBar", () => closeFloatingUrlBar(win));
       safeCall("clearToasts", () => lazy.clearToasts(win));
       safeCall("closeUnveilPanel", () => lazy.closeUnveilPanel(win));
@@ -289,6 +296,7 @@ export function initBreezeWindow(win) {
     deferredAttached = true;
     safeCall("registerCurtainActor", () => lazy.registerCurtainActor(MODULE_BASE));
     safeCall("registerDuskActor", () => lazy.registerDuskActor(MODULE_BASE));
+    safeCall("registerLinkPeekActor", () => lazy.registerLinkPeekActor(MODULE_BASE));
     safeCall("attachSpacesController", () => lazy.attachSpacesController(win));
     safeCall("attachTabSleepController", () => lazy.attachTabSleepController(win));
     safeCall("attachShieldController", () => lazy.attachShieldController(win));
@@ -297,6 +305,16 @@ export function initBreezeWindow(win) {
       attachShortcutsController(win, buildCommandHandlers())
     );
     safeCall("maybeOpenOnboarding", () => lazy.maybeOpenOnboarding(win));
+    safeCall("checkForUpdates", () => {
+      if (typeof lazy.checkForUpdates !== "function") return;
+      Promise.resolve(lazy.checkForUpdates())
+        .then((res) => {
+          if (!unloaded && !win.closed && res?.ok && res.updateAvailable && !res.dismissed) {
+            lazy.showUpdateBanner?.(win, res);
+          }
+        })
+        .catch(() => {});
+    });
   };
 
   const scheduleDeferredAttach = () => {

@@ -34,6 +34,8 @@ const CurtainMod = importBreezeModule("BreezeCurtainParent.sys.mjs");
 const DuskMod = importBreezeModule("BreezeDuskParent.sys.mjs");
 const ShortcutsMod = importBreezeModule("BreezeShortcuts.sys.mjs");
 const OnboardingMod = importBreezeModule("BreezeOnboarding.sys.mjs");
+const ArchiveMod = importBreezeModule("BreezeTabArchive.sys.mjs");
+const UpdaterMod = importBreezeModule("BreezeUpdater.sys.mjs");
 
 const CATEGORIES = [
   {
@@ -445,6 +447,83 @@ function buildAppearanceSection() {
     )
   );
 
+  layoutCard.appendChild(
+    buildToggleRow(
+      "Link Peek (Shift+Click)",
+      "Preview http/https links in a crisp solid-surface modal before opening a tab.",
+      Services.prefs.getBoolPref("breeze.ui.linkPeek", true),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.ui.linkPeek", checked);
+      },
+      "pref-link-peek"
+    )
+  );
+
+  layoutCard.appendChild(
+    buildToggleRow(
+      "Alt+Click Split View",
+      "Open Alt+Clicked links directly beside the current tab in native Split View.",
+      Services.prefs.getBoolPref("breeze.ui.altClickSplit", true),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.ui.altClickSplit", checked);
+      },
+      "pref-alt-click-split"
+    )
+  );
+
+  layoutCard.appendChild(
+    buildToggleRow(
+      "Check for Breeze Updates",
+      "Periodically check GitHub Releases (once per 24 hours, zero telemetry) for new Breeze builds.",
+      Services.prefs.getBoolPref("breeze.updates.checkEnabled", true),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.updates.checkEnabled", checked);
+      },
+      "pref-updates-check"
+    )
+  );
+
+  const updateRow = el("div", { class: "setting-row" });
+  const updateCopy = el("div", { class: "setting-copy" });
+  updateCopy.appendChild(el("span", { class: "setting-label" }, "Software Updates"));
+  const updateDesc = el(
+    "span",
+    { class: "setting-desc", id: "pref-update-status-desc" },
+    "Check GitHub Releases manually for newer Ubuntu .deb / AppImage releases."
+  );
+  updateCopy.appendChild(updateDesc);
+  const updateBtn = el(
+    "button",
+    { type: "button", class: "btn-subtle", id: "pref-check-updates-btn" },
+    "Check Now"
+  );
+  updateBtn.addEventListener(
+    "click",
+    async () => {
+      updateBtn.disabled = true;
+      updateDesc.textContent = "Checking GitHub Releases…";
+      try {
+        const res = await UpdaterMod.checkForUpdates({ force: true, ignoreAutomation: true });
+        if (!res.ok) {
+          updateDesc.textContent = `Update check unavailable (${res.error || "offline"}).`;
+        } else if (res.updateAvailable) {
+          updateDesc.textContent = `Update available: ${res.latestVersion}`;
+          UpdaterMod.showUpdateBanner(getTopChromeWin(), res);
+        } else {
+          updateDesc.textContent = `Breeze is up to date (${res.currentVersion || "current"}).`;
+        }
+      } catch {
+        updateDesc.textContent = "Update check failed.";
+      } finally {
+        updateBtn.disabled = false;
+      }
+    },
+    { signal: sectionAc.signal }
+  );
+  updateRow.appendChild(updateCopy);
+  updateRow.appendChild(updateBtn);
+  layoutCard.appendChild(updateRow);
+
   const welcomeRow = el("div", { class: "setting-row" });
   const welcomeCopy = el("div", { class: "setting-copy" });
   welcomeCopy.appendChild(el("span", { class: "setting-label" }, "First-Run Setup"));
@@ -815,6 +894,81 @@ function buildSleepSection() {
   );
   hostCard.appendChild(form);
   wrap.appendChild(hostCard);
+
+  // Recoverable Tab Archive card (tabLifeHours auto-closed tabs)
+  const archiveCard = el("section", { class: "settings-card", id: "breeze-tab-archive-card" });
+  archiveCard.appendChild(el("h3", { class: "card-heading" }, "Archived Tabs (Auto-Closed)"));
+  const archived = ArchiveMod.loadArchivedTabs();
+  const archiveList = el("div", { class: "item-list", id: "breeze-tab-archive-list" });
+  if (archived.length === 0) {
+    archiveList.appendChild(
+      el("span", { class: "empty-note" }, "No archived tabs yet. Tabs expired by Auto-Close appear here.")
+    );
+  } else {
+    archived.forEach((entry, idx) => {
+      const row = el("div", { class: "list-row", "data-archive-url": entry.url });
+      const left = el("div", { class: "list-row-left" });
+      left.appendChild(el("span", { class: "setting-label" }, entry.title || entry.host));
+      left.appendChild(el("span", { class: "badge-muted" }, entry.host));
+      row.appendChild(left);
+
+      const actions = el("div", { class: "space-actions" });
+      const restoreBtn = el(
+        "button",
+        { type: "button", class: "btn-mini", "data-action": "restore-archived" },
+        "Restore"
+      );
+      restoreBtn.addEventListener(
+        "click",
+        () => {
+          const res = ArchiveMod.restoreArchivedTab(getTopChromeWin(), idx);
+          if (res.restored) {
+            flashSaved("Tab restored");
+            renderActiveSection();
+          }
+        },
+        { signal: sectionAc.signal }
+      );
+      const rmBtn = el(
+        "button",
+        { type: "button", class: "btn-mini", "aria-label": `Remove ${entry.host}` },
+        "×"
+      );
+      rmBtn.addEventListener(
+        "click",
+        () => {
+          ArchiveMod.removeArchivedTab(idx);
+          flashSaved("Removed from archive");
+          renderActiveSection();
+        },
+        { signal: sectionAc.signal }
+      );
+      actions.appendChild(restoreBtn);
+      actions.appendChild(rmBtn);
+      row.appendChild(actions);
+      archiveList.appendChild(row);
+    });
+  }
+  archiveCard.appendChild(archiveList);
+
+  if (archived.length > 0) {
+    const clearArchiveBtn = el(
+      "button",
+      { type: "button", class: "btn-danger", id: "breeze-clear-archive-btn" },
+      "Clear Archive"
+    );
+    clearArchiveBtn.addEventListener(
+      "click",
+      () => {
+        ArchiveMod.clearArchivedTabs();
+        flashSaved("Tab archive cleared");
+        renderActiveSection();
+      },
+      { signal: sectionAc.signal }
+    );
+    archiveCard.appendChild(clearArchiveBtn);
+  }
+  wrap.appendChild(archiveCard);
   return wrap;
 }
 

@@ -26,6 +26,7 @@
     "pack:gecko:linux": "node scripts/package-gecko-linux.mjs",
     "pack:gecko:macos": "node scripts/package-gecko-macos.mjs",
     "pack:gecko:windows": "node scripts/package-gecko-windows.mjs",
+    "pack:apt:repo": "node scripts/publish-apt-repo.mjs",
     "bench:gecko": "node scripts/bench-gecko-compare.mjs",
     "audit:static": "node scripts/audit-anti-zen.mjs",
     "verify:unit:gecko": "node scripts/verify-layer1-unit.mjs",
@@ -33,6 +34,7 @@
     "test:e2e:gecko": "node scripts/verify-layer3-e2e-visual.mjs",
     "verify:perf:gecko": "node scripts/verify-perf-gecko.mjs",
     "verify:hwvideo:gecko": "node scripts/verify-hwvideo-wayland.mjs",
+    "verify:drm:gecko": "node scripts/verify-drm-linux.mjs",
     "verify:wpt:gecko": "node scripts/verify-wpt-subset.mjs",
     "verify:compliance": "node scripts/verify-layer5-compliance.mjs",
     "verify:gecko": "node scripts/verify-all-gecko.mjs"

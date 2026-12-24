@@ -35,9 +35,11 @@ pref("browser.tabs.fadeOutExplicitlyUnloadedTabs", true);
 // 2. WEBRENDER & LINUX HARDWARE EFFICIENCY (ZERO GPU-TAXING CHROME)
 // ============================================================================
 
-// Keep native Linux hardware video decode (VA-API + DMA-BUF + Vulkan Video).
+// Keep native Linux hardware video decode (VA-API + DMA-BUF + Vulkan Video) and Linux EME/Widevine DRM.
 pref("media.ffmpeg.vaapi.enabled", true);
 pref("media.hardware-video-decoding.enabled", true);
+pref("media.eme.enabled", true);
+pref("media.gmp-widevinecdm.enabled", true);
 pref("gfx.webrender.all", false); // Respect safe HW detection; never force software
 pref("widget.gtk.rounded-bottom-corners.enabled", false); // Avoid Linux WebRender scroll chop
 
@@ -172,5 +174,13 @@ pref("breeze.tabs.pinsGoHome", false); // Return pinned tab to its saved home UR
 pref("breeze.ui.showToasts", true); // Lightweight non-animated action toast confirmations
 pref("breeze.onboarding.completed", false); // Shown once on first run for real desktop profiles
 pref("breeze.onboarding.suppressAutoOpen", false); // Explicit opt-out for automated/headless profiles
+
+// Phase 8: Commercial Readiness & Power-User Polish (Link Peek, Tab Archive, Updates)
+pref("breeze.ui.linkPeek", true); // Shift+Click opens solid-surface Link Peek preview modal
+pref("breeze.ui.altClickSplit", true); // Alt+Click opens link directly in native Split View
+pref("breeze.sleep.archivedTabs", "[]"); // Recoverable archive for tabLifeHours auto-closed tabs (max 50)
+pref("breeze.updates.checkEnabled", true); // Privacy-first 24h GitHub Releases check (skipped in automation/headless)
+pref("breeze.updates.lastCheckSec", 0);
+pref("breeze.updates.dismissedVersion", "");
 
 pref("breeze.log.level", "Warn");
