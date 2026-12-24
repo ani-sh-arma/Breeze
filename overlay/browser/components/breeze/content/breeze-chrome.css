@@ -14,9 +14,14 @@
   color: var(--breeze-ink);
   --breeze-space-accent: transparent;
   --breeze-space-pip: #737885;
-  --tab-border-radius: 9px;
+  --breeze-radius-xs: 6px;
+  --breeze-radius-sm: 8px;
+  --breeze-radius-md: 10px;
+  --breeze-radius-lg: 12px;
+  --breeze-sidebar-pad: 8px;
+  --tab-border-radius: 8px;
   --toolbarbutton-border-radius: 8px;
-  --urlbar-icon-border-radius: 7px;
+  --urlbar-icon-border-radius: 6px;
 }
 
 /* ============================================================================
@@ -59,7 +64,7 @@
 :root[breeze-theme] #urlbar .urlbar-background {
   background-color: var(--breeze-url-bg) !important;
   border: 1px solid var(--breeze-card-border) !important;
-  border-radius: 9px !important;
+  border-radius: var(--breeze-radius-sm) !important;
   box-shadow: none !important;
 }
 
@@ -90,12 +95,12 @@
   background-color: var(--breeze-card-bg) !important;
   color: var(--breeze-ink) !important;
   border-top: 1px solid var(--breeze-hairline) !important;
-  border-bottom-left-radius: 10px !important;
-  border-bottom-right-radius: 10px !important;
+  border-bottom-left-radius: var(--breeze-radius-md) !important;
+  border-bottom-right-radius: var(--breeze-radius-md) !important;
 }
 
 :root[breeze-theme] .urlbarView-row {
-  border-radius: 7px !important;
+  border-radius: var(--breeze-radius-xs) !important;
   margin-inline: 6px !important;
 }
 
@@ -112,7 +117,7 @@
   color: var(--breeze-safe);
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--breeze-radius-xs);
   padding: 0;
   margin-inline: 2px;
   display: inline-flex;
@@ -158,7 +163,7 @@
 
 :root[breeze-theme] .toolbarbutton-1 > .toolbarbutton-icon,
 :root[breeze-theme] .toolbarbutton-1 > .toolbarbutton-badge-stack {
-  border-radius: 8px !important;
+  border-radius: var(--breeze-radius-sm) !important;
 }
 
 :root[breeze-theme] .toolbarbutton-1:hover > .toolbarbutton-icon,
@@ -199,29 +204,88 @@
   padding-block: 1.5px !important;
 }
 
+:root[breeze-theme] #vertical-tabs .tabbrowser-tab {
+  padding-inline: var(--breeze-sidebar-pad) !important;
+  padding-block: 2px !important;
+  margin: 0 !important;
+}
+
+:root[breeze-theme] #vertical-tabs .tabbrowser-tab .tab-background {
+  border-radius: var(--breeze-radius-sm) !important;
+  margin: 0 !important;
+}
+
+:root[breeze-theme] #vertical-tabs .tabbrowser-tab .tab-content {
+  padding-inline: 8px !important;
+  gap: 8px !important;
+  min-height: 32px !important;
+}
+
+:root[breeze-theme] #vertical-tabs .tabbrowser-tab .tab-close-button {
+  border-radius: var(--breeze-radius-xs) !important;
+  margin-inline-end: 0 !important;
+}
+
+:root[breeze-theme] #vertical-tabs .tabbrowser-tab .tab-context-line {
+  border-radius: 999px !important;
+  margin-inline: 6px !important;
+}
+
+:root[breeze-theme] #vertical-tabs #tabs-newtab-button {
+  margin-inline: var(--breeze-sidebar-pad) !important;
+  border-radius: var(--breeze-radius-sm) !important;
+}
+
 :root[breeze-theme][breeze-roomy-tabs="true"] .tabbrowser-tab {
   min-height: 38px !important;
   padding-block: 3px !important;
 }
 
+:root[breeze-theme] .tabbrowser-tab[selected],
 :root[breeze-theme] .tabbrowser-tab[selected="true"],
+:root[breeze-theme] .tabbrowser-tab[visuallyselected],
 :root[breeze-theme] .tabbrowser-tab[visuallyselected="true"] {
+  --tab-selected-textcolor: var(--breeze-ink);
   color: var(--breeze-ink) !important;
   font-weight: 500;
 }
 
+:root[breeze-theme] .tabbrowser-tab[selected] .tab-label,
+:root[breeze-theme] .tabbrowser-tab[selected="true"] .tab-label,
+:root[breeze-theme] .tabbrowser-tab[visuallyselected] .tab-label,
+:root[breeze-theme] .tabbrowser-tab[visuallyselected="true"] .tab-label,
+:root[breeze-theme] .tabbrowser-tab[selected] .tab-text,
+:root[breeze-theme] .tabbrowser-tab[selected="true"] .tab-text,
+:root[breeze-theme] .tabbrowser-tab[visuallyselected] .tab-text,
+:root[breeze-theme] .tabbrowser-tab[visuallyselected="true"] .tab-text {
+  color: var(--breeze-ink) !important;
+}
+
+:root[breeze-theme] .tabbrowser-tab .tab-close-button {
+  color: var(--breeze-muted) !important;
+  fill: currentColor !important;
+}
+
+:root[breeze-theme] .tabbrowser-tab[selected] .tab-close-button:hover,
+:root[breeze-theme] .tabbrowser-tab .tab-close-button:hover {
+  color: var(--breeze-ink) !important;
+  background-color: var(--breeze-hover) !important;
+}
+
 :root[breeze-theme] .tabbrowser-tab .tab-background {
-  border-radius: 9px !important;
+  border-radius: var(--breeze-radius-sm) !important;
   box-shadow: none !important;
   border: 1px solid transparent !important;
   transition: opacity 110ms ease;
 }
 
-:root[breeze-theme] .tabbrowser-tab:hover:not([selected="true"]) .tab-background {
+:root[breeze-theme] .tabbrowser-tab:hover:not([selected]) .tab-background {
   background-color: var(--breeze-hover) !important;
 }
 
+:root[breeze-theme] .tabbrowser-tab[selected] .tab-background,
 :root[breeze-theme] .tabbrowser-tab[selected="true"] .tab-background,
+:root[breeze-theme] .tabbrowser-tab[visuallyselected] .tab-background,
 :root[breeze-theme] .tabbrowser-tab[visuallyselected="true"] .tab-background {
   background-color: var(--breeze-tab-active-bg) !important;
   border-color: var(--breeze-card-border) !important;
@@ -229,12 +293,14 @@
 }
 
 /* Pinned / Essential tabs — clean Zen tile elevation */
+:root[breeze-theme] .tabbrowser-tab[pinned] .tab-background,
 :root[breeze-theme] .tabbrowser-tab[pinned="true"] .tab-background {
-  border-radius: 10px !important;
+  border-radius: var(--breeze-radius-md) !important;
   background-color: var(--breeze-card-bg) !important;
   border: 1px solid var(--breeze-card-border) !important;
 }
 
+:root[breeze-theme] .tabbrowser-tab[pinned][selected] .tab-background,
 :root[breeze-theme] .tabbrowser-tab[pinned="true"][selected="true"] .tab-background {
   background-color: var(--breeze-tab-active-bg) !important;
   border-color: var(--breeze-accent) !important;
@@ -279,8 +345,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 36px;
-  padding: 6px 12px 4px;
+  height: 34px;
+  padding: 6px 10px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--breeze-hairline);
   background-color: var(--breeze-sidebar-bg);
@@ -335,10 +401,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
   min-height: 44px;
-  padding: 7px 10px;
+  padding: 8px var(--breeze-sidebar-pad);
   flex-shrink: 0;
   border-top: 1px solid var(--breeze-hairline);
   background-color: var(--breeze-sidebar-bg);
@@ -378,7 +444,7 @@
   width: 28px;
   height: 28px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--breeze-radius-sm);
   border: 1px solid transparent;
   background-color: transparent;
   color: var(--breeze-muted);
@@ -434,7 +500,7 @@
   background-color: var(--breeze-card-bg);
   color: var(--breeze-ink);
   border: 1px solid var(--breeze-card-border);
-  border-radius: 12px;
+  border-radius: var(--breeze-radius-lg);
   box-shadow: var(--breeze-float-shadow, 0 10px 28px rgba(0, 0, 0, 0.28));
   overflow: hidden;
 }
@@ -463,7 +529,7 @@
   line-height: 1;
   cursor: pointer;
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: var(--breeze-radius-xs);
 }
 
 :root[breeze-theme] .breeze-card-close:hover {
@@ -492,7 +558,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: var(--breeze-radius-sm);
   background-color: var(--breeze-tile);
   border: 1px solid var(--breeze-hairline);
 }
@@ -523,7 +589,7 @@
 :root[breeze-theme] .breeze-card-action,
 :root[breeze-theme] .breeze-card-danger {
   appearance: none;
-  border-radius: 7px;
+  border-radius: var(--breeze-radius-xs);
   padding: 4px 9px;
   font-size: 11.5px;
   font-weight: 600;
@@ -580,7 +646,7 @@
 :root[breeze-theme] .breeze-space-menu-input {
   width: 100%;
   box-sizing: border-box;
-  border-radius: 7px;
+  border-radius: var(--breeze-radius-xs);
   border: 1px solid var(--breeze-card-border);
   background-color: var(--breeze-tile);
   color: var(--breeze-ink);
@@ -601,7 +667,7 @@
   width: 24px;
   height: 24px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: var(--breeze-radius-xs);
   border: 1px solid var(--breeze-hairline);
   background-color: var(--breeze-tile);
   color: var(--breeze-muted);
@@ -664,7 +730,7 @@
   background-color: var(--breeze-card-bg);
   color: var(--breeze-ink);
   border: 1px solid var(--breeze-card-border);
-  border-radius: 12px;
+  border-radius: var(--breeze-radius-lg);
   box-shadow: var(--breeze-float-shadow, 0 12px 32px rgba(0, 0, 0, 0.34));
   overflow: hidden;
   transition: opacity 110ms ease, transform 110ms ease;
@@ -696,7 +762,7 @@
   color: var(--breeze-muted);
   background-color: var(--breeze-tile);
   border: 1px solid var(--breeze-hairline);
-  border-radius: 5px;
+  border-radius: var(--breeze-radius-xs);
   padding: 2px 6px;
 }
 
@@ -724,7 +790,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--breeze-radius-sm);
   border: 1px solid transparent;
   background-color: transparent;
   color: var(--breeze-ink);
@@ -784,12 +850,13 @@
   color: var(--breeze-muted);
   background-color: var(--breeze-tile);
   border: 1px solid var(--breeze-hairline);
-  border-radius: 6px;
+  border-radius: var(--breeze-radius-xs);
   padding: 2px 7px;
 }
 
 /* ============================================================================
- * 4C. PHASE 7: COMPACT MODE, FLOATING URL BAR, ESSENTIALS GRID & SITE CARD
+ * 4C. PHASE 7 & 9D: COMPACT MODE, ZERO-STRIP FLOATING SIDEBAR, SIDEBAR URL BAR,
+ *     CENTERED FLOATING URL MODAL, ESSENTIALS GRID & SITE CARD
  * ============================================================================ */
 
 /* Sidebar width presets (S: 190px, M: 240px, L: 300px — zero width transition) */
@@ -810,8 +877,261 @@
   min-width: var(--breeze-sidebar-width, 240px);
 }
 
-/* Compact auto-hiding top toolbar (compositor-only opacity + transform <= 110ms) */
-:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox {
+/* Zero-strip floating sidebar drawer (compositor-only transform + opacity <= 120ms) */
+:root[breeze-theme][breeze-floating-sidebar="true"] #sidebar-container:not([hidden]) {
+  position: fixed !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  inset-inline-start: 0 !important;
+  width: var(--breeze-sidebar-width, 240px) !important;
+  min-width: var(--breeze-sidebar-width, 240px) !important;
+  max-width: var(--breeze-sidebar-width, 240px) !important;
+  z-index: 9100 !important;
+  box-shadow: var(--breeze-float-shadow, 0 12px 32px rgba(0, 0, 0, 0.36)) !important;
+  border-inline-end: 1px solid var(--breeze-card-border) !important;
+  transition: transform 120ms ease, opacity 120ms ease !important;
+}
+
+:root[breeze-theme][breeze-floating-sidebar="true"]:not([breeze-sidebar-revealed="true"]) #sidebar-container:not([hidden]) {
+  transform: translateX(-100%) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+:root[breeze-theme][breeze-floating-sidebar="true"][breeze-sidebar-side="end"] #sidebar-container:not([hidden]) {
+  inset-inline-start: auto !important;
+  inset-inline-end: 0 !important;
+  border-inline-end: none !important;
+  border-inline-start: 1px solid var(--breeze-card-border) !important;
+}
+
+:root[breeze-theme][breeze-floating-sidebar="true"][breeze-sidebar-side="end"]:not([breeze-sidebar-revealed="true"]) #sidebar-container:not([hidden]) {
+  transform: translateX(100%) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+:root[breeze-theme][breeze-floating-sidebar="true"][breeze-sidebar-revealed="true"] #sidebar-container:not([hidden]) {
+  transform: translateX(0) !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+:root[breeze-theme][breeze-floating-sidebar="true"] #sidebar-splitter {
+  display: none !important;
+  width: 0 !important;
+}
+
+:root[breeze-theme] #breeze-sidebar-hover-edge {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  inset-inline-start: 0;
+  width: 10px;
+  z-index: 9050;
+  background: transparent;
+  pointer-events: auto;
+}
+
+:root[breeze-theme][breeze-sidebar-side="end"] #breeze-sidebar-hover-edge {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #breeze-sidebar-hover-edge,
+:root[breeze-theme][breeze-sidebar-revealed="true"] #breeze-sidebar-hover-edge {
+  display: none !important;
+}
+
+/* Sidebar URL Bar (Zen-style navigation row + URL pill inside #sidebar-container) */
+:root[breeze-theme] #breeze-sidebar-urlbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px var(--breeze-sidebar-pad) 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--breeze-hairline);
+  background-color: var(--breeze-sidebar-bg);
+  box-sizing: border-box;
+}
+
+:root[breeze-theme]:not([breeze-sidebar-urlbar="true"]) #breeze-sidebar-urlbar,
+:root[breeze-theme][breeze-tabs-layout="top"] #breeze-sidebar-urlbar {
+  display: none !important;
+}
+
+:root[breeze-theme] .breeze-sb-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+:root[breeze-theme] .breeze-sb-nav-btn,
+:root[breeze-theme] .breeze-sb-icon-btn {
+  appearance: none !important;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--breeze-radius-sm);
+  border: 1px solid transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  color: var(--breeze-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 110ms ease;
+}
+
+:root[breeze-theme] .breeze-sb-nav-btn:hover:not(:disabled),
+:root[breeze-theme] .breeze-sb-icon-btn:hover:not(:disabled) {
+  background-color: var(--breeze-hover) !important;
+  color: var(--breeze-ink);
+}
+
+:root[breeze-theme] .breeze-sb-nav-btn:focus-visible,
+:root[breeze-theme] .breeze-sb-icon-btn:focus-visible,
+:root[breeze-theme] .breeze-sb-url-pill:focus-visible,
+:root[breeze-theme] .breeze-sb-copy-btn:focus-visible {
+  outline: 2px solid var(--breeze-accent);
+  outline-offset: 1px;
+}
+
+:root[breeze-theme] .breeze-sb-nav-btn:disabled,
+:root[breeze-theme] .breeze-sb-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+:root[breeze-theme] .breeze-sb-spacer {
+  flex: 1 1 auto;
+}
+
+:root[breeze-theme] #breeze-sb-shield[data-shield-state="active"] {
+  color: var(--breeze-safe);
+}
+
+:root[breeze-theme] #breeze-sb-shield[data-shield-state="paused"] {
+  color: var(--breeze-unsafe);
+}
+
+:root[breeze-theme] #breeze-sb-pin[aria-pressed="true"] {
+  color: var(--breeze-accent) !important;
+  background-color: var(--breeze-accent-soft) !important;
+}
+
+:root[breeze-theme] .breeze-sb-url-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+:root[breeze-theme] .breeze-sb-url-pill {
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: var(--breeze-radius-md);
+  border: 1px solid var(--breeze-card-border);
+  background-color: var(--breeze-url-bg);
+  color: var(--breeze-ink);
+  font-size: 12px;
+  font-weight: 450;
+  text-align: start;
+  cursor: pointer;
+  transition: opacity 110ms ease;
+}
+
+:root[breeze-theme] .breeze-sb-url-pill:hover {
+  background-color: var(--breeze-tile);
+  border-color: var(--breeze-faint);
+}
+
+:root[breeze-theme] .breeze-sb-url-pill[data-placeholder="true"] .breeze-sb-url-label {
+  color: var(--breeze-muted);
+}
+
+:root[breeze-theme] .breeze-sb-url-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root[breeze-theme] .breeze-sb-copy-btn {
+  appearance: none !important;
+  width: 28px;
+  height: 32px;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: var(--breeze-radius-sm);
+  border: 1px solid transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  color: var(--breeze-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 110ms ease;
+}
+
+:root[breeze-theme] .breeze-sb-copy-btn:hover {
+  background-color: var(--breeze-hover) !important;
+  color: var(--breeze-ink);
+}
+
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) #breeze-sidebar-urlbar {
+  padding-inline: 4px;
+  align-items: center;
+}
+
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-url-row,
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-spacer {
+  display: none;
+}
+
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-nav-row {
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Collapse #navigator-toolbox to 0px when sidebar URL bar owns navigation */
+:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox {
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  overflow: visible !important;
+}
+
+:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-tabs-layout="vertical"] #nav-bar {
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  overflow: visible !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-tabs-layout="vertical"][breeze-floating-urlbar="true"] #navigator-toolbox {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+/* Compact auto-hiding top toolbar (only when sidebar URL bar is OFF) */
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"]:not([breeze-sidebar-urlbar="true"]) #navigator-toolbox {
   position: fixed;
   top: 0;
   inset-inline: 0;
@@ -821,58 +1141,126 @@
   transition: opacity 110ms ease, transform 110ms ease;
 }
 
-:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox:hover,
-:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox:focus-within,
-:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox:has(#urlbar[open]),
-:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox:has(#urlbar[focused="true"]) {
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"]:not([breeze-sidebar-urlbar="true"]) #navigator-toolbox:hover,
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"]:not([breeze-sidebar-urlbar="true"]) #navigator-toolbox:focus-within,
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"]:not([breeze-sidebar-urlbar="true"]) #navigator-toolbox:has(#urlbar[open]),
+:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"]:not([breeze-sidebar-urlbar="true"]) #navigator-toolbox:has(#urlbar[focused="true"]) {
   opacity: 1;
   transform: translateY(0);
 }
 
-:root[breeze-theme][breeze-compact-toolbar="true"][breeze-tabs-layout="vertical"][breeze-floating-urlbar="true"] #navigator-toolbox {
-  opacity: 1;
-  transform: none;
+/* Clear any ancestor CSS containment/transform so fixed #urlbar centers to the real viewport */
+:root[breeze-theme][breeze-floating-urlbar="true"] #navigator-toolbox,
+:root[breeze-theme][breeze-floating-urlbar="true"] #nav-bar,
+:root[breeze-theme][breeze-floating-urlbar="true"] #nav-bar-customization-target,
+:root[breeze-theme][breeze-floating-urlbar="true"] #urlbar-container {
+  opacity: 1 !important;
+  transform: none !important;
+  contain: none !important;
+  container-type: normal !important;
+  filter: none !important;
+  z-index: 9500 !important;
 }
 
-/* Floating Alt+E URL bar (native #urlbar + solid matte backdrop, zero blur) */
+/* Zen centered floating URL modal (native #urlbar + suggestions below + solid backdrop, zero blur) */
 :root[breeze-theme]:not([breeze-floating-urlbar="true"]) #breeze-floating-urlbar-backdrop {
   display: none;
 }
 
-#breeze-floating-urlbar-backdrop {
+:root[breeze-theme] #breeze-floating-urlbar-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 8999;
-  background-color: rgba(0, 0, 0, 0.35);
+  z-index: 9400;
+  background-color: rgba(0, 0, 0, 0.44);
   transition: none;
   animation: none;
 }
 
 :root[breeze-theme][breeze-floating-urlbar="true"] #urlbar {
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
   position: fixed !important;
-  top: 72px !important;
+  top: 18vh !important;
+  left: 0 !important;
+  right: 0 !important;
   inset-inline: 0 !important;
   margin-inline: auto !important;
+  margin-block: 0 !important;
+  transform: none !important;
   width: min(640px, calc(100vw - 48px)) !important;
   max-width: 640px !important;
+  height: auto !important;
+  min-height: 46px !important;
   z-index: 9500 !important;
-  box-shadow: var(--breeze-float-shadow, 0 12px 32px rgba(0, 0, 0, 0.34)) !important;
+}
+
+:root[breeze-theme][breeze-floating-urlbar="true"] #urlbar .urlbar-background {
+  background-color: var(--breeze-card-bg) !important;
+  border: 1px solid var(--breeze-accent) !important;
+  border-radius: var(--breeze-radius-lg) !important;
+  box-shadow: var(--breeze-float-shadow, 0 14px 36px rgba(0, 0, 0, 0.42)) !important;
+}
+
+:root[breeze-theme][breeze-floating-urlbar="true"] #urlbar .urlbar-input-container {
+  min-height: 44px !important;
+  padding-inline: 12px !important;
+  gap: 6px !important;
+}
+
+:root[breeze-theme][breeze-floating-urlbar="true"] #urlbar #urlbar-input {
+  font-size: 14px !important;
+}
+
+:root[breeze-theme][breeze-floating-urlbar="true"] #urlbar .urlbarView {
+  position: relative !important;
+  width: 100% !important;
+  margin: 0 !important;
+  padding: 6px !important;
+  max-height: 52vh !important;
+  overflow-y: auto !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  background-color: var(--breeze-card-bg) !important;
+  border-top: 1px solid var(--breeze-hairline) !important;
+  border-radius: 0 0 var(--breeze-radius-lg) var(--breeze-radius-lg) !important;
+}
+
+:root[breeze-theme] #breeze-urlbar-bang-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  margin-inline-end: 6px;
+  border-radius: var(--breeze-radius-xs);
+  background-color: var(--breeze-accent-soft);
+  color: var(--breeze-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] #breeze-urlbar-bang-badge[hidden] {
+  display: none !important;
 }
 
 /* Zen Essentials Grid for native vertical pinned tabs */
-:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"] {
+:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"]:not(:empty) {
   display: flex !important;
   flex-wrap: wrap !important;
   gap: 6px !important;
-  padding: 6px 8px 8px !important;
+  padding: 6px var(--breeze-sidebar-pad) 8px !important;
   margin-bottom: 4px !important;
   border-bottom: 1px solid var(--breeze-hairline) !important;
 }
 
-:root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"]:empty {
+:root[breeze-theme] #pinned-tabs-container[orient="vertical"]:empty {
+  display: none !important;
+  min-height: 0 !important;
+  height: 0 !important;
   padding: 0 !important;
-  margin-bottom: 0 !important;
-  border-bottom: none !important;
+  margin: 0 !important;
+  border: none !important;
 }
 
 :root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"] .tabbrowser-tab[pinned="true"] {
@@ -902,7 +1290,7 @@
   display: none !important;
 }
 
-:root[breeze-theme][breeze-essentials-grid="true"] #sidebar-container:has(sidebar-main:not([expanded])) #pinned-tabs-container[orient="vertical"] {
+:root[breeze-theme][breeze-essentials-grid="true"] #sidebar-container:has(sidebar-main:not([expanded])) #pinned-tabs-container[orient="vertical"]:not(:empty) {
   flex-direction: column !important;
   align-items: center !important;
   padding-inline: 4px !important;
@@ -981,7 +1369,7 @@
   font-size: 10.5px;
   font-weight: 600;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--breeze-radius-xs);
   background-color: var(--breeze-ground);
   border: 1px solid var(--breeze-hairline);
   color: var(--breeze-muted);
@@ -1019,7 +1407,7 @@
   border: 1px solid var(--breeze-toast-border);
   border-inline-start: 3px solid var(--breeze-accent);
   box-shadow: var(--breeze-toast-shadow, 0 8px 24px rgba(0, 0, 0, 0.28));
-  border-radius: 9px;
+  border-radius: var(--breeze-radius-sm);
   padding: 8px 14px;
   font-size: 12px;
   font-weight: 500;
@@ -1065,7 +1453,7 @@
   flex-direction: column;
   background-color: var(--breeze-card-bg);
   border: 1px solid var(--breeze-card-border);
-  border-radius: 12px;
+  border-radius: var(--breeze-radius-lg);
   overflow: hidden;
   transition: none;
 }
@@ -1102,7 +1490,7 @@
   background-color: var(--breeze-ground);
   color: var(--breeze-ink);
   border: 1px solid var(--breeze-card-border);
-  border-radius: 7px;
+  border-radius: var(--breeze-radius-xs);
   padding: 4px 10px;
   font-size: 11.5px;
   font-weight: 500;
@@ -1151,7 +1539,7 @@
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--breeze-radius-md);
   background-color: var(--breeze-toast-bg);
   color: var(--breeze-ink);
   border: 1px solid var(--breeze-toast-border);
@@ -1164,7 +1552,7 @@
 
 :root[breeze-theme] #breeze-update-banner button {
   appearance: none;
-  border-radius: 7px;
+  border-radius: var(--breeze-radius-xs);
   padding: 4px 9px;
   font-size: 11.5px;
   font-weight: 600;
@@ -1180,8 +1568,10 @@
 
 /* Stage background (strictly NO border-radius or clip-path on live viewport!) */
 :root[breeze-theme] #tabbrowser-tabbox,
-:root[breeze-theme] #tabbrowser-tabpanels {
+:root[breeze-theme] #tabbrowser-tabpanels,
+:root[breeze-theme] .browserContainer {
   background-color: var(--breeze-ground) !important;
+  border-radius: 0 !important;
 }
 
 /* Clean crisp panels / popovers */
@@ -1189,7 +1579,7 @@
   --panel-background: var(--breeze-card-bg);
   --panel-color: var(--breeze-ink);
   --panel-border-color: var(--breeze-card-border);
-  --panel-border-radius: 10px;
+  --panel-border-radius: var(--breeze-radius-md);
 }
 
 /* Reduced motion / explicit animation kill switch */

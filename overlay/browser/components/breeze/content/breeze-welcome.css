@@ -24,6 +24,10 @@
   --breeze-accent-soft: rgba(47, 129, 247, 0.18);
   --breeze-tab-active-bg: #21262d;
   --breeze-float-shadow: 0 10px 28px rgba(1, 4, 9, 0.62), 0 1px 4px rgba(1, 4, 9, 0.36);
+  --breeze-radius-xs: 6px;
+  --breeze-radius-sm: 8px;
+  --breeze-radius-md: 10px;
+  --breeze-radius-lg: 12px;
 }
 
 :root[breeze-look="light"] {
@@ -58,9 +62,9 @@ body {
   max-width: 680px;
   background-color: var(--breeze-card-bg);
   border: 1px solid var(--breeze-card-border);
-  border-radius: 16px;
+  border-radius: var(--breeze-radius-lg);
   box-shadow: var(--breeze-float-shadow);
-  padding: 26px 28px 24px;
+  padding: 24px 28px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -89,7 +93,7 @@ body {
 .welcome-mark {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--breeze-radius-md);
   background-color: var(--breeze-accent-soft);
   border: 1px solid var(--breeze-accent);
   color: var(--breeze-accent);
@@ -164,7 +168,7 @@ body {
   font-family: inherit;
   background-color: var(--breeze-tile);
   border: 1.5px solid var(--breeze-card-border);
-  border-radius: 10px;
+  border-radius: var(--breeze-radius-md);
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -187,7 +191,7 @@ body {
 
 .theme-preview {
   height: 40px;
-  border-radius: 7px;
+  border-radius: var(--breeze-radius-xs);
   border: 1px solid var(--breeze-hairline);
   display: grid;
   grid-template-columns: 30% 1fr;
@@ -228,7 +232,7 @@ body {
 .segmented {
   display: inline-flex;
   padding: 3px;
-  border-radius: 9px;
+  border-radius: var(--breeze-radius-sm);
   background-color: var(--breeze-frame);
   border: 1px solid var(--breeze-card-border);
   gap: 2px;
@@ -239,7 +243,7 @@ body {
   appearance: none;
   font-family: inherit;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--breeze-radius-xs);
   padding: 4px 11px;
   font-size: 12px;
   font-weight: 550;
@@ -280,7 +284,7 @@ body {
   font-family: inherit;
   background-color: var(--breeze-tile);
   border: 1.5px solid var(--breeze-card-border);
-  border-radius: 10px;
+  border-radius: var(--breeze-radius-md);
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -304,7 +308,7 @@ body {
 .layout-thumb {
   width: 100%;
   height: 54px;
-  border-radius: 7px;
+  border-radius: var(--breeze-radius-xs);
   background-color: var(--breeze-frame);
   border: 1px solid var(--breeze-hairline);
   display: flex;
@@ -365,7 +369,7 @@ body {
   justify-content: center;
   gap: 8px;
   padding: 9px 12px;
-  border-radius: 9px;
+  border-radius: var(--breeze-radius-sm);
   background-color: var(--breeze-tile);
   border: 1px solid var(--breeze-card-border);
   color: var(--breeze-ink);
@@ -403,7 +407,7 @@ body {
 .btn-subtle {
   appearance: none;
   font-family: inherit;
-  border-radius: 9px;
+  border-radius: var(--breeze-radius-sm);
   padding: 8px 16px;
   font-size: 13px;
   font-weight: 600;
