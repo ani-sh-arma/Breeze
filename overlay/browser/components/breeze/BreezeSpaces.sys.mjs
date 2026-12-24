@@ -18,6 +18,8 @@
  *    (strictly 0 ghost windows across unlimited space switches & window lifecycles).
  */
 
+import { attachFocusTrap } from "./BreezeFocusTrap.sys.mjs";
+
 export const DEFAULT_SPACE_ID = "00000000-0000-0000-0000-000000000001";
 
 export const SPACE_COLORS = Object.freeze([
@@ -601,9 +603,13 @@ export function openSpaceContextMenu(win, spaceId) {
 
   spaceMenuControllers.set(win, { ac, panel });
   try {
-    nameInput.focus();
+    attachFocusTrap(panel, { win, signal: ac.signal, initialFocus: nameInput });
   } catch {
-    // ignore
+    try {
+      nameInput.focus();
+    } catch {
+      // ignore
+    }
   }
   return true;
 }

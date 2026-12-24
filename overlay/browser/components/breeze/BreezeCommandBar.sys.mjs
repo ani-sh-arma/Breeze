@@ -13,6 +13,9 @@
  *  - WeakMap per-window state + AbortController signal on every listener (0 ghost windows).
  */
 
+import { attachFocusTrap } from "./BreezeFocusTrap.sys.mjs";
+import { formatBreezeString } from "./BreezeL10n.sys.mjs";
+
 const MODULE_BASE = new URL("./", import.meta.url).href;
 
 const lazy = {};
@@ -324,7 +327,7 @@ export function openCommandBar(win) {
   dialog.className = "breeze-command-bar";
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-label", "Quick Command Bar");
+  dialog.setAttribute("aria-label", formatBreezeString("breeze-cmd-title"));
 
   const inputWrap = doc.createElement("div");
   inputWrap.className = "breeze-cmd-head";
@@ -333,14 +336,14 @@ export function openCommandBar(win) {
   input.id = "breeze-command-input";
   input.className = "breeze-cmd-input";
   input.type = "search";
-  input.setAttribute("placeholder", "Jump to open tab, Space, or Breeze action…");
+  input.setAttribute("placeholder", formatBreezeString("breeze-cmd-placeholder"));
   input.setAttribute("aria-label", "Search open tabs, Spaces, and Breeze actions");
   input.setAttribute("autocomplete", "off");
   inputWrap.appendChild(input);
 
   const hint = doc.createElement("kbd");
   hint.className = "breeze-cmd-esc";
-  hint.textContent = "Esc";
+  hint.textContent = formatBreezeString("breeze-cmd-esc");
   inputWrap.appendChild(hint);
 
   const list = doc.createElement("div");
@@ -370,7 +373,7 @@ export function openCommandBar(win) {
     if (filtered.length === 0) {
       const empty = doc.createElement("div");
       empty.className = "breeze-cmd-empty";
-      empty.textContent = "No matching tabs, Spaces, or Breeze actions.";
+      empty.textContent = formatBreezeString("breeze-cmd-empty");
       nodes.push(empty);
     } else {
       filtered.forEach((entry, idx) => {
@@ -493,11 +496,7 @@ export function openCommandBar(win) {
   win.addEventListener("unload", () => closeCommandBar(win), { once: true, signal: ac.signal });
   commandBarControllers.set(win, { ac, backdrop });
 
-  try {
-    input.focus();
-  } catch {
-    // ignore
-  }
+  attachFocusTrap(dialog, { win, signal: ac.signal, initialFocus: input });
   return true;
 }
 

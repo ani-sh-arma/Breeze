@@ -18,6 +18,8 @@
  */
 
 import { normalizeHttpHost } from "./BreezeHostUtils.sys.mjs";
+import { attachFocusTrap } from "./BreezeFocusTrap.sys.mjs";
+import { formatBreezeString } from "./BreezeL10n.sys.mjs";
 
 export const CURTAIN_MAX_SELECTOR_LEN = 256;
 export const CURTAIN_MAX_RULES_PER_HOST = 64;
@@ -702,18 +704,21 @@ export function toggleUnveilPanel(win) {
   panel.id = "breeze-unveil-panel";
   panel.className = "breeze-floating-card";
   panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", "Hidden Elements on This Site");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-label", formatBreezeString("breeze-unveil-title"));
 
   const header = createHtmlEl(doc, "div");
   header.className = "breeze-card-head";
   const title = createHtmlEl(doc, "span");
   title.className = "breeze-card-title";
-  title.textContent = panelHost ? `Hidden on ${panelHost}` : "Hidden Elements";
+  title.textContent = panelHost
+    ? formatBreezeString("breeze-unveil-title-host", { host: panelHost })
+    : formatBreezeString("breeze-unveil-title");
   const closeBtn = createHtmlEl(doc, "button");
   closeBtn.type = "button";
   closeBtn.className = "breeze-card-close";
   closeBtn.textContent = "×";
-  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.setAttribute("aria-label", formatBreezeString("breeze-unveil-close"));
   closeBtn.addEventListener("click", () => closeUnveilPanel(win), { signal: ac.signal });
   header.appendChild(title);
   header.appendChild(closeBtn);
@@ -726,8 +731,8 @@ export function toggleUnveilPanel(win) {
     const empty = createHtmlEl(doc, "div");
     empty.className = "breeze-card-empty";
     empty.textContent = panelHost
-      ? "No hidden elements on this site. Press Ctrl+Shift+H to zap clutter."
-      : "Open an http/https page to hide elements.";
+      ? formatBreezeString("breeze-unveil-empty")
+      : formatBreezeString("breeze-unveil-empty-internal");
     listEl.appendChild(empty);
   } else {
     for (const rule of rules) {
@@ -748,7 +753,7 @@ export function toggleUnveilPanel(win) {
       const restoreBtn = createHtmlEl(doc, "button");
       restoreBtn.type = "button";
       restoreBtn.className = "breeze-card-action";
-      restoreBtn.textContent = "Restore";
+      restoreBtn.textContent = formatBreezeString("breeze-unveil-restore");
       restoreBtn.addEventListener(
         "click",
         () => {
@@ -777,7 +782,7 @@ export function toggleUnveilPanel(win) {
     const clearBtn = createHtmlEl(doc, "button");
     clearBtn.type = "button";
     clearBtn.className = "breeze-card-danger";
-    clearBtn.textContent = "Restore All";
+    clearBtn.textContent = formatBreezeString("breeze-unveil-clear-all");
     clearBtn.addEventListener(
       "click",
       () => {
@@ -796,6 +801,8 @@ export function toggleUnveilPanel(win) {
   }
 
   doc.documentElement.appendChild(panel);
+
+  attachFocusTrap(panel, { win, signal: ac.signal, initialFocus: closeBtn });
 
   // Close cleanly on Escape, outside click, tab switch, or window unload
   win.addEventListener(

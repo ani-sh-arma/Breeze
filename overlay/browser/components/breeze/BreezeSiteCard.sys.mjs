@@ -16,6 +16,8 @@
  */
 
 import { normalizeHttpHost } from "./BreezeHostUtils.sys.mjs";
+import { attachFocusTrap } from "./BreezeFocusTrap.sys.mjs";
+import { formatBreezeString } from "./BreezeL10n.sys.mjs";
 
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const MODULE_BASE = new URL("./", import.meta.url).href;
@@ -268,7 +270,8 @@ export function openSiteCard(win) {
   card.id = "breeze-site-card";
   card.className = "breeze-floating-card breeze-site-card";
   card.setAttribute("role", "dialog");
-  card.setAttribute("aria-label", "Site Controls");
+  card.setAttribute("aria-modal", "true");
+  card.setAttribute("aria-label", formatBreezeString("breeze-sitecard-title"));
 
   const header = createHtmlEl(doc, "div");
   header.className = "breeze-card-head";
@@ -281,7 +284,7 @@ export function openSiteCard(win) {
   closeBtn.type = "button";
   closeBtn.className = "breeze-card-close";
   closeBtn.textContent = "×";
-  closeBtn.setAttribute("aria-label", "Close");
+  closeBtn.setAttribute("aria-label", formatBreezeString("breeze-sitecard-close"));
   closeBtn.addEventListener("click", () => closeSiteCard(win), { signal: ac.signal });
 
   header.appendChild(titleEl);
@@ -298,7 +301,7 @@ export function openSiteCard(win) {
   settingsBtn.id = "breeze-site-card-settings-btn";
   settingsBtn.type = "button";
   settingsBtn.className = "breeze-card-action breeze-site-settings-btn";
-  settingsBtn.textContent = "Breeze Settings";
+  settingsBtn.textContent = formatBreezeString("breeze-sitecard-settings");
   settingsBtn.addEventListener(
     "click",
     () => {
@@ -323,7 +326,7 @@ export function openSiteCard(win) {
     const host = normalizeHttpHost(url, { stripWww: true });
     const applicable = Boolean(host);
 
-    titleEl.textContent = host || "Internal Page";
+    titleEl.textContent = host || formatBreezeString("breeze-sitecard-internal");
 
     const rows = [];
 
@@ -381,7 +384,7 @@ export function openSiteCard(win) {
     rows.push(
       buildControlRow(doc, {
         control: "shield",
-        labelText: "Privacy Shield",
+        labelText: formatBreezeString("breeze-sitecard-shield"),
         statusText: shieldStatusText,
         statusTone: shieldTone,
         buttons: [shieldBtn],
@@ -421,7 +424,7 @@ export function openSiteCard(win) {
     rows.push(
       buildControlRow(doc, {
         control: "dusk",
-        labelText: "Dusk Darkening",
+        labelText: formatBreezeString("breeze-sitecard-dusk"),
         statusText: !applicable ? "Not applicable" : duskOn ? "On" : "Off",
         statusTone: !applicable ? "muted" : duskOn ? "safe" : "muted",
         buttons: [duskBtn],
@@ -446,7 +449,7 @@ export function openSiteCard(win) {
     const curtainButtons = [
       makeActionButton(doc, {
         id: "breeze-site-card-curtain-hide-btn",
-        label: "Hide",
+        label: formatBreezeString("breeze-sitecard-hide"),
         disabled: !curtainApplicable,
         signal,
         onClick: () => {
@@ -463,7 +466,7 @@ export function openSiteCard(win) {
       curtainButtons.push(
         makeActionButton(doc, {
           id: "breeze-site-card-curtain-unveil-btn",
-          label: "Unveil",
+          label: formatBreezeString("breeze-sitecard-unveil"),
           disabled: false,
           signal,
           onClick: () => {
@@ -480,7 +483,7 @@ export function openSiteCard(win) {
     rows.push(
       buildControlRow(doc, {
         control: "curtain",
-        labelText: "Element Curtain",
+        labelText: formatBreezeString("breeze-sitecard-curtain"),
         statusText: !curtainApplicable
           ? "Not applicable"
           : curtainCount > 0
@@ -524,7 +527,7 @@ export function openSiteCard(win) {
     rows.push(
       buildControlRow(doc, {
         control: "keep-awake",
-        labelText: "Keep Awake",
+        labelText: formatBreezeString("breeze-sitecard-awake"),
         statusText: !applicable ? "Not applicable" : keptAwake ? "Kept awake" : "Normal",
         statusTone: !applicable ? "muted" : keptAwake ? "safe" : "muted",
         buttons: [awakeBtn],
@@ -535,7 +538,7 @@ export function openSiteCard(win) {
     const permsSummary = getSitePermissionsSummary(url);
     const permsBtn = makeActionButton(doc, {
       id: "breeze-site-card-perms-btn",
-      label: "Manage",
+      label: formatBreezeString("breeze-sitecard-manage"),
       disabled: false,
       signal,
       onClick: () => {
@@ -549,7 +552,7 @@ export function openSiteCard(win) {
     });
     const permsRow = buildControlRow(doc, {
       control: "permissions",
-      labelText: "Permissions",
+      labelText: formatBreezeString("breeze-sitecard-permissions"),
       statusText: permsSummary.length === 0 ? "Default permissions" : null,
       statusTone: "muted",
       buttons: [permsBtn],
@@ -575,6 +578,8 @@ export function openSiteCard(win) {
 
   renderCard();
   doc.documentElement.appendChild(card);
+
+  attachFocusTrap(card, { win, signal: ac.signal, initialFocus: closeBtn });
 
   win.addEventListener(
     "keydown",
