@@ -752,13 +752,18 @@ function renderSpaceChrome(win) {
   applySpaceAccentToWindow(win, activeSpace);
   const visibleCount = computeVisibleTabCount(win);
 
-  // 1. Sleek Zen-style Space Header at top of #sidebar-container
+  // 1. Sleek Zen-style Space Header at top of #sidebar-container (below #breeze-sidebar-urlbar if present)
   let header = doc.getElementById("breeze-space-header");
   if (!header) {
     header = doc.createElement("div");
     header.id = "breeze-space-header";
     header.className = "breeze-space-header";
-    sidebarContainer.prepend(header);
+    const sbUrlBar = doc.getElementById("breeze-sidebar-urlbar");
+    if (sbUrlBar && sbUrlBar.parentNode === sidebarContainer && typeof sbUrlBar.after === "function") {
+      sbUrlBar.after(header);
+    } else {
+      sidebarContainer.prepend(header);
+    }
   }
   const badge = doc.createElement("div");
   badge.className = "breeze-space-header-main";

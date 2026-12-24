@@ -1,0 +1,453 @@
+/* Any copyright is dedicated to the Public Domain.
+ * http://creativecommons.org/publicdomain/zero/1.0/ */
+
+"use strict";
+
+const {
+  formatSidebarUrlLabel,
+  updateSidebarUrlBar,
+  attachSidebarUrlBarController,
+  detachSidebarUrlBarController,
+} = ChromeUtils.importESModule("resource:///modules/breeze/BreezeSidebarUrlBar.sys.mjs");
+
+const TEST_PREFS = [
+  "breeze.ui.compactToolbar",
+  "breeze.shield.enabled",
+  "breeze.shield.pausedHosts",
+];
+
+function makeMockElement(tagName = "div", id = "") {
+  const attrs = new Map();
+  const classes = new Set();
+  const children = [];
+  const listeners = new Map();
+
+  const el = {
+    tagName,
+    get id() {
+      return attrs.get("id") || "";
+    },
+    set id(v) {
+      if (v) attrs.set("id", String(v));
+      else attrs.delete("id");
+    },
+    set className(v) {
+      classes.clear();
+      for (const c of String(v || "").split(/\s+/).filter(Boolean)) {
+        classes.add(c);
+      }
+    },
+    get className() {
+      return Array.from(classes).join(" ");
+    },
+    classList: {
+      add: (...cs) => cs.forEach((c) => classes.add(c)),
+      remove: (...cs) => cs.forEach((c) => classes.delete(c)),
+      contains: (c) => classes.has(c),
+    },
+    parentNode: null,
+    children,
+    get firstChild() {
+      return children[0] || null;
+    },
+    textContent: "",
+    type: "",
+    disabled: false,
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    hasAttribute: (k) => attrs.has(k),
+    removeAttribute: (k) => attrs.delete(k),
+    appendChild(child) {
+      if (child.parentNode && child.parentNode !== el) {
+        child.remove();
+      }
+      child.parentNode = el;
+      children.push(child);
+      return child;
+    },
+    prepend(...nodes) {
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        const node = nodes[i];
+        if (node.parentNode && node.parentNode !== el) {
+          node.remove();
+        }
+        node.parentNode = el;
+        children.unshift(node);
+      }
+    },
+    insertBefore(newNode, refNode) {
+      if (newNode.parentNode && newNode.parentNode !== el) {
+        newNode.remove();
+      }
+      newNode.parentNode = el;
+      const idx = refNode ? children.indexOf(refNode) : -1;
+      if (idx >= 0) {
+        children.splice(idx, 0, newNode);
+      } else {
+        children.push(newNode);
+      }
+      return newNode;
+    },
+    replaceChildren(...next) {
+      for (const c of children) {
+        c.parentNode = null;
+      }
+      children.length = 0;
+      for (const n of next) {
+        el.appendChild(n);
+      }
+    },
+    remove() {
+      if (!el.parentNode) return;
+      const idx = el.parentNode.children.indexOf(el);
+      if (idx >= 0) {
+        el.parentNode.children.splice(idx, 1);
+      }
+      el.parentNode = null;
+    },
+    contains(target) {
+      let cur = target;
+      while (cur) {
+        if (cur === el) return true;
+        cur = cur.parentNode || null;
+      }
+      return false;
+    },
+    addEventListener(type, fn, opts = {}) {
+      if (opts?.signal?.aborted) return;
+      if (!listeners.has(type)) {
+        listeners.set(type, new Set());
+      }
+      const entry = { fn, once: Boolean(opts?.once) };
+      listeners.get(type).add(entry);
+      if (opts?.signal) {
+        opts.signal.addEventListener(
+          "abort",
+          () => listeners.get(type)?.delete(entry),
+          { once: true }
+        );
+      }
+    },
+    dispatchEvent(ev) {
+      const set = listeners.get(ev.type);
+      if (!set) return;
+      for (const entry of Array.from(set)) {
+        if (entry.once) set.delete(entry);
+        entry.fn(ev);
+      }
+    },
+    listenerCount(type) {
+      if (type) return listeners.get(type)?.size || 0;
+      let total = 0;
+      for (const set of listeners.values()) {
+        total += set.size;
+      }
+      return total;
+    },
+  };
+  if (id) el.id = id;
+  return el;
+}
+
+function findById(node, targetId) {
+  if (node.id === targetId) return node;
+  for (const child of node.children) {
+    const hit = findById(child, targetId);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function makeMockWindow(url = "https://www.github.com/ani-sh-arma/Breeze") {
+  const root = makeMockElement("html");
+  const sidebarContainer = makeMockElement("vbox", "sidebar-container");
+  const spaceHeader = makeMockElement("div", "breeze-space-header");
+  sidebarContainer.appendChild(spaceHeader);
+  root.appendChild(sidebarContainer);
+
+  const toolbox = makeMockElement("toolbox", "navigator-toolbox");
+  const urlbar = makeMockElement("hbox", "urlbar");
+  const urlbarInput = makeMockElement("input", "urlbar-input");
+  urlbar.appendChild(urlbarInput);
+  toolbox.appendChild(urlbar);
+  root.appendChild(toolbox);
+
+  const tabContainer = makeMockElement("tabs", "tabbrowser-tabs");
+  const winTarget = makeMockElement("window");
+  const selectedBrowser = {
+    currentURI: { spec: url },
+    contentTitle: "",
+  };
+  const selectedTab = makeMockElement("tab");
+  selectedTab.linkedBrowser = selectedBrowser;
+  selectedTab.label = "";
+
+  const progressListeners = new Set();
+  const cmdCalls = [];
+  let focusCalls = 0;
+  let selectCalls = 0;
+
+  const win = {
+    closed: false,
+    document: {
+      documentElement: root,
+      createElement: (tag) => makeMockElement(tag),
+      createElementNS: (_ns, tag) => makeMockElement(tag),
+      getElementById: (id) => findById(root, id),
+    },
+    gBrowser: {
+      tabs: [selectedTab],
+      selectedTab,
+      selectedBrowser,
+      get currentURI() {
+        return selectedBrowser.currentURI;
+      },
+      tabContainer,
+      canGoBack: false,
+      canGoForward: false,
+      addProgressListener: (listener) => progressListeners.add(listener),
+      removeProgressListener: (listener) => progressListeners.delete(listener),
+      goBack: () => cmdCalls.push("gBrowser.goBack"),
+      goForward: () => cmdCalls.push("gBrowser.goForward"),
+      reload: () => cmdCalls.push("gBrowser.reload"),
+    },
+    gURLBar: {
+      inputField: urlbarInput,
+      focus: () => {
+        focusCalls++;
+      },
+      select: () => {
+        selectCalls++;
+      },
+    },
+    BrowserCommands: {
+      back: () => cmdCalls.push("BrowserCommands.back"),
+      forward: () => cmdCalls.push("BrowserCommands.forward"),
+      reload: () => cmdCalls.push("BrowserCommands.reload"),
+    },
+    addEventListener: (type, fn, opts) => winTarget.addEventListener(type, fn, opts),
+    dispatchWinEvent: (ev) => winTarget.dispatchEvent(ev),
+    dispatchUnload: () => {
+      winTarget.dispatchEvent({ type: "unload", target: win });
+      win.closed = true;
+    },
+    _sidebarContainer: sidebarContainer,
+    _spaceHeader: spaceHeader,
+    _tabContainer: tabContainer,
+    _winTarget: winTarget,
+    _progressListeners: progressListeners,
+    _cmdCalls: cmdCalls,
+    get _focusCalls() {
+      return focusCalls;
+    },
+    get _selectCalls() {
+      return selectCalls;
+    },
+  };
+  return win;
+}
+
+function resetTestPrefs() {
+  for (const pref of TEST_PREFS) {
+    Services.prefs.clearUserPref(pref);
+  }
+}
+
+function clickEl(el) {
+  el.dispatchEvent({
+    type: "click",
+    preventDefault() {},
+    stopPropagation() {},
+  });
+}
+
+add_task(async function test_format_sidebar_url_label() {
+  for (const emptySpec of [
+    "",
+    "   ",
+    "about:newtab",
+    "about:home",
+    "about:blank",
+    "about:privatebrowsing",
+  ]) {
+    const res = formatSidebarUrlLabel(emptySpec);
+    equal(res.label, "Search or enter address");
+    equal(res.isPlaceholder, true);
+    equal(res.isSecure, false);
+    equal(res.host, "");
+    equal(res.fullUrl, "");
+  }
+
+  const settings = formatSidebarUrlLabel("about:breeze");
+  equal(settings.label, "Breeze Settings");
+  equal(settings.isPlaceholder, false);
+  equal(settings.isSecure, true);
+  equal(settings.host, "about:breeze");
+  equal(settings.fullUrl, "about:breeze");
+
+  const settingsFallback = formatSidebarUrlLabel(
+    "chrome://breeze/content/breeze-preferences.xhtml"
+  );
+  equal(settingsFallback.label, "Breeze Settings");
+  equal(settingsFallback.isSecure, true);
+  equal(settingsFallback.host, "about:breeze");
+
+  const welcome = formatSidebarUrlLabel("about:breeze-welcome");
+  equal(welcome.label, "Welcome to Breeze");
+  equal(welcome.isPlaceholder, false);
+  equal(welcome.isSecure, true);
+  equal(welcome.host, "about:breeze-welcome");
+
+  const welcomeFallback = formatSidebarUrlLabel(
+    "chrome://breeze/content/breeze-welcome.xhtml"
+  );
+  equal(welcomeFallback.label, "Welcome to Breeze");
+  equal(welcomeFallback.isSecure, true);
+  equal(welcomeFallback.host, "about:breeze-welcome");
+
+  const gh = formatSidebarUrlLabel("https://www.github.com/ani-sh-arma/Breeze");
+  equal(gh.label, "github.com");
+  equal(gh.isPlaceholder, false);
+  equal(gh.isSecure, true);
+  equal(gh.host, "github.com");
+  equal(gh.fullUrl, "https://www.github.com/ani-sh-arma/Breeze");
+
+  // Two-label www.com must NOT strip www.
+  const wwwCom = formatSidebarUrlLabel("https://www.com/");
+  equal(wwwCom.label, "www.com");
+  equal(wwwCom.host, "www.com");
+  equal(wwwCom.isSecure, true);
+
+  const httpUrl = formatSidebarUrlLabel("http://example.org/path");
+  equal(httpUrl.label, "example.org");
+  equal(httpUrl.host, "example.org");
+  equal(httpUrl.isSecure, false);
+  equal(httpUrl.isPlaceholder, false);
+  equal(httpUrl.fullUrl, "http://example.org/path");
+
+  const malformed = formatSidebarUrlLabel("://not-a-valid-url");
+  equal(malformed.label, "://not-a-valid-url");
+  equal(malformed.isPlaceholder, false);
+  equal(malformed.isSecure, false);
+  equal(malformed.host, "");
+  equal(malformed.fullUrl, "://not-a-valid-url");
+
+  const aboutConfig = formatSidebarUrlLabel("about:config", "Advanced Preferences");
+  equal(aboutConfig.label, "Advanced Preferences");
+  equal(aboutConfig.isPlaceholder, false);
+  equal(aboutConfig.isSecure, false);
+});
+
+add_task(async function test_attach_update_click_and_detach() {
+  resetTestPrefs();
+  Services.prefs.setBoolPref("breeze.shield.enabled", true);
+  Services.prefs.setStringPref("breeze.shield.pausedHosts", "");
+  Services.prefs.setBoolPref("breeze.ui.compactToolbar", false);
+
+  const win = makeMockWindow("https://www.github.com/ani-sh-arma/Breeze");
+  attachSidebarUrlBarController(win);
+
+  // Prepended as the very first child of #sidebar-container (above #breeze-space-header)
+  const bar = win.document.getElementById("breeze-sidebar-urlbar");
+  ok(Boolean(bar), "Sidebar URL bar should be mounted");
+  equal(
+    win._sidebarContainer.children[0],
+    bar,
+    "Sidebar URL bar should be prepended above #breeze-space-header"
+  );
+  equal(win._sidebarContainer.children[1], win._spaceHeader);
+
+  // Initial URL pill sync
+  const label = win.document.getElementById("breeze-sidebar-url-label");
+  const trigger = win.document.getElementById("breeze-sidebar-url-trigger");
+  equal(label.textContent, "github.com");
+  equal(trigger.getAttribute("data-placeholder"), "false");
+  equal(trigger.getAttribute("data-secure"), "true");
+
+  // Back/Forward disabled states sync
+  const backBtn = win.document.getElementById("breeze-sb-back");
+  const fwdBtn = win.document.getElementById("breeze-sb-forward");
+  equal(backBtn.disabled, true);
+  equal(fwdBtn.disabled, true);
+
+  win.gBrowser.canGoBack = true;
+  win.gBrowser.canGoForward = false;
+  updateSidebarUrlBar(win);
+  equal(backBtn.disabled, false);
+  equal(fwdBtn.disabled, true);
+
+  // Shield state sync (active -> paused -> disabled -> internal)
+  const shieldBtn = win.document.getElementById("breeze-sb-shield");
+  equal(shieldBtn.getAttribute("data-shield-state"), "active");
+
+  Services.prefs.setStringPref("breeze.shield.pausedHosts", "github.com");
+  equal(shieldBtn.getAttribute("data-shield-state"), "paused");
+
+  Services.prefs.setBoolPref("breeze.shield.enabled", false);
+  equal(shieldBtn.getAttribute("data-shield-state"), "disabled");
+
+  win.gBrowser.selectedBrowser.currentURI = { spec: "about:newtab" };
+  win._tabContainer.dispatchEvent({ type: "TabSelect" });
+  equal(label.textContent, "Search or enter address");
+  equal(trigger.getAttribute("data-placeholder"), "true");
+  equal(trigger.getAttribute("data-secure"), "false");
+  equal(shieldBtn.getAttribute("data-shield-state"), "internal");
+
+  // Pin toggle mirrors breeze.ui.compactToolbar
+  const pinBtn = win.document.getElementById("breeze-sb-pin");
+  equal(pinBtn.getAttribute("aria-pressed"), "false");
+  Services.prefs.setBoolPref("breeze.ui.compactToolbar", true);
+  equal(pinBtn.getAttribute("aria-pressed"), "true");
+
+  // Clicking nav buttons dispatches BrowserCommands once (no double call)
+  clickEl(backBtn);
+  clickEl(fwdBtn);
+  clickEl(win.document.getElementById("breeze-sb-reload"));
+  deepEqual(win._cmdCalls, [
+    "BrowserCommands.back",
+    "BrowserCommands.forward",
+    "BrowserCommands.reload",
+  ]);
+
+  // Clicking #breeze-sidebar-url-trigger opens the floating URL bar modal
+  clickEl(trigger);
+  equal(win.document.documentElement.getAttribute("breeze-floating-urlbar"), "true");
+  equal(win._focusCalls, 1);
+  equal(win._selectCalls, 1);
+
+  // Dismiss floating URL bar so only sidebar URL bar's own listeners remain
+  win.dispatchWinEvent({ type: "keydown", key: "Escape", preventDefault() {} });
+  equal(win.document.documentElement.getAttribute("breeze-floating-urlbar"), null);
+
+  // Listeners attached before detach
+  ok(win._progressListeners.size > 0);
+  ok(win._tabContainer.listenerCount("TabSelect") > 0);
+  ok(win._winTarget.listenerCount("unload") > 0);
+
+  // Detach removes DOM and cleanly tears down all listeners
+  detachSidebarUrlBarController(win);
+  equal(win.document.getElementById("breeze-sidebar-urlbar"), null);
+  equal(win._progressListeners.size, 0);
+  equal(win._tabContainer.listenerCount("TabSelect"), 0);
+  equal(win._winTarget.listenerCount("unload"), 0);
+
+  // Calling detach again is a safe no-op
+  detachSidebarUrlBarController(win);
+
+  resetTestPrefs();
+});
+
+add_task(async function test_attach_without_sidebar_container() {
+  const root = makeMockElement("html");
+  const win = {
+    document: {
+      documentElement: root,
+      createElement: (tag) => makeMockElement(tag),
+      createElementNS: (_ns, tag) => makeMockElement(tag),
+      getElementById: (id) => findById(root, id),
+    },
+    addEventListener: () => {},
+  };
+  attachSidebarUrlBarController(win);
+  equal(win.document.getElementById("breeze-sidebar-urlbar"), null);
+});
