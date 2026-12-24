@@ -6,7 +6,7 @@
  * BreezeLinkPeekChild — Content-Process Modified Link Click Classifier.
  *
  * Security & Anti-Zen Guarantees:
- *  - Pure declarative event binding (`click` with `capture: true`) via
+ *  - Pure declarative event binding (`click` & `keydown` with `capture: true`) via
  *    `ChromeUtils.registerWindowActor` — zero manual `addEventListener` calls.
  *  - Strictly read-only inspection of `event.composedPath()` / `event.target`.
  *  - Never exposes properties or functions onto content `window`.
@@ -159,7 +159,23 @@ export function classifyLinkClick(event) {
 
 export class BreezeLinkPeekChild extends ActorChildBase {
   handleEvent(event) {
-    if (!event || (event.type !== undefined && event.type !== "click")) {
+    if (!event) {
+      return;
+    }
+    if (event.type === "keydown") {
+      if (event.key !== "Escape" || event.isComposing) {
+        return;
+      }
+      try {
+        // Parent strictly validates embedderElement?.id === "breeze-peek-browser"
+        // before dismissing Link Peek so normal web tabs keep standard Escape handling.
+        this.sendAsyncMessage?.("BreezeLinkPeek:Escape", {});
+      } catch {
+        // Actor may be shutting down.
+      }
+      return;
+    }
+    if (event.type !== undefined && event.type !== "click") {
       return;
     }
     const res = classifyLinkClick(event);

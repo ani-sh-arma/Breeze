@@ -34,8 +34,11 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     toggleSidebarFold: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     toggleSidebarVsTopStrip: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     toggleFloatingSidebar: `${MODULE_BASE}BreezeLayout.sys.mjs`,
+    toggleCompactToolbar: `${MODULE_BASE}BreezeLayout.sys.mjs`,
+    cycleSidebarWidthPreset: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     splitCurrentTab: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     toggleReaderMode: `${MODULE_BASE}BreezeLayout.sys.mjs`,
+    Sanitizer: "resource:///modules/Sanitizer.sys.mjs",
     startElementPicker: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
     toggleUnveilPanel: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
     toggleDuskForTab: `${MODULE_BASE}BreezeDuskParent.sys.mjs`,
@@ -312,6 +315,82 @@ export function buildCommandEntries(win) {
       run: () => lazy.toggleFloatingSidebar?.(),
     },
     {
+      id: "action:compact-mode",
+      title: "Toggle Compact Mode",
+      subtitle: "Auto-hide top toolbar and float sidebar",
+      keywords: "compact zen floating sidebar",
+      badge: "Layout",
+      run: (w) => lazy.toggleCompactToolbar?.(w),
+    },
+    {
+      id: "action:sidebar-width",
+      title: "Cycle Sidebar Width",
+      subtitle: "Switch sidebar preset between S, M, and L",
+      keywords: "sidebar width s m l resize",
+      badge: "Layout",
+      run: (w) => lazy.cycleSidebarWidthPreset?.(w),
+    },
+    {
+      id: "action:downloads",
+      title: "Downloads",
+      subtitle: "View recent downloads (about:downloads)",
+      keywords: "downloads files",
+      badge: "Ctrl+J",
+      run: (w) => {
+        if (typeof w?.BrowserCommands?.downloadsUI === "function") {
+          w.BrowserCommands.downloadsUI();
+        } else {
+          w?.openTrustedLinkIn?.("about:downloads", "tab");
+        }
+      },
+    },
+    {
+      id: "action:addons",
+      title: "Extensions & Add-ons",
+      subtitle: "Manage extensions, plugins, and themes",
+      keywords: "extensions addons plugins themes",
+      badge: "Ctrl+Shift+A",
+      run: (w) => {
+        if (typeof w?.BrowserAddonUI?.openAddonsMgr === "function") {
+          w.BrowserAddonUI.openAddonsMgr();
+        } else {
+          w?.openTrustedLinkIn?.("about:addons", "tab");
+        }
+      },
+    },
+    {
+      id: "action:bookmarks",
+      title: "Bookmarks Library",
+      subtitle: "Open all bookmarks organizer",
+      keywords: "bookmarks library",
+      badge: "Ctrl+Shift+O",
+      run: (w) => w?.PlacesCommandHook?.showPlacesOrganizer?.("AllBookmarks"),
+    },
+    {
+      id: "action:history",
+      title: "History",
+      subtitle: "Browse recent history",
+      keywords: "history recent",
+      badge: "Ctrl+H",
+      run: (w) => w?.PlacesCommandHook?.showPlacesOrganizer?.("History"),
+    },
+    {
+      id: "action:private-window",
+      title: "New Private Window",
+      subtitle: "Open an incognito browsing window",
+      keywords: "private incognito window",
+      badge: "Ctrl+Shift+P",
+      run: (w) => w?.OpenBrowserWindow?.({ private: true }),
+    },
+    {
+      id: "action:clear-data",
+      title: "Clear Browsing Data",
+      subtitle: "Clear history, cookies, and cache",
+      keywords: "clear history cookies cache sanitize",
+      badge: "Privacy",
+      run: (w) => Promise.resolve(lazy.Sanitizer?.showUI?.(w)).catch(() => {}),
+    },
+    {
       id: "action:keep-awake",
       title: "Keep Current Site Awake (Exempt from Sleep)",
       subtitle: "Protect active site from background discard",
@@ -339,7 +418,7 @@ export function buildCommandEntries(win) {
       id: "action:passwords",
       title: "Open Passwords Manager",
       subtitle: "View saved logins (about:logins)",
-      keywords: "passwords logins vault",
+      keywords: "passwords logins credentials vault",
       badge: "Ctrl+Alt+L",
       run: (w) => {
         if (typeof w?.switchToTabHavingURI === "function") {
@@ -533,8 +612,10 @@ export function openCommandBar(win) {
   win.addEventListener(
     "keydown",
     (ev) => {
+      if (ev.isComposing) return;
       if (ev.key === "Escape") {
         ev.preventDefault();
+        ev.stopPropagation();
         ev.stopImmediatePropagation();
         closeCommandBar(win);
         return;

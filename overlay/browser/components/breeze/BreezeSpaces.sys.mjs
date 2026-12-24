@@ -102,11 +102,13 @@ function isHttpOrHttpsUrl(raw) {
   }
 }
 
+const MODULE_BASE = new URL("./", import.meta.url).href;
 const lazy = {};
 if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
   ChromeUtils.defineESModuleGetters(lazy, {
     ContextualIdentityService: "moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs",
     PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+    openBreezePreferences: `${MODULE_BASE}BreezeInit.sys.mjs`,
   });
 }
 
@@ -345,6 +347,14 @@ function removeSpaceContainer(userContextId, contextualIdentityService) {
 // Pref Persistence Helpers
 // ============================================================================
 
+let cachedSpacesRaw = null;
+let cachedSpacesList = null;
+
+function invalidateSpacesCache() {
+  cachedSpacesRaw = null;
+  cachedSpacesList = null;
+}
+
 export function isSpacesEnabled(prefsBranch = typeof Services !== "undefined" ? Services.prefs : null) {
   if (!prefsBranch) return true;
   return prefsBranch.getBoolPref("breeze.spaces.enabled", true);
@@ -353,13 +363,29 @@ export function isSpacesEnabled(prefsBranch = typeof Services !== "undefined" ? 
 export function loadSpaces(prefsBranch = typeof Services !== "undefined" ? Services.prefs : null) {
   if (!prefsBranch) return [createDefaultSpace()];
   const raw = prefsBranch.getStringPref("breeze.spaces.list", "");
-  return normalizeSpacesList(raw);
+  const isDefaultBranch = typeof Services !== "undefined" && prefsBranch === Services.prefs;
+  if (isDefaultBranch && cachedSpacesList !== null && raw === cachedSpacesRaw) {
+    return cachedSpacesList.slice();
+  }
+  const normalized = normalizeSpacesList(raw);
+  if (isDefaultBranch) {
+    cachedSpacesRaw = raw;
+    cachedSpacesList = normalized;
+  }
+  return normalized.slice();
 }
 
 export function saveSpaces(list, prefsBranch = typeof Services !== "undefined" ? Services.prefs : null) {
   const normalized = normalizeSpacesList(list);
   if (prefsBranch) {
-    prefsBranch.setStringPref("breeze.spaces.list", JSON.stringify(normalized));
+    const serialized = JSON.stringify(normalized);
+    prefsBranch.setStringPref("breeze.spaces.list", serialized);
+    if (typeof Services !== "undefined" && prefsBranch === Services.prefs) {
+      cachedSpacesRaw = serialized;
+      cachedSpacesList = normalized;
+    } else {
+      invalidateSpacesCache();
+    }
   }
   return normalized;
 }
@@ -372,7 +398,29 @@ const windowStates = new WeakMap();
 const spaceMenuControllers = new WeakMap();
 
 function openBreezeSettings(win) {
-  const uri = "chrome://breeze/content/breeze-preferences.xhtml";
+  if (!win) return;
+  try {
+    if (typeof lazy.openBreezePreferences === "function") {
+      lazy.openBreezePreferences(win);
+      return;
+    }
+  } catch {
+    // fallback below
+  }
+  let uri = "chrome://breeze/content/breeze-preferences.xhtml";
+  try {
+    if (
+      typeof Components !== "undefined" &&
+      typeof Ci !== "undefined" &&
+      Components.manager
+        ?.QueryInterface?.(Ci.nsIComponentRegistrar)
+        ?.isContractIDRegistered?.("@mozilla.org/network/protocol/about;1?what=breeze")
+    ) {
+      uri = "about:breeze";
+    }
+  } catch {
+    // keep chrome:// fallback
+  }
   if (typeof win?.switchToTabHavingURI === "function") {
     win.switchToTabHavingURI(uri, true);
     return;
@@ -569,6 +617,7 @@ export function openSpaceContextMenu(win, spaceId) {
   nameInput.addEventListener(
     "keydown",
     (ev) => {
+      if (ev.isComposing) return;
       if (ev.key === "Enter") {
         ev.preventDefault();
         commitEdits();
@@ -580,8 +629,10 @@ export function openSpaceContextMenu(win, spaceId) {
   win.addEventListener(
     "keydown",
     (ev) => {
+      if (ev.isComposing) return;
       if (ev.key === "Escape") {
         ev.preventDefault();
+        ev.stopPropagation();
         closeSpaceContextMenu(win);
       }
     },
@@ -1491,7 +1542,16 @@ export function attachSpacesController(win) {
             (t) => t !== closingTab && !t.closing && t.hidden
           );
           if (remainingVisibleUnpinned.length === 0 && hasHiddenOtherSpaces) {
-            openTabInSpace(win, active, "about:newtab");
+            const prevSwitching = state.switching;
+            state.switching = true;
+            try {
+              const newTab = openTabInSpace(win, active, "about:newtab");
+              if (newTab && win.gBrowser) {
+                win.gBrowser.selectedTab = newTab;
+              }
+            } finally {
+              state.switching = prevSwitching;
+            }
           }
         }
         updateSpaceCountBadge(win);
@@ -1556,6 +1616,9 @@ export function attachSpacesController(win) {
 
   const prefObserver = {
     observe(_s, _t, data) {
+      if (data === "breeze.spaces.list") {
+        invalidateSpacesCache();
+      }
       if (state.switching) return;
       if (data === "breeze.spaces.enabled") {
         if (!isSpacesEnabled()) {

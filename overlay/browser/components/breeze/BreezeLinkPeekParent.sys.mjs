@@ -211,7 +211,7 @@ export function closeLinkPeek(win) {
   return true;
 }
 
-export function openLinkPeek(win, rawUrl) {
+export function openLinkPeek(win, rawUrl, sourceTab = null) {
   const url = validatePeekUrl(rawUrl);
   if (!url) {
     return false;
@@ -285,6 +285,11 @@ export function openLinkPeek(win, rawUrl) {
 
   let browser;
   const isXulChrome = typeof doc.createXULElement === "function";
+  const tabForContainer = sourceTab || win?.gBrowser?.selectedTab || null;
+  const rawCid = Number.isInteger(tabForContainer?.userContextId)
+    ? tabForContainer.userContextId
+    : Number.parseInt(tabForContainer?.getAttribute?.("usercontextid") || "0", 10);
+  const cid = Number.isInteger(rawCid) && rawCid > 0 ? rawCid : 0;
   if (isXulChrome) {
     browser = doc.createXULElement("browser");
     browser.id = BROWSER_ID;
@@ -294,11 +299,17 @@ export function openLinkPeek(win, rawUrl) {
     browser.setAttribute("disableglobalhistory", "true");
     browser.setAttribute("maychangeremoteness", "true");
     browser.setAttribute("flex", "1");
+    if (cid > 0) {
+      browser.setAttribute("usercontextid", String(cid));
+    }
   } else {
     browser = createHtmlEl(doc, "div");
     browser.id = BROWSER_ID;
     browser.className = "breeze-peek-browser";
     browser.setAttribute("data-peek-url", url);
+    if (cid > 0) {
+      browser.setAttribute("usercontextid", String(cid));
+    }
   }
 
   stage.appendChild(browser);
@@ -356,12 +367,9 @@ export function openLinkPeek(win, rawUrl) {
   );
 
   backdrop.addEventListener(
-    "click",
+    "mousedown",
     (ev) => {
-      const outside =
-        ev?.target === backdrop ||
-        (typeof card.contains === "function" && !card.contains(ev?.target));
-      if (outside) {
+      if (ev?.target === backdrop) {
         closeLinkPeek(win);
       }
     },
@@ -411,6 +419,23 @@ export function openLinkPeek(win, rawUrl) {
 
 export class BreezeLinkPeekParent extends ActorParentBase {
   receiveMessage(message) {
+    if (message?.name === "BreezeLinkPeek:Escape") {
+      // Touch manager safely (unattached JSWindowActorParent throws InvalidStateError).
+      safeActorManager(this);
+      const bc = safeActorBrowsingContext(this);
+      const isPeekEmbedder =
+        bc?.embedderElement?.id === BROWSER_ID ||
+        bc?.top?.embedderElement?.id === BROWSER_ID;
+      if (!isPeekEmbedder) {
+        return { ok: false, reason: "not-peek-browser" };
+      }
+      const topWin = bc?.topChromeWindow || null;
+      if (!topWin) {
+        return { ok: false, reason: "no-window" };
+      }
+      return { ok: closeLinkPeek(topWin), action: "escape" };
+    }
+
     if (message?.name !== "BreezeLinkPeek:Action") {
       return null;
     }
@@ -446,7 +471,12 @@ export class BreezeLinkPeekParent extends ActorParentBase {
     }
 
     if (action === "peek") {
-      const opened = openLinkPeek(topWin, url);
+      const embedderEl = bc?.top?.embedderElement || bc?.embedderElement || null;
+      const sourceTab =
+        (embedderEl && topWin.gBrowser?.getTabForBrowser?.(embedderEl)) ||
+        topWin.gBrowser?.selectedTab ||
+        null;
+      const opened = openLinkPeek(topWin, url, sourceTab);
       return { ok: opened, action: "peek", url };
     }
 
@@ -480,6 +510,7 @@ export function registerLinkPeekActor(
         esModuleURI: `${base}BreezeLinkPeekChild.sys.mjs`,
         events: {
           click: { capture: true },
+          keydown: { capture: true },
         },
       },
       matches: ["http://*/*", "https://*/*"],

@@ -61,6 +61,8 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     isAboutPageRegistered: `${MODULE_BASE}BreezeAbout.sys.mjs`,
     attachAppMenuEntry: `${MODULE_BASE}BreezeAbout.sys.mjs`,
     detachAppMenuEntry: `${MODULE_BASE}BreezeAbout.sys.mjs`,
+    attachSettingsInterceptors: `${MODULE_BASE}BreezeAbout.sys.mjs`,
+    detachSettingsInterceptors: `${MODULE_BASE}BreezeAbout.sys.mjs`,
     maybeOpenOnboarding: `${MODULE_BASE}BreezeOnboarding.sys.mjs`,
     registerLinkPeekActor: `${MODULE_BASE}BreezeLinkPeekParent.sys.mjs`,
     closeLinkPeek: `${MODULE_BASE}BreezeLinkPeekParent.sys.mjs`,
@@ -123,23 +125,60 @@ function copyTextToClipboard(win, text, label = "Link copied") {
   }
 }
 
-export function openBreezePreferences(win) {
+export function openBreezePreferences(win, section = "") {
   if (!win) return;
-  let targetUri = BREEZE_PREFERENCES_URI;
+  let baseUri = BREEZE_PREFERENCES_URI;
   try {
     if (typeof lazy.isAboutPageRegistered === "function" && lazy.isAboutPageRegistered("breeze")) {
-      targetUri = "about:breeze";
+      baseUri = "about:breeze";
     }
   } catch {
     // fallback to chrome://breeze/content/breeze-preferences.xhtml
   }
-  if (typeof win.switchToTabHavingURI === "function") {
-    win.switchToTabHavingURI(targetUri, true);
+  const cleanSection = typeof section === "string" ? section.trim().replace(/^#/, "") : "";
+  const targetUri = cleanSection ? `${baseUri}#${cleanSection}` : baseUri;
+
+  const tabs = win.gBrowser?.tabs;
+  if (tabs) {
+    for (const tab of tabs) {
+      if (!tab || tab.closing) continue;
+      const spec = tab.linkedBrowser?.currentURI?.spec || "";
+      const specBase = spec.split("#", 1)[0];
+      if (specBase === "about:breeze" || specBase === BREEZE_PREFERENCES_URI) {
+        win.gBrowser.selectedTab = tab;
+        if (cleanSection) {
+          try {
+            const cw = tab.linkedBrowser?.contentWindow;
+            if (cw?.location) {
+              cw.location.hash = `#${cleanSection}`;
+            } else if (
+              typeof tab.linkedBrowser?.loadURI === "function" &&
+              typeof Services !== "undefined"
+            ) {
+              tab.linkedBrowser.loadURI(Services.io.newURI(targetUri), {
+                triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+              });
+            }
+          } catch {
+            // ignore hash update failure
+          }
+        }
+        return;
+      }
+    }
+  }
+
+  if (typeof win.openTrustedLinkIn === "function") {
+    win.openTrustedLinkIn(targetUri, "tab");
     return;
   }
   if (win.gBrowser && typeof win.gBrowser.addTrustedTab === "function") {
     const tab = win.gBrowser.addTrustedTab(targetUri);
     win.gBrowser.selectedTab = tab;
+    return;
+  }
+  if (typeof win.switchToTabHavingURI === "function") {
+    win.switchToTabHavingURI(targetUri, true);
   }
 }
 
@@ -276,6 +315,7 @@ export function initBreezeWindow(win) {
       safeCall("closeFloatingUrlBar", () => closeFloatingUrlBar(win));
       safeCall("clearToasts", () => lazy.clearToasts(win));
       safeCall("closeUnveilPanel", () => lazy.closeUnveilPanel(win));
+      safeCall("detachSettingsInterceptors", () => lazy.detachSettingsInterceptors(win));
       safeCall("detachAppMenuEntry", () => lazy.detachAppMenuEntry(win));
       safeCall("detachShortcutsController", () => detachShortcutsController(win));
       safeCall("detachBangsUrlBarController", () => lazy.detachBangsUrlBarController(win));
@@ -309,6 +349,9 @@ export function initBreezeWindow(win) {
     safeCall("attachTabSleepController", () => lazy.attachTabSleepController(win));
     safeCall("attachShieldController", () => lazy.attachShieldController(win));
     safeCall("attachAppMenuEntry", () => lazy.attachAppMenuEntry(win, openBreezePreferences));
+    safeCall("attachSettingsInterceptors", () =>
+      lazy.attachSettingsInterceptors(win, openBreezePreferences)
+    );
     safeCall("attachShortcutsController", () =>
       attachShortcutsController(win, buildCommandHandlers())
     );

@@ -38,6 +38,14 @@ const ArchiveMod = importBreezeModule("BreezeTabArchive.sys.mjs");
 const UpdaterMod = importBreezeModule("BreezeUpdater.sys.mjs");
 const BangsMod = importBreezeModule("BreezeBangs.sys.mjs");
 
+function importOptionalModule(specifier) {
+  try {
+    return ChromeUtils.importESModule(specifier);
+  } catch {
+    return null;
+  }
+}
+
 const CATEGORIES = [
   {
     id: "appearance",
@@ -45,6 +53,13 @@ const CATEGORIES = [
     title: "Appearance & Layout",
     subtitle: "Solid-surface palettes, crisp geometry, and zero-blur WebRender chrome.",
     icon: ["M8 2.2a5.8 5.8 0 1 0 5.8 5.8A4.2 4.2 0 0 1 8 2.2z"],
+  },
+  {
+    id: "general",
+    label: "General & Search",
+    title: "General & Search",
+    subtitle: "Startup, default search engine, downloads, zoom, DRM playback, browser tools, and updates.",
+    icon: ["M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z", "M8 1.8v1.6", "M8 12.6v1.6", "M1.8 8h1.6", "M12.6 8h1.6", "M3.6 3.6l1.1 1.1", "M11.3 11.3l1.1 1.1", "M12.4 3.6l-1.1 1.1", "M4.7 11.3l-1.1 1.1"],
   },
   {
     id: "spaces",
@@ -64,7 +79,7 @@ const CATEGORIES = [
     id: "shield",
     label: "Privacy Shield",
     title: "Breeze Shield & Privacy",
-    subtitle: "Native Enhanced Tracking Protection Strict, query stripping, GPC, and HTTPS-Only.",
+    subtitle: "Native Enhanced Tracking Protection Strict, Total Cookie Protection, GPC, and HTTPS-Only.",
     icon: ["M8 2.2L13 4.2v3.7c0 3.1-2.1 5.1-5 6.1-2.9-1-5-3-5-6.1V4.2L8 2.2z"],
   },
   {
@@ -75,6 +90,13 @@ const CATEGORIES = [
     icon: ["M2.5 8h11", "M8 2.5v11", "M4.5 4.5l7 7"],
   },
   {
+    id: "bangs",
+    label: "Bangs",
+    title: "Search !Bangs",
+    subtitle: `Jump directly to ${BangsMod.BREEZE_BANGS.length} built-in search destinations from the URL bar and Command Bar.`,
+    icon: ["M7 2.5v7.5", "M7 12.6h.01", "M10.5 3.5l3 9", "M10 9.2h4"],
+  },
+  {
     id: "shortcuts",
     label: "Shortcuts",
     title: "Keyboard Shortcuts",
@@ -82,6 +104,142 @@ const CATEGORIES = [
     icon: ["M2.2 4.5h11.6v7H2.2z", "M4.5 7h1", "M7.5 7h1", "M10.5 7h1", "M5.5 9.5h5"],
   },
 ];
+
+const HASH_ALIASES = Object.freeze({
+  appearance: "appearance",
+  general: "general",
+  search: "general",
+  spaces: "spaces",
+  sleep: "sleep",
+  shield: "shield",
+  privacy: "shield",
+  tools: "tools",
+  dusk: "tools",
+  curtain: "tools",
+  bangs: "bangs",
+  shortcuts: "shortcuts",
+});
+
+function resolveCategoryFromHash(hash) {
+  const key = String(hash || "").replace(/^#/, "").trim().toLowerCase();
+  return HASH_ALIASES[key] || null;
+}
+
+function getSafeBoolPref(name, fallback = false) {
+  try {
+    return Services.prefs.getBoolPref(name, fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+function getSafeIntPref(name, fallback = 0) {
+  try {
+    return Services.prefs.getIntPref(name, fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+function getSafeStringPref(name, fallback = "") {
+  try {
+    return Services.prefs.getStringPref(name, fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+function getDownloadDirPrefPath() {
+  try {
+    const file = Services.prefs.getComplexValue("browser.download.dir", Ci.nsIFile);
+    if (file?.path) return file.path;
+  } catch {
+    // fallback to string pref if not stored as nsIFile
+  }
+  return getSafeStringPref("browser.download.dir", "");
+}
+
+function setDownloadDirPref(nsFile) {
+  Services.prefs.setIntPref("browser.download.folderList", 2);
+  try {
+    Services.prefs.setComplexValue("browser.download.dir", Ci.nsIFile, nsFile);
+  } catch {
+    Services.prefs.setStringPref("browser.download.dir", nsFile.path);
+  }
+}
+
+function openInternalPage(uri) {
+  const topWin = getTopChromeWin();
+  try {
+    if (topWin?.openTrustedLinkIn) {
+      topWin.openTrustedLinkIn(uri, "tab");
+      return true;
+    }
+    if (topWin?.gBrowser?.addTrustedTab) {
+      const tab = topWin.gBrowser.addTrustedTab(uri);
+      topWin.gBrowser.selectedTab = tab;
+      return true;
+    }
+    window.open(uri, "_blank");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function extractDomain(urlStr) {
+  try {
+    return new URL(urlStr).hostname.replace(/^www\./, "");
+  } catch {
+    return urlStr || "";
+  }
+}
+
+async function getGlobalZoomValue(topWin) {
+  try {
+    if (topWin?.ZoomUI?.getGlobalValue) {
+      const val = await topWin.ZoomUI.getGlobalValue();
+      if (Number.isFinite(val)) return val;
+    }
+  } catch {
+    // try content pref service fallback
+  }
+  try {
+    const cps2 = Cc["@mozilla.org/content-pref/service;1"].getService(Ci.nsIContentPrefService2);
+    const loadCtx = Cu.createLoadContext();
+    const prefName = topWin?.FullZoom?.name || "browser.content.full-zoom";
+    return await new Promise((resolve) => {
+      let value = 1;
+      cps2.getGlobal(prefName, loadCtx, {
+        handleResult(pref) {
+          if (pref && Number.isFinite(Number(pref.value))) {
+            value = Number(pref.value);
+          }
+        },
+        handleError() {
+          resolve(1);
+        },
+        handleCompletion() {
+          resolve(value);
+        },
+      });
+    });
+  } catch {
+    return 1;
+  }
+}
+
+async function setGlobalZoomValue(topWin, zoomVal) {
+  const cps2 = Cc["@mozilla.org/content-pref/service;1"].getService(Ci.nsIContentPrefService2);
+  const loadCtx = Cu.createLoadContext();
+  const prefName = topWin?.FullZoom?.name || "browser.content.full-zoom";
+  return new Promise((resolve, reject) => {
+    cps2.setGlobal(prefName, zoomVal, loadCtx, {
+      handleCompletion: () => resolve(true),
+      handleError: () => reject(new Error("Unable to update global zoom")),
+    });
+  });
+}
 
 let activeCategory = "appearance";
 let capturingCommandId = null;
@@ -345,6 +503,21 @@ function buildAppearanceSection() {
   );
 
   layoutCard.appendChild(
+    buildSegmentedRow(
+      "Sidebar Position",
+      "Place the vertical tab sidebar on the left or right edge of the browser window.",
+      [
+        { value: "left", label: "Left" },
+        { value: "right", label: "Right" },
+      ],
+      getSafeBoolPref("sidebar.position_start", true) ? "left" : "right",
+      (val) => {
+        Services.prefs.setBoolPref("sidebar.position_start", val === "left");
+      }
+    )
+  );
+
+  layoutCard.appendChild(
     buildToggleRow(
       "Floating Auto-Hide Sidebar",
       "Expand sidebar smoothly on pointer hover (Ctrl+Shift+E).",
@@ -393,18 +566,6 @@ function buildAppearanceSection() {
         LayoutMod.syncLayoutAttributes(getTopChromeWin());
       },
       "pref-compact-toolbar"
-    )
-  );
-
-  layoutCard.appendChild(
-    buildToggleRow(
-      "Top 50 Search !Bangs",
-      `Jump straight to Google (!g), YouTube (!yt), GitHub (!gh), MDN (!mdn), Wikipedia (!w) & ${BangsMod.BREEZE_BANGS.length - 5} more in the URL bar and Command Bar.`,
-      Services.prefs.getBoolPref("breeze.bangs.enabled", true),
-      (checked) => {
-        Services.prefs.setBoolPref("breeze.bangs.enabled", checked);
-      },
-      "pref-bangs-enabled"
     )
   );
 
@@ -497,7 +658,525 @@ function buildAppearanceSection() {
     )
   );
 
-  layoutCard.appendChild(
+  wrap.appendChild(layoutCard);
+  return wrap;
+}
+
+function buildGeneralSection() {
+  const wrap = el("div", { class: "settings-sections" });
+  const renderSignal = sectionAc.signal;
+  const topWin = getTopChromeWin();
+
+  // 1. Startup & Session
+  const startupCard = el("section", { class: "settings-card" });
+  startupCard.appendChild(el("h3", { class: "card-heading" }, "Startup & Session"));
+
+  const startupRow = el("div", { class: "setting-row" });
+  const startupCopy = el("div", { class: "setting-copy" });
+  startupCopy.appendChild(el("span", { class: "setting-label" }, "When Breeze starts"));
+  startupCopy.appendChild(el("span", { class: "setting-desc" }, "Choose what loads when you launch a new browsing session."));
+  const startupSelect = el("select", {
+    class: "select-input select-input-wide",
+    id: "pref-startup-page",
+    "aria-label": "When Breeze starts",
+  });
+  const startupOptions = [
+    { value: "3", label: "Restore previous session" },
+    { value: "1", label: "Home / New Tab" },
+    { value: "0", label: "Blank page" },
+  ];
+  for (const opt of startupOptions) {
+    startupSelect.appendChild(el("option", { value: opt.value }, opt.label));
+  }
+  const curStartup = String(getSafeIntPref("browser.startup.page", 3));
+  startupSelect.value = startupOptions.some((o) => o.value === curStartup) ? curStartup : "3";
+  startupSelect.addEventListener(
+    "change",
+    () => {
+      const next = Number.parseInt(startupSelect.value, 10);
+      Services.prefs.setIntPref("browser.startup.page", Number.isNaN(next) ? 1 : next);
+      flashSaved();
+    },
+    { signal: renderSignal }
+  );
+  startupRow.appendChild(startupCopy);
+  startupRow.appendChild(startupSelect);
+  startupCard.appendChild(startupRow);
+
+  const homeRow = el("div", { class: "setting-row" });
+  const homeCopy = el("div", { class: "setting-copy" });
+  homeCopy.appendChild(el("span", { class: "setting-label" }, "Homepage URL"));
+  homeCopy.appendChild(el("span", { class: "setting-desc" }, "Used for Home / New Tab startup and the Home button."));
+  const homeControls = el("form", { class: "setting-action-group", id: "breeze-homepage-form" });
+  const homeInput = el("input", {
+    type: "text",
+    class: "text-input text-input-wide",
+    id: "pref-homepage-input",
+    value: getSafeStringPref("browser.startup.homepage", "about:home"),
+    placeholder: "about:home",
+    "aria-label": "Homepage URL",
+  });
+  const homeSaveBtn = el("button", { type: "submit", class: "btn-primary", id: "pref-homepage-save" }, "Save");
+  const homeResetBtn = el("button", { type: "button", class: "btn-subtle", id: "pref-homepage-reset" }, "Reset");
+  const homeErr = el("div", { class: "form-error-note", id: "pref-homepage-error", role: "alert" });
+  homeErr.hidden = true;
+
+  homeControls.addEventListener(
+    "submit",
+    (ev) => {
+      ev.preventDefault();
+      const val = homeInput.value.trim();
+      if (!val) {
+        homeErr.textContent = "Homepage cannot be empty.";
+        homeErr.hidden = false;
+        return;
+      }
+      homeErr.hidden = true;
+      homeErr.textContent = "";
+      Services.prefs.setStringPref("browser.startup.homepage", val);
+      flashSaved("Homepage saved");
+    },
+    { signal: renderSignal }
+  );
+  homeResetBtn.addEventListener(
+    "click",
+    () => {
+      homeErr.hidden = true;
+      homeErr.textContent = "";
+      homeInput.value = "about:home";
+      Services.prefs.setStringPref("browser.startup.homepage", "about:home");
+      flashSaved("Homepage reset");
+    },
+    { signal: renderSignal }
+  );
+  homeControls.appendChild(homeInput);
+  homeControls.appendChild(homeSaveBtn);
+  homeControls.appendChild(homeResetBtn);
+  homeRow.appendChild(homeCopy);
+  homeRow.appendChild(homeControls);
+  startupCard.appendChild(homeRow);
+  startupCard.appendChild(homeErr);
+
+  startupCard.appendChild(
+    buildToggleRow(
+      "Confirm before closing multiple tabs",
+      "Warn before closing a window with more than one open tab.",
+      getSafeBoolPref("browser.tabs.warnOnClose", true),
+      (checked) => Services.prefs.setBoolPref("browser.tabs.warnOnClose", checked),
+      "pref-warn-on-close"
+    )
+  );
+
+  startupCard.appendChild(
+    buildToggleRow(
+      "Confirm before quitting",
+      "Warn when exiting Breeze with Ctrl+Q or the Quit menu.",
+      getSafeBoolPref("browser.sessionstore.warnOnQuit", false) ||
+        getSafeBoolPref("browser.warnOnQuitShortcut", true),
+      (checked) => {
+        try {
+          Services.prefs.setBoolPref("browser.sessionstore.warnOnQuit", checked);
+        } catch {
+          // ignore if pref absent
+        }
+        try {
+          Services.prefs.setBoolPref("browser.warnOnQuitShortcut", checked);
+        } catch {
+          // ignore if pref absent
+        }
+      },
+      "pref-warn-on-quit"
+    )
+  );
+  wrap.appendChild(startupCard);
+
+  // 2. Default Search Engine
+  const searchCard = el("section", { class: "settings-card" });
+  searchCard.appendChild(el("h3", { class: "card-heading" }, "Default Search Engine"));
+
+  const searchRow = el("div", { class: "setting-row" });
+  const searchCopy = el("div", { class: "setting-copy" });
+  searchCopy.appendChild(el("span", { class: "setting-label" }, "Search Engine"));
+  const searchDesc = el(
+    "span",
+    { class: "setting-desc", id: "breeze-search-status-desc" },
+    "Loading installed search engines…"
+  );
+  searchCopy.appendChild(searchDesc);
+
+  const searchSelect = el("select", {
+    class: "select-input select-input-wide",
+    id: "breeze-default-search-select",
+    "aria-label": "Default Search Engine",
+    disabled: true,
+  });
+  searchSelect.appendChild(el("option", { value: "" }, "Loading…"));
+
+  let loadedEngines = [];
+  const searchMod = importOptionalModule("moz-src:///toolkit/components/search/SearchService.sys.mjs");
+  const SearchService = searchMod?.SearchService || null;
+
+  if (!SearchService) {
+    searchSelect.replaceChildren(el("option", { value: "" }, "Unavailable"));
+    searchDesc.textContent = "SearchService is unavailable in this environment.";
+  } else {
+    (async () => {
+      try {
+        await SearchService.init();
+        const engines =
+          typeof SearchService.getVisibleEngines === "function"
+            ? await SearchService.getVisibleEngines()
+            : await SearchService.getEngines();
+        const defaultEngine = await SearchService.getDefault();
+        if (renderSignal.aborted) return;
+
+        loadedEngines = Array.isArray(engines) ? engines : [];
+        searchSelect.replaceChildren();
+        for (let i = 0; i < loadedEngines.length; i++) {
+          const eng = loadedEngines[i];
+          const val = eng.id || eng.name || String(i);
+          searchSelect.appendChild(el("option", { value: val }, eng.name || val));
+        }
+        if (defaultEngine) {
+          searchSelect.value = defaultEngine.id || defaultEngine.name || "";
+        }
+        searchSelect.disabled = loadedEngines.length === 0;
+        searchDesc.textContent =
+          loadedEngines.length > 0
+            ? "Used when searching from the URL bar and new tabs."
+            : "No search engines found.";
+      } catch {
+        if (renderSignal.aborted) return;
+        searchSelect.replaceChildren(el("option", { value: "" }, "Unavailable"));
+        searchDesc.textContent = "Could not load search engines.";
+      }
+    })();
+
+    searchSelect.addEventListener(
+      "change",
+      async () => {
+        const pickedVal = searchSelect.value;
+        const selectedEngine = loadedEngines.find((eng, i) => (eng.id || eng.name || String(i)) === pickedVal);
+        if (!selectedEngine) return;
+        try {
+          await SearchService.setDefault(selectedEngine, SearchService.CHANGE_REASON?.USER ?? 0);
+          if (renderSignal.aborted) return;
+          searchDesc.textContent = `Default search engine set to ${selectedEngine.name}.`;
+          flashSaved(`${selectedEngine.name} set as default`);
+        } catch {
+          if (renderSignal.aborted) return;
+          searchDesc.textContent = "Failed to update default search engine.";
+        }
+      },
+      { signal: renderSignal }
+    );
+  }
+  searchRow.appendChild(searchCopy);
+  searchRow.appendChild(searchSelect);
+  searchCard.appendChild(searchRow);
+
+  searchCard.appendChild(
+    buildToggleRow(
+      "Show search suggestions in URL bar",
+      "Display live suggestions from your default search engine while typing.",
+      getSafeBoolPref("browser.urlbar.suggest.searches", true),
+      (checked) => Services.prefs.setBoolPref("browser.urlbar.suggest.searches", checked),
+      "pref-urlbar-suggest-searches"
+    )
+  );
+
+  searchCard.appendChild(
+    buildToggleRow(
+      "Show bookmarks in URL bar",
+      "Include saved bookmarks in address bar matches.",
+      getSafeBoolPref("browser.urlbar.suggest.bookmark", true),
+      (checked) => Services.prefs.setBoolPref("browser.urlbar.suggest.bookmark", checked),
+      "pref-urlbar-suggest-bookmark"
+    )
+  );
+
+  searchCard.appendChild(
+    buildToggleRow(
+      "Show history in URL bar",
+      "Include visited pages in address bar matches.",
+      getSafeBoolPref("browser.urlbar.suggest.history", true),
+      (checked) => Services.prefs.setBoolPref("browser.urlbar.suggest.history", checked),
+      "pref-urlbar-suggest-history"
+    )
+  );
+  wrap.appendChild(searchCard);
+
+  // 3. Downloads
+  const downloadsCard = el("section", { class: "settings-card" });
+  downloadsCard.appendChild(el("h3", { class: "card-heading" }, "Downloads"));
+
+  downloadsCard.appendChild(
+    buildToggleRow(
+      "Always ask where to save files",
+      "Prompt for a destination folder before saving each download.",
+      !getSafeBoolPref("browser.download.useDownloadDir", true),
+      (checked) => Services.prefs.setBoolPref("browser.download.useDownloadDir", !checked),
+      "pref-download-always-ask"
+    )
+  );
+
+  const dirRow = el("div", { class: "setting-row" });
+  const dirCopy = el("div", { class: "setting-copy" });
+  dirCopy.appendChild(el("span", { class: "setting-label" }, "Save files to"));
+  const folderList = getSafeIntPref("browser.download.folderList", 1);
+  const customDir = getDownloadDirPrefPath();
+  const dirPathEl = el(
+    "span",
+    { class: "path-pill", id: "breeze-download-dir-path" },
+    folderList === 2 && customDir ? customDir : "System Downloads folder"
+  );
+  dirCopy.appendChild(dirPathEl);
+
+  if (folderList !== 2) {
+    const downloadsMod = importOptionalModule("resource://gre/modules/Downloads.sys.mjs");
+    if (downloadsMod?.Downloads?.getPreferredDownloadsDirectory) {
+      downloadsMod.Downloads.getPreferredDownloadsDirectory()
+        .then((dir) => {
+          if (!renderSignal.aborted && dir) {
+            dirPathEl.textContent = dir;
+          }
+        })
+        .catch(() => {
+          // keep fallback label
+        });
+    }
+  }
+
+  const chooseDirBtn = el(
+    "button",
+    { type: "button", class: "btn-subtle", id: "breeze-choose-download-dir-btn" },
+    "Choose Folder…"
+  );
+  chooseDirBtn.addEventListener(
+    "click",
+    () => {
+      try {
+        const fp = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+        fp.init(window.browsingContext, "Select Downloads Folder", Ci.nsIFilePicker.modeGetFolder);
+        fp.open((result) => {
+          if (renderSignal.aborted) return;
+          if (result === Ci.nsIFilePicker.returnOK && fp.file) {
+            setDownloadDirPref(fp.file);
+            dirPathEl.textContent = fp.file.path;
+            flashSaved("Download folder updated");
+          }
+        });
+      } catch {
+        flashSaved("Folder picker unavailable");
+      }
+    },
+    { signal: renderSignal }
+  );
+  dirRow.appendChild(dirCopy);
+  dirRow.appendChild(chooseDirBtn);
+  downloadsCard.appendChild(dirRow);
+  wrap.appendChild(downloadsCard);
+
+  // 4. Default Page Zoom & Media Playback (DRM)
+  const mediaCard = el("section", { class: "settings-card" });
+  mediaCard.appendChild(el("h3", { class: "card-heading" }, "Default Page Zoom & Media Playback (DRM)"));
+
+  const zoomRow = el("div", { class: "setting-row" });
+  const zoomCopy = el("div", { class: "setting-copy" });
+  zoomCopy.appendChild(el("span", { class: "setting-label" }, "Default Zoom Level"));
+  const zoomDesc = el(
+    "span",
+    { class: "setting-desc", id: "pref-default-zoom-desc" },
+    "Applied across websites that do not have a custom zoom override."
+  );
+  zoomCopy.appendChild(zoomDesc);
+
+  const zoomSelect = el("select", {
+    class: "select-input",
+    id: "pref-default-zoom-select",
+    "aria-label": "Default Zoom Level",
+  });
+  const zoomPresets = [
+    { value: "0.75", label: "75%" },
+    { value: "0.9", label: "90%" },
+    { value: "1", label: "100%" },
+    { value: "1.1", label: "110%" },
+    { value: "1.25", label: "125%" },
+    { value: "1.5", label: "150%" },
+  ];
+  for (const z of zoomPresets) {
+    zoomSelect.appendChild(el("option", { value: z.value }, z.label));
+  }
+  zoomSelect.value = "1";
+
+  getGlobalZoomValue(topWin).then((val) => {
+    if (renderSignal.aborted) return;
+    const rounded = String(Number(val.toFixed(2)));
+    const match = zoomPresets.find((p) => Math.abs(Number(p.value) - val) < 0.015);
+    if (match) {
+      zoomSelect.value = match.value;
+    } else {
+      const pct = `${Math.round(val * 100)}% (Custom)`;
+      zoomSelect.appendChild(el("option", { value: rounded }, pct));
+      zoomSelect.value = rounded;
+    }
+  });
+
+  zoomSelect.addEventListener(
+    "change",
+    async () => {
+      const nextZoom = Number.parseFloat(zoomSelect.value);
+      if (!Number.isFinite(nextZoom)) return;
+      try {
+        await setGlobalZoomValue(topWin, nextZoom);
+        if (renderSignal.aborted) return;
+        zoomDesc.textContent = `Default zoom set to ${Math.round(nextZoom * 100)}%.`;
+        flashSaved(`Zoom ${Math.round(nextZoom * 100)}%`);
+      } catch {
+        if (renderSignal.aborted) return;
+        zoomDesc.textContent = "Global zoom preference unavailable in this context.";
+      }
+    },
+    { signal: renderSignal }
+  );
+  zoomRow.appendChild(zoomCopy);
+  zoomRow.appendChild(zoomSelect);
+  mediaCard.appendChild(zoomRow);
+
+  mediaCard.appendChild(
+    buildToggleRow(
+      "Zoom each site independently",
+      "Remember separate zoom levels per website instead of sharing one level globally.",
+      getSafeBoolPref("browser.zoom.siteSpecific", true),
+      (checked) => Services.prefs.setBoolPref("browser.zoom.siteSpecific", checked),
+      "pref-zoom-site-specific"
+    )
+  );
+
+  mediaCard.appendChild(
+    buildToggleRow(
+      "Play DRM-controlled content (Widevine)",
+      "Allow encrypted streaming playback (Netflix, Spotify, Disney+, Prime Video) via Widevine CDM.",
+      getSafeBoolPref("media.eme.enabled", true) && getSafeBoolPref("media.gmp-widevinecdm.enabled", true),
+      (checked) => {
+        Services.prefs.setBoolPref("media.eme.enabled", checked);
+        Services.prefs.setBoolPref("media.gmp-widevinecdm.enabled", checked);
+      },
+      "pref-drm-enabled"
+    )
+  );
+  wrap.appendChild(mediaCard);
+
+  // 5. Browser Data, Tools & Import
+  const toolsCard = el("section", { class: "settings-card" });
+  toolsCard.appendChild(el("h3", { class: "card-heading" }, "Browser Data, Tools & Import"));
+
+  const toolsGrid = el("div", { class: "tools-grid", id: "breeze-tools-grid" });
+  const toolLaunchers = [
+    {
+      id: "tool-import-browser",
+      title: "Import from Another Browser…",
+      desc: "Bookmarks, history, and passwords.",
+      icon: ["M8 2.5v7.5", "M5 7l3 3 3-3", "M2.5 12.5h11"],
+      onClick: () => {
+        const mod = importOptionalModule("moz-src:///browser/components/migration/MigrationUtils.sys.mjs");
+        if (mod?.MigrationUtils?.showMigrationWizard) {
+          mod.MigrationUtils.showMigrationWizard(topWin);
+        } else {
+          flashSaved("Import wizard unavailable");
+        }
+      },
+    },
+    {
+      id: "tool-logins",
+      title: "Passwords & Logins",
+      desc: "Saved credentials and autofill.",
+      icon: ["M4.5 7.5V5.5a3.5 3.5 0 0 1 7 0v2", "M3 7.5h10v6H3z"],
+      onClick: () => openInternalPage("about:logins"),
+    },
+    {
+      id: "tool-addons",
+      title: "Extensions & Themes",
+      desc: "Manage MV2/MV3 browser add-ons.",
+      icon: ["M2.5 2.5h4.5v4.5H2.5z", "M9 9h4.5v4.5H9z", "M9 2.5h4.5v4.5H9z", "M2.5 9h4.5v4.5H2.5z"],
+      onClick: () => openInternalPage("about:addons"),
+    },
+    {
+      id: "tool-downloads",
+      title: "Downloads",
+      desc: "View recent and saved files.",
+      icon: ["M8 2.5v8", "M5 7.5l3 3 3-3", "M2.5 13h11"],
+      onClick: () => openInternalPage("about:downloads"),
+    },
+    {
+      id: "tool-bookmarks",
+      title: "Bookmarks Library",
+      desc: "Organize folders and tags.",
+      icon: ["M4 2.5h8v11L8 10.5 4 13.5z"],
+      onClick: () => {
+        try {
+          if (topWin?.PlacesCommandHook?.showPlacesOrganizer) {
+            topWin.PlacesCommandHook.showPlacesOrganizer("AllBookmarks");
+          } else {
+            openInternalPage("chrome://browser/content/places/places.xhtml");
+          }
+        } catch {
+          flashSaved("Bookmarks library unavailable");
+        }
+      },
+    },
+    {
+      id: "tool-history",
+      title: "History",
+      desc: "Browse recently visited pages.",
+      icon: ["M8 3a5 5 0 1 0 5 5", "M8 5v3l2.2 1.4"],
+      onClick: () => {
+        try {
+          if (topWin?.PlacesCommandHook?.showPlacesOrganizer) {
+            topWin.PlacesCommandHook.showPlacesOrganizer("History");
+          } else {
+            openInternalPage("chrome://browser/content/places/places.xhtml");
+          }
+        } catch {
+          flashSaved("History library unavailable");
+        }
+      },
+    },
+    {
+      id: "tool-welcome",
+      title: "Open Welcome Tour",
+      desc: "Re-run initial setup & presets.",
+      icon: ["M2.5 8l5.5-4.5L13.5 8", "M4 7.5v6h8v-6"],
+      onClick: () => {
+        try {
+          OnboardingMod.openOnboarding(topWin);
+        } catch {
+          openInternalPage("about:breeze-welcome");
+        }
+      },
+    },
+  ];
+
+  for (const tool of toolLaunchers) {
+    const btn = el("button", { type: "button", class: "tool-tile", id: tool.id });
+    const head = el("span", { class: "tool-tile-head" });
+    const iconSpan = el("span", { class: "tool-tile-icon" });
+    iconSpan.appendChild(buildSvg(tool.icon));
+    head.appendChild(iconSpan);
+    head.appendChild(el("span", {}, tool.title));
+    btn.appendChild(head);
+    btn.appendChild(el("span", { class: "tool-tile-desc" }, tool.desc));
+    btn.addEventListener("click", tool.onClick, { signal: renderSignal });
+    toolsGrid.appendChild(btn);
+  }
+  toolsCard.appendChild(toolsGrid);
+  wrap.appendChild(toolsCard);
+
+  // 6. Software Updates
+  const updatesCard = el("section", { class: "settings-card" });
+  updatesCard.appendChild(el("h3", { class: "card-heading" }, "Software Updates"));
+
+  updatesCard.appendChild(
     buildToggleRow(
       "Check for Breeze Updates",
       "Periodically check GitHub Releases (once per 24 hours, zero telemetry) for new Breeze builds.",
@@ -511,7 +1190,7 @@ function buildAppearanceSection() {
 
   const updateRow = el("div", { class: "setting-row" });
   const updateCopy = el("div", { class: "setting-copy" });
-  updateCopy.appendChild(el("span", { class: "setting-label" }, "Software Updates"));
+  updateCopy.appendChild(el("span", { class: "setting-label" }, "Manual Update Check"));
   const updateDesc = el(
     "span",
     { class: "setting-desc", id: "pref-update-status-desc" },
@@ -521,7 +1200,7 @@ function buildAppearanceSection() {
   const updateBtn = el(
     "button",
     { type: "button", class: "btn-subtle", id: "pref-check-updates-btn" },
-    "Check Now"
+    "Check for Updates"
   );
   updateBtn.addEventListener(
     "click",
@@ -530,6 +1209,7 @@ function buildAppearanceSection() {
       updateDesc.textContent = "Checking GitHub Releases…";
       try {
         const res = await UpdaterMod.checkForUpdates({ force: true, ignoreAutomation: true });
+        if (renderSignal.aborted) return;
         if (!res.ok) {
           updateDesc.textContent = `Update check unavailable (${res.error || "offline"}).`;
         } else if (res.updateAvailable) {
@@ -539,40 +1219,53 @@ function buildAppearanceSection() {
           updateDesc.textContent = `Breeze is up to date (${res.currentVersion || "current"}).`;
         }
       } catch {
-        updateDesc.textContent = "Update check failed.";
+        if (!renderSignal.aborted) {
+          updateDesc.textContent = "Update check failed.";
+        }
       } finally {
-        updateBtn.disabled = false;
+        if (!renderSignal.aborted) {
+          updateBtn.disabled = false;
+        }
       }
     },
-    { signal: sectionAc.signal }
+    { signal: renderSignal }
   );
   updateRow.appendChild(updateCopy);
   updateRow.appendChild(updateBtn);
-  layoutCard.appendChild(updateRow);
+  updatesCard.appendChild(updateRow);
 
-  const welcomeRow = el("div", { class: "setting-row" });
-  const welcomeCopy = el("div", { class: "setting-copy" });
-  welcomeCopy.appendChild(el("span", { class: "setting-label" }, "First-Run Setup"));
-  welcomeCopy.appendChild(
+  const reopenWelcomeRow = el("div", { class: "setting-row" });
+  const reopenCopy = el("div", { class: "setting-copy" });
+  reopenCopy.appendChild(el("span", { class: "setting-label" }, "First-Run Setup"));
+  reopenCopy.appendChild(
     el("span", { class: "setting-desc" }, "Re-open the welcome screen to pick a preset or import browser data.")
   );
-  const welcomeBtn = el(
+  const reopenBtn = el(
     "button",
     { type: "button", class: "btn-subtle", id: "pref-reopen-welcome-btn" },
     "Open Welcome Screen"
   );
-  welcomeBtn.addEventListener(
+  reopenBtn.addEventListener(
     "click",
-    () => {
-      OnboardingMod.openOnboarding(getTopChromeWin());
-    },
-    { signal: sectionAc.signal }
+    () => OnboardingMod.openOnboarding(getTopChromeWin()),
+    { signal: renderSignal }
   );
-  welcomeRow.appendChild(welcomeCopy);
-  welcomeRow.appendChild(welcomeBtn);
-  layoutCard.appendChild(welcomeRow);
+  reopenWelcomeRow.appendChild(reopenCopy);
+  reopenWelcomeRow.appendChild(reopenBtn);
+  updatesCard.appendChild(reopenWelcomeRow);
+  wrap.appendChild(updatesCard);
 
-  wrap.appendChild(layoutCard);
+  // Subtle power-user link
+  const advancedRow = el("div", { class: "advanced-link-row" });
+  const configBtn = el(
+    "button",
+    { type: "button", class: "btn-link-subtle", id: "open-about-config-btn" },
+    "Advanced Configuration (about:config)"
+  );
+  configBtn.addEventListener("click", () => openInternalPage("about:config"), { signal: renderSignal });
+  advancedRow.appendChild(configBtn);
+  wrap.appendChild(advancedRow);
+
   return wrap;
 }
 
@@ -1038,6 +1731,76 @@ function buildShieldSection() {
       (checked) => ShieldMod.applyShieldGlobalConfig({ httpsOnly: checked })
     )
   );
+
+  const cookieRow = el("div", { class: "setting-row" });
+  const cookieCopy = el("div", { class: "setting-copy" });
+  cookieCopy.appendChild(el("span", { class: "setting-label" }, "Cookie Protection"));
+  cookieCopy.appendChild(
+    el("span", { class: "setting-desc" }, "Isolate cross-site cookies using Gecko's native Total Cookie Protection (dFPI).")
+  );
+  const cookieSelect = el("select", {
+    class: "select-input select-input-wide",
+    id: "pref-cookie-behavior",
+    "aria-label": "Cookie Protection",
+  });
+  const cookieOptions = [
+    { value: "5", label: "Total Cookie Protection (Recommended)" },
+    { value: "4", label: "Block cross-site trackers" },
+    { value: "1", label: "Block all cross-site cookies" },
+  ];
+  for (const opt of cookieOptions) {
+    cookieSelect.appendChild(el("option", { value: opt.value }, opt.label));
+  }
+  const curCookie = String(getSafeIntPref("network.cookie.cookieBehavior", 5));
+  if (!cookieOptions.some((o) => o.value === curCookie)) {
+    cookieSelect.appendChild(el("option", { value: curCookie }, `Custom (${curCookie})`));
+  }
+  cookieSelect.value = curCookie;
+  cookieSelect.addEventListener(
+    "change",
+    () => {
+      const next = Number.parseInt(cookieSelect.value, 10);
+      if (!Number.isNaN(next)) {
+        Services.prefs.setIntPref("network.cookie.cookieBehavior", next);
+        flashSaved("Cookie protection updated");
+      }
+    },
+    { signal: sectionAc.signal }
+  );
+  cookieRow.appendChild(cookieCopy);
+  cookieRow.appendChild(cookieSelect);
+  card.appendChild(cookieRow);
+
+  const clearRow = el("div", { class: "setting-row" });
+  const clearCopy = el("div", { class: "setting-copy" });
+  clearCopy.appendChild(el("span", { class: "setting-label" }, "Browsing Data"));
+  clearCopy.appendChild(
+    el("span", { class: "setting-desc" }, "Clear history, cookies, site data, and cache via Gecko's native dialog.")
+  );
+  const clearBtn = el(
+    "button",
+    { type: "button", class: "btn-subtle", id: "pref-clear-data-btn" },
+    "Clear Browsing Data…"
+  );
+  clearBtn.addEventListener(
+    "click",
+    async () => {
+      try {
+        const mod = importOptionalModule("resource:///modules/Sanitizer.sys.mjs");
+        if (mod?.Sanitizer?.showUI) {
+          await mod.Sanitizer.showUI(getTopChromeWin());
+        } else {
+          flashSaved("Clear data dialog unavailable");
+        }
+      } catch {
+        flashSaved("Clear data dialog unavailable");
+      }
+    },
+    { signal: sectionAc.signal }
+  );
+  clearRow.appendChild(clearCopy);
+  clearRow.appendChild(clearBtn);
+  card.appendChild(clearRow);
   wrap.appendChild(card);
 
   const pausedCard = el("section", { class: "settings-card" });
@@ -1338,6 +2101,109 @@ function buildToolsSection() {
   return wrap;
 }
 
+function buildBangsSection() {
+  const wrap = el("div", { class: "settings-sections" });
+
+  const toggleCard = el("section", { class: "settings-card" });
+  toggleCard.appendChild(el("h3", { class: "card-heading" }, "!Bang Shortcuts"));
+  toggleCard.appendChild(
+    buildToggleRow(
+      "Enable !Bang shortcuts in URL bar & Command Bar",
+      `Type triggers like !yt lofi, !gh breeze, or !mdn grid to search directly across ${BangsMod.BREEZE_BANGS.length} built-in engines.`,
+      Services.prefs.getBoolPref("breeze.bangs.enabled", true),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.bangs.enabled", checked);
+      },
+      "pref-bangs-enabled"
+    )
+  );
+  wrap.appendChild(toggleCard);
+
+  const listCard = el("section", { class: "settings-card" });
+  listCard.appendChild(el("h3", { class: "card-heading" }, `Built-In Registry (${BangsMod.BREEZE_BANGS.length})`));
+
+  const toolbar = el("div", { class: "bangs-toolbar" });
+  const filterInput = el("input", {
+    type: "search",
+    class: "text-input bangs-search-input",
+    id: "breeze-bangs-search",
+    placeholder: "Filter by trigger (!yt), name, category, or domain…",
+    "aria-label": "Filter bang shortcuts",
+  });
+  const countBadge = el(
+    "span",
+    { class: "badge-muted", id: "breeze-bangs-count" },
+    `${BangsMod.BREEZE_BANGS.length} of ${BangsMod.BREEZE_BANGS.length} shortcuts`
+  );
+  toolbar.appendChild(filterInput);
+  toolbar.appendChild(countBadge);
+  listCard.appendChild(toolbar);
+
+  const tableWrap = el("div", { class: "bangs-table-wrap" });
+  const table = el("table", { class: "bangs-table", id: "breeze-bangs-table" });
+  const thead = el("thead");
+  const headRow = el("tr");
+  for (const col of ["Trigger", "Name", "Category", "Domain"]) {
+    headRow.appendChild(el("th", {}, col));
+  }
+  thead.appendChild(headRow);
+  const tbody = el("tbody", { id: "breeze-bangs-tbody" });
+
+  const renderRows = (queryText) => {
+    const q = String(queryText || "").trim().replace(/^!/, "").toLowerCase();
+    const matches = BangsMod.BREEZE_BANGS.filter((b) => {
+      if (!q) return true;
+      const domain = extractDomain(b.homeUrl).toLowerCase();
+      return (
+        b.tag.toLowerCase().includes(q) ||
+        b.aliases.some((a) => a.toLowerCase().includes(q)) ||
+        b.name.toLowerCase().includes(q) ||
+        b.category.toLowerCase().includes(q) ||
+        domain.includes(q)
+      );
+    });
+
+    tbody.replaceChildren();
+    countBadge.textContent = `${matches.length} of ${BangsMod.BREEZE_BANGS.length} shortcuts`;
+
+    if (matches.length === 0) {
+      const emptyTr = el("tr");
+      const emptyTd = el("td", { colspan: "4", class: "empty-note" }, "No !bang shortcuts match your filter.");
+      emptyTr.appendChild(emptyTd);
+      tbody.appendChild(emptyTr);
+      return;
+    }
+
+    for (const bang of matches) {
+      const tr = el("tr", { "data-bang-tag": bang.tag });
+      const triggerTd = el("td");
+      triggerTd.appendChild(el("kbd", { class: "keycap" }, `!${bang.tag}`));
+      if (bang.aliases.length > 0) {
+        triggerTd.appendChild(
+          el("span", { class: "bangs-alias-note" }, bang.aliases.map((a) => `!${a}`).join(", "))
+        );
+      }
+      tr.appendChild(triggerTd);
+      tr.appendChild(el("td", {}, bang.name));
+      const catTd = el("td");
+      catTd.appendChild(el("span", { class: "badge-muted" }, bang.category));
+      tr.appendChild(catTd);
+      tr.appendChild(el("td", { class: "bangs-domain-cell" }, extractDomain(bang.homeUrl)));
+      tbody.appendChild(tr);
+    }
+  };
+
+  renderRows("");
+  filterInput.addEventListener("input", () => renderRows(filterInput.value), { signal: sectionAc.signal });
+
+  table.appendChild(thead);
+  table.appendChild(tbody);
+  tableWrap.appendChild(table);
+  listCard.appendChild(tableWrap);
+  wrap.appendChild(listCard);
+  return wrap;
+}
+
 function buildShortcutsSection() {
   const wrap = el("div", { class: "settings-sections" });
   const card = el("section", { class: "settings-card" });
@@ -1478,6 +2344,11 @@ function renderNav() {
       () => {
         capturingCommandId = null;
         activeCategory = cat.id;
+        try {
+          window.history.replaceState(null, "", `#${cat.id}`);
+        } catch {
+          // ignore history errors in restricted frames
+        }
         renderNav();
         renderActiveSection();
       },
@@ -1506,6 +2377,9 @@ function renderActiveSection() {
     case "appearance":
       content = buildAppearanceSection();
       break;
+    case "general":
+      content = buildGeneralSection();
+      break;
     case "spaces":
       content = buildSpacesSection();
       break;
@@ -1518,6 +2392,9 @@ function renderActiveSection() {
     case "tools":
       content = buildToolsSection();
       break;
+    case "bangs":
+      content = buildBangsSection();
+      break;
     case "shortcuts":
       content = buildShortcutsSection();
       break;
@@ -1528,26 +2405,28 @@ function renderActiveSection() {
 }
 
 function initSettingsPage() {
+  const initialHashCategory = resolveCategoryFromHash(window.location.hash);
+  if (initialHashCategory) {
+    activeCategory = initialHashCategory;
+  }
+
   syncSettingsTheme();
   renderNav();
   renderActiveSection();
 
-  const nativeBtn = document.getElementById("open-native-prefs-btn");
-  if (nativeBtn) {
-    nativeBtn.addEventListener(
-      "click",
-      () => {
-        try {
-          const topWin = getTopChromeWin();
-          if (topWin?.openPreferences) topWin.openPreferences();
-          else window.location.href = "about:preferences";
-        } catch {
-          window.location.href = "about:preferences";
-        }
-      },
-      { signal: pageAc.signal }
-    );
-  }
+  window.addEventListener(
+    "hashchange",
+    () => {
+      const nextCategory = resolveCategoryFromHash(window.location.hash) || "appearance";
+      if (nextCategory !== activeCategory) {
+        capturingCommandId = null;
+        activeCategory = nextCategory;
+        renderNav();
+        renderActiveSection();
+      }
+    },
+    { signal: pageAc.signal }
+  );
 
   let rendering = false;
   const prefObserver = {

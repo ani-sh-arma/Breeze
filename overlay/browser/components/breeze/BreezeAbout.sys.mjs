@@ -24,7 +24,32 @@ const ABOUT_CONTRACT_PREFIX = "@mozilla.org/network/protocol/about;1?what=";
 const APP_MENU_BUTTON_ID = "appMenu-breeze-settings-button";
 const APP_MENU_SETTINGS_BUTTON_ID = "appMenu-settings-button";
 const APP_MENU_MAIN_VIEW_ID = "appMenu-mainView";
+const HIDE_NATIVE_CUSTOMIZE_STYLE_ID = "breeze-hide-native-customize-style";
+const HIDE_NATIVE_CUSTOMIZE_CSS =
+  'moz-button[view="viewCustomizeSidebar"], .bottom-actions { display: none !important; }';
+const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const ACTIVATION_DEDUPE_WINDOW_MS = 100;
+
+const PREFERENCE_PANE_SECTION_MAP = Object.freeze({
+  paneprivacy: "shield",
+  privacy: "shield",
+  panesearch: "general",
+  search: "general",
+  panegeneral: "general",
+  general: "general",
+  panehome: "general",
+  panesync: "general",
+  panemorefrommozilla: "general",
+  appearance: "appearance",
+  customize: "appearance",
+  spaces: "spaces",
+  sleep: "sleep",
+  tools: "tools",
+  dusk: "tools",
+  curtain: "tools",
+  bangs: "bangs",
+  shortcuts: "shortcuts",
+});
 
 const ABOUT_PAGE_SPECS = Object.freeze([
   Object.freeze({
@@ -45,6 +70,18 @@ const ABOUT_PAGE_SPECS = Object.freeze([
 
 const registeredFactories = new Map();
 const appMenuControllers = new WeakMap();
+const settingsInterceptors = new WeakMap();
+
+/**
+ * Maps Firefox `openPreferences(paneID)` pane identifiers to Breeze settings
+ * section hash IDs. Strips any leading `#` and returns `""` if unknown/empty.
+ */
+export function mapPreferencePaneToSection(paneID) {
+  if (typeof paneID !== "string") return "";
+  const key = paneID.trim().replace(/^#/, "").toLowerCase();
+  if (!key) return "";
+  return PREFERENCE_PANE_SECTION_MAP[key] || "";
+}
 
 function getComponentRegistrar() {
   if (typeof Components === "undefined" || !Components.manager || typeof Ci === "undefined") {
@@ -188,6 +225,7 @@ export function attachAppMenuEntry(win, openSettingsFn) {
 
   let lastActivationTime = 0;
   let lastActivationType = null;
+  let didHideNativeSettings = false;
 
   const onActivate = (ev) => {
     const eventType = ev?.type || "command";
@@ -218,10 +256,16 @@ export function attachAppMenuEntry(win, openSettingsFn) {
 
   const ensureButton = () => {
     const mainView = resolveMainView();
-    const existing = findAppMenuNode(mainView, doc, APP_MENU_BUTTON_ID);
-    if (existing) return existing;
-
     const settingsBtn = findAppMenuNode(mainView, doc, APP_MENU_SETTINGS_BUTTON_ID);
+    const existing = findAppMenuNode(mainView, doc, APP_MENU_BUTTON_ID);
+    if (existing) {
+      if (settingsBtn && !settingsBtn.hidden) {
+        settingsBtn.hidden = true;
+        didHideNativeSettings = true;
+      }
+      return existing;
+    }
+
     if (!settingsBtn) return null;
 
     const btn =
@@ -243,6 +287,11 @@ export function attachAppMenuEntry(win, openSettingsFn) {
       parent.appendChild(btn);
     }
 
+    if (!settingsBtn.hidden) {
+      settingsBtn.hidden = true;
+      didHideNativeSettings = true;
+    }
+
     return btn;
   };
 
@@ -259,6 +308,13 @@ export function attachAppMenuEntry(win, openSettingsFn) {
     try {
       const mv = resolveMainView();
       findAppMenuNode(mv, doc, APP_MENU_BUTTON_ID)?.remove?.();
+      if (didHideNativeSettings) {
+        const settingsBtn = findAppMenuNode(mv, doc, APP_MENU_SETTINGS_BUTTON_ID);
+        if (settingsBtn) {
+          settingsBtn.hidden = false;
+        }
+        didHideNativeSettings = false;
+      }
     } catch {
       // ignore
     }
@@ -274,4 +330,181 @@ export function attachAppMenuEntry(win, openSettingsFn) {
 
 export function detachAppMenuEntry(win) {
   appMenuControllers.get(win)?.cleanup();
+}
+
+/**
+ * Unifies all Firefox settings entrypoints in a browser window onto Breeze Settings:
+ *  1. Wraps `win.openPreferences` to route mapped panes to `openSettingsFn(win, section)`.
+ *  2. Wraps `win.SidebarController.show` / `.toggle` to redirect `viewCustomizeSidebar`
+ *     to `openSettingsFn(win, "appearance")` while passing all other sidebar views through.
+ *  3. Injects a shadow-DOM `<style>` into `<sidebar-main>` to hide Firefox's duplicate
+ *     customize gear button (`.bottom-actions` / `moz-button[view="viewCustomizeSidebar"]`).
+ * Restores all wrapped methods and removes injected nodes on `detachSettingsInterceptors` / `unload`.
+ */
+export function attachSettingsInterceptors(win, openSettingsFn) {
+  if (!win || settingsInterceptors.has(win)) return;
+  const doc = win.document;
+  const ac = new AbortController();
+
+  const state = {
+    ac,
+    origOpenPreferences: null,
+    wrappedOpenPreferences: false,
+    origSidebarShow: null,
+    wrappedSidebarShow: false,
+    origSidebarToggle: null,
+    wrappedSidebarToggle: false,
+    cleanup: null,
+  };
+
+  // 1. Intercept win.openPreferences
+  if (typeof win.openPreferences === "function") {
+    state.origOpenPreferences = win.openPreferences;
+    state.wrappedOpenPreferences = true;
+    win.openPreferences = function breezeOpenPreferences(paneID, ..._rest) {
+      const section = mapPreferencePaneToSection(paneID);
+      if (typeof openSettingsFn === "function") {
+        return openSettingsFn(win, section);
+      }
+      return undefined;
+    };
+  }
+
+  // 2. Intercept SidebarController.show / .toggle for viewCustomizeSidebar
+  const sidebarCtrl = win.SidebarController;
+  if (sidebarCtrl && typeof sidebarCtrl === "object") {
+    const handleCustomizeSidebar = () => {
+      const sidebarBox = doc?.getElementById?.("sidebar-box");
+      if (
+        sidebarCtrl.currentID === "viewCustomizeSidebar" ||
+        (sidebarBox &&
+          !sidebarBox.hidden &&
+          sidebarBox.getAttribute?.("sidebarcommand") === "viewCustomizeSidebar")
+      ) {
+        try {
+          sidebarCtrl.hide?.();
+        } catch {
+          // ignore
+        }
+      }
+      if (typeof openSettingsFn === "function") {
+        openSettingsFn(win, "appearance");
+      }
+      return Promise.resolve();
+    };
+
+    if (typeof sidebarCtrl.show === "function") {
+      state.origSidebarShow = sidebarCtrl.show;
+      state.wrappedSidebarShow = true;
+      sidebarCtrl.show = function breezeSidebarShow(commandID, ...rest) {
+        if (commandID === "viewCustomizeSidebar") {
+          return handleCustomizeSidebar();
+        }
+        return state.origSidebarShow.call(this || sidebarCtrl, commandID, ...rest);
+      };
+    }
+
+    if (typeof sidebarCtrl.toggle === "function") {
+      state.origSidebarToggle = sidebarCtrl.toggle;
+      state.wrappedSidebarToggle = true;
+      sidebarCtrl.toggle = function breezeSidebarToggle(commandID, ...rest) {
+        if (commandID === "viewCustomizeSidebar") {
+          return handleCustomizeSidebar();
+        }
+        return state.origSidebarToggle.call(this || sidebarCtrl, commandID, ...rest);
+      };
+    }
+  }
+
+  // 3. Hide duplicate native customize gear inside <sidebar-main> shadow DOM
+  const injectHideCustomizeStyle = () => {
+    if (ac.signal.aborted || !settingsInterceptors.has(win)) return false;
+    const sidebarMain = doc?.querySelector?.("sidebar-main");
+    const sr = sidebarMain?.shadowRoot;
+    if (!sr) return false;
+    const existing =
+      sr.getElementById?.(HIDE_NATIVE_CUSTOMIZE_STYLE_ID) ||
+      sr.querySelector?.(`#${HIDE_NATIVE_CUSTOMIZE_STYLE_ID}`);
+    if (existing) return true;
+    const style =
+      typeof doc.createElementNS === "function"
+        ? doc.createElementNS(XHTML_NS, "style")
+        : doc.createElement("style");
+    style.id = HIDE_NATIVE_CUSTOMIZE_STYLE_ID;
+    style.textContent = HIDE_NATIVE_CUSTOMIZE_CSS;
+    sr.appendChild(style);
+    return true;
+  };
+
+  const cleanup = () => {
+    const rec = settingsInterceptors.get(win);
+    if (!rec) return;
+    settingsInterceptors.delete(win);
+    ac.abort();
+
+    if (rec.wrappedOpenPreferences) {
+      try {
+        win.openPreferences = rec.origOpenPreferences;
+      } catch {
+        // ignore
+      }
+      rec.origOpenPreferences = null;
+      rec.wrappedOpenPreferences = false;
+    }
+
+    const ctrl = win.SidebarController;
+    if (ctrl && typeof ctrl === "object") {
+      if (rec.wrappedSidebarShow) {
+        try {
+          ctrl.show = rec.origSidebarShow;
+        } catch {
+          // ignore
+        }
+        rec.origSidebarShow = null;
+        rec.wrappedSidebarShow = false;
+      }
+      if (rec.wrappedSidebarToggle) {
+        try {
+          ctrl.toggle = rec.origSidebarToggle;
+        } catch {
+          // ignore
+        }
+        rec.origSidebarToggle = null;
+        rec.wrappedSidebarToggle = false;
+      }
+    }
+
+    try {
+      const sr = doc?.querySelector?.("sidebar-main")?.shadowRoot;
+      const style =
+        sr?.getElementById?.(HIDE_NATIVE_CUSTOMIZE_STYLE_ID) ||
+        sr?.querySelector?.(`#${HIDE_NATIVE_CUSTOMIZE_STYLE_ID}`);
+      style?.remove?.();
+    } catch {
+      // ignore
+    }
+  };
+  state.cleanup = cleanup;
+
+  if (typeof win.addEventListener === "function") {
+    win.addEventListener("unload", cleanup, { once: true, signal: ac.signal });
+  }
+
+  settingsInterceptors.set(win, state);
+
+  if (doc && !injectHideCustomizeStyle()) {
+    const retryOnce = () => {
+      if (ac.signal.aborted || !settingsInterceptors.has(win)) return;
+      injectHideCustomizeStyle();
+    };
+    if (typeof win.requestAnimationFrame === "function") {
+      win.requestAnimationFrame(retryOnce);
+    } else if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils?.idleDispatch === "function") {
+      ChromeUtils.idleDispatch(retryOnce);
+    }
+  }
+}
+
+export function detachSettingsInterceptors(win) {
+  settingsInterceptors.get(win)?.cleanup();
 }
