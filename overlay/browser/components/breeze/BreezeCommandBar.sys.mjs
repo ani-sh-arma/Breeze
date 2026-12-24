@@ -15,6 +15,7 @@
 
 import { attachFocusTrap } from "./BreezeFocusTrap.sys.mjs";
 import { formatBreezeString } from "./BreezeL10n.sys.mjs";
+import { isBangsEnabled, parseBangQuery, searchBangs } from "./BreezeBangs.sys.mjs";
 
 const MODULE_BASE = new URL("./", import.meta.url).href;
 
@@ -44,6 +45,70 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
 }
 
 const commandBarControllers = new WeakMap();
+
+function openBangUrl(targetWin, url, { inNewTab = false } = {}) {
+  const where = inNewTab ? "tab" : "current";
+  if (typeof targetWin?.openTrustedLinkIn === "function") {
+    targetWin.openTrustedLinkIn(url, where);
+    return true;
+  }
+  if (typeof Services !== "undefined") {
+    const triggeringPrincipal = Services.scriptSecurityManager.createNullPrincipal({});
+    if (inNewTab && typeof targetWin?.gBrowser?.addTab === "function") {
+      const tab = targetWin.gBrowser.addTab(url, { triggeringPrincipal, inBackground: false });
+      if (tab) targetWin.gBrowser.selectedTab = tab;
+      return true;
+    }
+    if (typeof targetWin?.gBrowser?.loadURI === "function") {
+      targetWin.gBrowser.loadURI(Services.io.newURI(url), { triggeringPrincipal });
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildBangCommandEntries(rawQuery) {
+  if (!isBangsEnabled()) return [];
+  const trimmed = String(rawQuery || "").trim();
+  if (!trimmed) return [];
+
+  const entries = [];
+  const seenTags = new Set();
+  const parsed = parseBangQuery(trimmed);
+
+  const toEntry = (bang, q, url) => ({
+    id: `bang:${bang.tag}`,
+    kind: "bang",
+    section: "Bangs",
+    title: q ? `Search ${bang.name} for "${q}"` : `Open ${bang.name}`,
+    subtitle: `!${bang.tag} → ${url}`,
+    keywords: `bang !${bang.tag} ${bang.aliases.join(" ")} ${bang.name}`,
+    badge: "Bang",
+    run: (targetWin, opts) => openBangUrl(targetWin, url, opts),
+  });
+
+  if (parsed) {
+    seenTags.add(parsed.tag);
+    entries.push(toEntry(parsed.bang, parsed.query, parsed.url));
+  }
+
+  if (trimmed.startsWith("!")) {
+    const firstToken = trimmed.split(/\s+/, 1)[0];
+    const queryAfter = trimmed.slice(firstToken.length).trim();
+    const matches = searchBangs(firstToken, 6);
+    for (const bang of matches) {
+      if (seenTags.has(bang.tag)) continue;
+      seenTags.add(bang.tag);
+      const url = queryAfter
+        ? bang.template.replace("{query}", () => encodeURIComponent(queryAfter))
+        : bang.homeUrl;
+      entries.push(toEntry(bang, queryAfter, url));
+      if (entries.length >= 6) break;
+    }
+  }
+
+  return entries;
+}
 
 /**
  * Deterministically filters and ranks Command Bar entries against a search query.
@@ -315,7 +380,13 @@ export function openCommandBar(win) {
 
   const ac = new AbortController();
   const allEntries = buildCommandEntries(win);
-  let filtered = filterCommandEntries("", allEntries, 14);
+  const computeFiltered = (rawQuery) => {
+    const bangEntries = buildBangCommandEntries(rawQuery);
+    const baseMatches = filterCommandEntries(rawQuery, allEntries, 14);
+    if (bangEntries.length === 0) return baseMatches;
+    return [...bangEntries, ...baseMatches].slice(0, 14);
+  };
+  let filtered = computeFiltered("");
   let selectedIdx = 0;
 
   const backdrop = doc.createElement("div");
@@ -356,12 +427,12 @@ export function openCommandBar(win) {
   backdrop.appendChild(dialog);
   doc.documentElement.appendChild(backdrop);
 
-  const runSelected = (idx = selectedIdx) => {
+  const runSelected = (idx = selectedIdx, opts = {}) => {
     const entry = filtered[idx];
     if (!entry) return false;
     closeCommandBar(win);
     try {
-      entry.run?.(win);
+      entry.run?.(win, opts);
     } catch {
       // keep chrome responsive
     }
@@ -431,7 +502,7 @@ export function openCommandBar(win) {
   input.addEventListener(
     "input",
     () => {
-      filtered = filterCommandEntries(input.value, allEntries, 14);
+      filtered = computeFiltered(input.value);
       selectedIdx = 0;
       renderRows();
     },
@@ -487,7 +558,9 @@ export function openCommandBar(win) {
       if (ev.key === "Enter" && filtered.length > 0) {
         ev.preventDefault();
         ev.stopImmediatePropagation();
-        runSelected(selectedIdx);
+        runSelected(selectedIdx, {
+          inNewTab: Boolean(ev.ctrlKey || ev.metaKey || ev.shiftKey),
+        });
       }
     },
     { capture: true, signal: ac.signal }
