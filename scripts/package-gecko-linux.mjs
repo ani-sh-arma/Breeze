@@ -435,22 +435,29 @@ function buildAppDirAndImage({ distDir, outDir, version, linuxArch }) {
 
   const appImageTool = findCommandInPath('appimagetool');
   const appImagePath = path.join(outDir, `Breeze-${version}-${linuxArch}.AppImage`);
+  const zsyncUpdateInfo = `gh-releases-zsync|ani-sh-arma|Breeze|latest|Breeze-*${linuxArch}.AppImage.zsync`;
   let appImageResult;
   if (appImageTool) {
-    runCmd(appImageTool, ['--no-appstream', appDirPath, appImagePath], {
-      env: { ...process.env, ARCH: linuxArch, APPIMAGE_EXTRACT_AND_RUN: '1' },
-    });
+    runCmd(
+      appImageTool,
+      ['--no-appstream', '-u', zsyncUpdateInfo, appDirPath, appImagePath],
+      {
+        env: { ...process.env, ARCH: linuxArch, APPIMAGE_EXTRACT_AND_RUN: '1' },
+      }
+    );
     appImageResult = {
       status: 'built',
       tool: appImageTool,
       path: appImagePath,
       sizeBytes: fs.statSync(appImagePath).size,
+      zsyncUpdateInfo,
     };
   } else {
     appImageResult = {
       status: 'staged-appdir-only',
       reason: 'appimagetool not found in PATH',
       appDir: appDirPath,
+      zsyncUpdateInfo,
     };
   }
 

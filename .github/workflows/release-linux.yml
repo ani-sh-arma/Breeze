@@ -110,13 +110,34 @@ jobs:
         run: |
           rm -f SHA256SUMS.txt
           shopt -s nullglob
-          files=(*.deb *.tar.xz *.AppImage)
+          files=(*.deb *.tar.xz *.AppImage *.zsync)
           if [ ${#files[@]} -eq 0 ]; then
             echo "Error: no packaged release artifacts found in build/release/" >&2
             exit 1
           fi
           sha256sum "${files[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Build APT repository metadata (and GPG-sign when key configured)
+        env:
+          BREEZE_APT_GPG_PRIVATE_KEY: ${{ secrets.BREEZE_APT_GPG_PRIVATE_KEY }}
+          BREEZE_APT_GPG_KEY_ID: ${{ secrets.BREEZE_APT_GPG_KEY_ID }}
+        run: |
+          if [ -n "${BREEZE_APT_GPG_PRIVATE_KEY:-}" ]; then
+            printf '%s\n' "${BREEZE_APT_GPG_PRIVATE_KEY}" | gpg --batch --import
+            if [ -z "${BREEZE_APT_GPG_KEY_ID:-}" ]; then
+              BREEZE_APT_GPG_KEY_ID="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" { print $5; exit }')"
+              export BREEZE_APT_GPG_KEY_ID
+            fi
+          fi
+          node scripts/publish-apt-repo.mjs --deb-dir=build/release --out-dir=build/apt-repo
+
+      - name: Upload APT repository artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: breeze-apt-repo
+          path: build/apt-repo
+          if-no-files-found: error
 
       - name: Upload Linux release artifacts
         uses: actions/upload-artifact@v4
@@ -126,6 +147,7 @@ jobs:
             build/release/*.deb
             build/release/*.tar.xz
             build/release/*.AppImage
+            build/release/*.zsync
             build/release/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -135,7 +157,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          artifacts=(build/release/*.deb build/release/*.tar.xz build/release/*.AppImage build/release/SHA256SUMS.txt)
+          artifacts=(build/release/*.deb build/release/*.tar.xz build/release/*.AppImage build/release/*.zsync build/release/SHA256SUMS.txt)
           gh release create "${GITHUB_REF_NAME}" "${artifacts[@]}" \
             --title "Breeze ${GITHUB_REF_NAME}" \
             --generate-notes \
