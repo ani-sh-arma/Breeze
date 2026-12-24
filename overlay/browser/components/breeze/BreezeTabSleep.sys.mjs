@@ -18,6 +18,7 @@
  */
 
 import { normalizeHttpHost } from "./BreezeHostUtils.sys.mjs";
+import { archiveExpiredTab } from "./BreezeTabArchive.sys.mjs";
 
 export const SLEEP_PACE_MINUTES = Object.freeze({
   never: 0,
@@ -389,7 +390,7 @@ export function toggleKeepAwakeForTab(win, tab = win?.gBrowser?.selectedTab) {
  * Sweeps all tabs in a ChromeWindow, discarding idle tabs and safely closing expired ones.
  */
 export function sweepWindowTabs(win, { nowMs = Date.now(), policy = readSleepPolicy() } = {}) {
-  const result = { checked: 0, discarded: 0, expired: 0, skipped: {} };
+  const result = { checked: 0, discarded: 0, expired: 0, archived: 0, skipped: {} };
   const tabs = win?.gBrowser?.tabs;
   if (!tabs) return result;
 
@@ -409,7 +410,14 @@ export function sweepWindowTabs(win, { nowMs = Date.now(), policy = readSleepPol
     const state = snapshotTabState(win, tab, policy, nowMs, spaceTabCounts);
     if (isTabExpired(state, policy.tabLifeHours, nowMs)) {
       try {
+        let archived = false;
+        try {
+          archived = Boolean(archiveExpiredTab(win, tab, { nowMs })?.archived);
+        } catch {
+          // ignore archive failure
+        }
         win.gBrowser.removeTab(tab, { animate: false });
+        result.archived = (result.archived || 0) + (archived ? 1 : 0);
         const sid = tab.getAttribute?.("breeze-space-id") || "__default";
         spaceTabCounts.set(sid, Math.max(0, (spaceTabCounts.get(sid) || 1) - 1));
         result.expired++;
