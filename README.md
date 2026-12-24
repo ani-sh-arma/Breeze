@@ -28,8 +28,8 @@ Every rule below prevents idle CPU, GPU/battery, and memory regressions common i
 |---|---|
 | [`surfer.json`](surfer.json) | Upstream `mozilla-firefox/firefox` `162.0` pin, SHA-256 verification, and mozconfig mapping |
 | [`patches/`](patches/README.md) | Minimal 3-patch queue (`0001-wire-breeze-component.patch`, `0002-load-breeze-prefs.patch`, `0003-init-breeze-chrome.patch`) |
-| [`overlay/browser/components/breeze/`](overlay/browser/components/breeze/) | 24 `.sys.mjs` ES modules (`BreezeAbout`, `BreezeCommandBar`, `BreezeCurtainParent`/`Child`, `BreezeDuskParent`/`Child`, `BreezeFocusTrap`, `BreezeHostUtils`, `BreezeInit`, `BreezeL10n`, `BreezeLayout`, `BreezeLinkPeekChild`/`Parent`, `BreezeOnboarding`, `BreezePrefs`, `BreezeShield`, `BreezeShortcuts`, `BreezeSiteCard`, `BreezeSpaces`, `BreezeTabArchive`, `BreezeTabSleep`, `BreezeThemes`, `BreezeToast`, `BreezeUpdater`), chrome/content CSS, `breeze-preferences.xhtml`, `breeze-welcome.xhtml`, `jar.mn`, `moz.build`, and tests |
-| [`overlay/browser/app/profile/breeze-prefs.js`](overlay/browser/app/profile/breeze-prefs.js) | 124 curated efficiency, privacy, DRM/HW video, bloat-stripping, and UX default prefs |
+| [`overlay/browser/components/breeze/`](overlay/browser/components/breeze/) | 26 `.sys.mjs` ES modules (`BreezeAbout`, `BreezeBangs`, `BreezeCommandBar`, `BreezeCurtainParent`/`Child`, `BreezeDuskParent`/`Child`, `BreezeFocusTrap`, `BreezeHostUtils`, `BreezeInit`, `BreezeL10n`, `BreezeLayout`, `BreezeLinkPeekChild`/`Parent`, `BreezeOnboarding`, `BreezePrefs`, `BreezeShield`, `BreezeShortcuts`, `BreezeSidebarUrlBar`, `BreezeSiteCard`, `BreezeSpaces`, `BreezeTabArchive`, `BreezeTabSleep`, `BreezeThemes`, `BreezeToast`, `BreezeUpdater`), chrome/content CSS, `breeze-preferences.xhtml`, `breeze-welcome.xhtml`, `jar.mn`, `moz.build`, and tests |
+| [`overlay/browser/app/profile/breeze-prefs.js`](overlay/browser/app/profile/breeze-prefs.js) | 126 curated efficiency, privacy, DRM/HW video, bloat-stripping, and UX default prefs |
 | [`overlay/browser/branding/breeze/`](overlay/browser/branding/breeze/) | Breeze branding assets (generated from `assets/breeze-icon.svg`), Fluent/DTD strings, and Windows/macOS installer branding |
 | [`packaging/ubuntu26/`](packaging/ubuntu26/README.md) | Native Ubuntu 26.04 AppArmor (`abi/4.0`, `userns`) profile and Freedesktop `.desktop` entry |
 | [`configs/`](configs/) | `mozconfig.artifact` (local dev), `mozconfig.release` (CI Linux LTO+PGO), `mozconfig.macos`, `mozconfig.windows` |
@@ -49,6 +49,7 @@ Every rule below prevents idle CPU, GPU/battery, and memory regressions common i
 - **Command Bar & MRU `Ctrl+Tab`:** Solid-surface `Ctrl+K` Command Bar (`BreezeCommandBar.sys.mjs`) to jump across open/sleeping tabs, Spaces, and Breeze actions, paired with MRU tab cycling (`browser.ctrlTab.sortByRecentlyUsed = true`) and suppressed upstream onboarding/promo clutter.
 - **Native Breeze Settings (`about:breeze`) & Onboarding (`about:breeze-welcome`):** `Ctrl+,` / `Cmd+,` (or the Space Dock gear icon / App Menu `"Breeze Settings"`) opens `about:breeze` for Themes, Layout, Compact Mode, Sidebar Width (`S`/`M`/`L`), Essentials Grid, Link Peek, Tab Archive, Spaces & ordering, Tab Sleep, Privacy Shield, Curtain rules, Dusk overrides, Updates, and cross-platform `Accel` Shortcuts. First-run desktop profiles see a minimal single-screen welcome page with native `MigrationUtils` browser import and an optional uBlock Origin link.
 - **Commercial Readiness & Power-User Polish (Phase 8):**
+  - **True Zero-Strip Compact Zen, Sidebar URL Bar & Top 50 `!Bangs`:** Single-toolbar vertical sidebar with embedded Back/Forward/Reload/Shield/Pin controls + clickable URL pill (`BreezeSidebarUrlBar.sys.mjs`) that opens a centered Zen floating URL modal with native suggestions right below (`Alt+E` / `Ctrl+L`); Compact Zen hides the sidebar completely (`0px` idle strip) and reveals cleanly on a `10px` window-edge hover zone (`x = 0`); top 50 DuckDuckGo-style `!bangs` (`BreezeBangs.sys.mjs`) work in both the URL bar and `Ctrl+K` Command Bar.
   - **Link Peek & Split View:** `Shift+Click` opens a solid-surface Link Peek modal (`BreezeLinkPeekParent`/`Child`) hosting a remote content `<browser>` with Null Principal; `Alt+Click` opens links directly in native Split View.
   - **Unified Site Card, Action Toasts & ARIA Focus Traps:** Single-click `#breeze-shield-indicator` popover (`BreezeSiteCard.sys.mjs`) unifying Shield, Dusk, Curtain, Keep Awake, and Permissions, backed by non-animated `BreezeToast` confirmations, Fluent `branding/breeze.ftl` (`BreezeL10n.sys.mjs`), and `BreezeFocusTrap` modal focus cycling across all floating cards.
   - **Recoverable Tab Archive:** `BreezeTabArchive.sys.mjs` preserves tabs auto-closed by `tabLifeHours` (bounded 50-entry HTTP(S) archive, Private Browsing excluded) with one-click restore in Settings.
@@ -119,6 +120,9 @@ npm run verify:compliance
 # Run all 6 layers (0–5) -> writes build/verify-gecko/summary.json
 npm run verify:gecko
 npm run verify:gecko -- --strict
+
+# Deep UI geometry, Compact Zen, floating URL modal, !bangs & visual screenshot gate
+npm run verify:ui:gecko
 
 # Non-headless Wayland WebRender & VA-API/Vulkan Video verification
 npm run verify:hwvideo:gecko
