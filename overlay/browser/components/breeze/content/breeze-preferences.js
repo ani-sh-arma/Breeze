@@ -36,6 +36,7 @@ const ShortcutsMod = importBreezeModule("BreezeShortcuts.sys.mjs");
 const OnboardingMod = importBreezeModule("BreezeOnboarding.sys.mjs");
 const ArchiveMod = importBreezeModule("BreezeTabArchive.sys.mjs");
 const UpdaterMod = importBreezeModule("BreezeUpdater.sys.mjs");
+const BangsMod = importBreezeModule("BreezeBangs.sys.mjs");
 
 const CATEGORIES = [
   {
@@ -371,14 +372,39 @@ function buildAppearanceSection() {
 
   layoutCard.appendChild(
     buildToggleRow(
-      "Compact Auto-Hide Toolbar",
-      "Auto-hide the top toolbar in vertical layout (compositor-only, zero blur). Press Alt+E for floating URL bar.",
+      "Sidebar URL Bar (Single Toolbar)",
+      "Embed navigation buttons and the URL pill inside the vertical sidebar, opening a centered floating bar on click.",
+      Services.prefs.getBoolPref("breeze.ui.sidebarUrlBar", true),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.ui.sidebarUrlBar", checked);
+        LayoutMod.syncLayoutAttributes(getTopChromeWin());
+      },
+      "pref-sidebar-urlbar"
+    )
+  );
+
+  layoutCard.appendChild(
+    buildToggleRow(
+      "Compact Zen Mode (Zero-Strip Floating)",
+      "Hide the sidebar completely offscreen until you hover the window edge (0px idle strip, Ctrl+Alt+T).",
       Services.prefs.getBoolPref("breeze.ui.compactToolbar", false),
       (checked) => {
         Services.prefs.setBoolPref("breeze.ui.compactToolbar", checked);
         LayoutMod.syncLayoutAttributes(getTopChromeWin());
       },
       "pref-compact-toolbar"
+    )
+  );
+
+  layoutCard.appendChild(
+    buildToggleRow(
+      "Top 50 Search !Bangs",
+      `Jump straight to Google (!g), YouTube (!yt), GitHub (!gh), MDN (!mdn), Wikipedia (!w) & ${BangsMod.BREEZE_BANGS.length - 5} more in the URL bar and Command Bar.`,
+      Services.prefs.getBoolPref("breeze.bangs.enabled", true),
+      (checked) => {
+        Services.prefs.setBoolPref("breeze.bangs.enabled", checked);
+      },
+      "pref-bangs-enabled"
     )
   );
 

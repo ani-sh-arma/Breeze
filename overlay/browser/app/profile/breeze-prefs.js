@@ -165,7 +165,8 @@ pref("breeze.dusk.mode", "colours"); // colours | filter
 pref("breeze.dusk.sites", "{}");
 
 // Phase 7: Zen-Grade Daily-Driver Polish (Compact Mode, Essentials, Toasts, Onboarding)
-pref("breeze.ui.compactToolbar", false); // Auto-hiding top #navigator-toolbox (compositor-only, zero blur)
+pref("breeze.ui.compactToolbar", false); // True zero-strip floating Compact Zen mode
+pref("breeze.ui.sidebarUrlBar", true); // Zen single-toolbar: embed URL bar + nav controls in vertical sidebar
 pref("breeze.ui.sidebarWidth", "m"); // s (190px) | m (240px) | l (300px)
 pref("breeze.ui.foldToRail", true); // Accel+B collapses expanded sidebar to compact icon rail
 pref("breeze.ui.sidebarRail", false); // Mirror state for compact icon rail when SidebarController is absent
@@ -175,9 +176,10 @@ pref("breeze.ui.showToasts", true); // Lightweight non-animated action toast con
 pref("breeze.onboarding.completed", false); // Shown once on first run for real desktop profiles
 pref("breeze.onboarding.suppressAutoOpen", false); // Explicit opt-out for automated/headless profiles
 
-// Phase 8: Commercial Readiness & Power-User Polish (Link Peek, Tab Archive, Updates)
+// Phase 8 & 9: Commercial Readiness, Link Peek, Tab Archive, Bangs & Updates
 pref("breeze.ui.linkPeek", true); // Shift+Click opens solid-surface Link Peek preview modal
 pref("breeze.ui.altClickSplit", true); // Alt+Click opens link directly in native Split View
+pref("breeze.bangs.enabled", true); // Top 50 DuckDuckGo-style !bangs in URL bar & Command Bar
 pref("breeze.sleep.archivedTabs", "[]"); // Recoverable archive for tabLifeHours auto-closed tabs (max 50)
 pref("breeze.updates.checkEnabled", true); // Privacy-first 24h GitHub Releases check (skipped in automation/headless)
 pref("breeze.updates.lastCheckSec", 0);

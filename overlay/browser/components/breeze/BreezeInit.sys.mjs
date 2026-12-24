@@ -50,6 +50,10 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     attachShieldController: `${MODULE_BASE}BreezeShield.sys.mjs`,
     detachShieldController: `${MODULE_BASE}BreezeShield.sys.mjs`,
     toggleShieldForTab: `${MODULE_BASE}BreezeShield.sys.mjs`,
+    attachSidebarUrlBarController: `${MODULE_BASE}BreezeSidebarUrlBar.sys.mjs`,
+    detachSidebarUrlBarController: `${MODULE_BASE}BreezeSidebarUrlBar.sys.mjs`,
+    attachBangsUrlBarController: `${MODULE_BASE}BreezeBangs.sys.mjs`,
+    detachBangsUrlBarController: `${MODULE_BASE}BreezeBangs.sys.mjs`,
     closeSiteCard: `${MODULE_BASE}BreezeSiteCard.sys.mjs`,
     showToast: `${MODULE_BASE}BreezeToast.sys.mjs`,
     clearToasts: `${MODULE_BASE}BreezeToast.sys.mjs`,
@@ -274,6 +278,8 @@ export function initBreezeWindow(win) {
       safeCall("closeUnveilPanel", () => lazy.closeUnveilPanel(win));
       safeCall("detachAppMenuEntry", () => lazy.detachAppMenuEntry(win));
       safeCall("detachShortcutsController", () => detachShortcutsController(win));
+      safeCall("detachBangsUrlBarController", () => lazy.detachBangsUrlBarController(win));
+      safeCall("detachSidebarUrlBarController", () => lazy.detachSidebarUrlBarController(win));
       safeCall("detachShieldController", () => lazy.detachShieldController(win));
       safeCall("detachTabSleepController", () => lazy.detachTabSleepController(win));
       safeCall("detachSpacesController", () => lazy.detachSpacesController(win));
@@ -297,6 +303,8 @@ export function initBreezeWindow(win) {
     safeCall("registerCurtainActor", () => lazy.registerCurtainActor(MODULE_BASE));
     safeCall("registerDuskActor", () => lazy.registerDuskActor(MODULE_BASE));
     safeCall("registerLinkPeekActor", () => lazy.registerLinkPeekActor(MODULE_BASE));
+    safeCall("attachSidebarUrlBarController", () => lazy.attachSidebarUrlBarController(win));
+    safeCall("attachBangsUrlBarController", () => lazy.attachBangsUrlBarController(win));
     safeCall("attachSpacesController", () => lazy.attachSpacesController(win));
     safeCall("attachTabSleepController", () => lazy.attachTabSleepController(win));
     safeCall("attachShieldController", () => lazy.attachShieldController(win));

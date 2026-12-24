@@ -802,15 +802,24 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
         const sb = document.querySelector("sidebar-main").getBoundingClientRect();
         const stage = document.getElementById("tabbrowser-tabpanels").getBoundingClientRect();
         const url = document.getElementById("urlbar").getBoundingClientRect();
-        return JSON.stringify({ nav, sb, stage, url, iw: window.innerWidth, ih: window.innerHeight });
+        const sbUrlBar = document.getElementById("breeze-sidebar-urlbar")?.getBoundingClientRect() || null;
+        const sbUrlTrigger = document.getElementById("breeze-sidebar-url-trigger")?.getBoundingClientRect() || null;
+        const sidebarUrlBarMode = document.documentElement.getAttribute("breeze-sidebar-urlbar") === "true";
+        return JSON.stringify({ nav, sb, stage, url, sbUrlBar, sbUrlTrigger, sidebarUrlBarMode, iw: window.innerWidth, ih: window.innerHeight });
       })()`);
       const left = JSON.parse(leftRaw);
-      assert.ok(left.nav.height >= 28 && left.nav.height <= 64);
+      if (left.sidebarUrlBarMode) {
+        assert.ok(left.nav.height <= 2, `Expected collapsed 0px top toolbox in sidebar URL bar mode, got ${left.nav.height}`);
+        assert.ok(left.sbUrlBar && left.sbUrlBar.height >= 40, 'Sidebar URL bar must be visible inside vertical sidebar');
+        assert.ok(left.sbUrlTrigger && left.sbUrlTrigger.width >= 100, 'Sidebar URL trigger pill must be visible');
+      } else {
+        assert.ok(left.nav.height >= 28 && left.nav.height <= 64);
+        assert.ok(left.url.width >= 300 && left.url.height >= 24);
+      }
       assert.ok(left.sb.width >= 160 && left.sb.width <= 360);
       assert.ok(left.stage.left >= left.sb.right - 1);
       assert.ok(left.stage.top >= left.nav.bottom - 1);
       assert.ok(left.stage.right <= left.iw + 1);
-      assert.ok(left.url.width >= 300 && left.url.height >= 24);
 
       const topRaw = await gecko.chromeEval(`(async () => {
         const { toggleSidebarVsTopStrip } = ChromeUtils.importESModule(${modSpec('BreezeLayout.sys.mjs')});

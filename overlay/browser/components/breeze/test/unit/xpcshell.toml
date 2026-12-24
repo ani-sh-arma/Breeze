@@ -19,3 +19,6 @@ breeze-appdir = "browser"
 ["test_breeze_phase8_link_peek.js"]
 ["test_breeze_phase8_tab_archive.js"]
 ["test_breeze_phase8_updater.js"]
+["test_breeze_phase9_bangs.js"]
+["test_breeze_phase9_compact_zen.js"]
+["test_breeze_phase9_sidebar_urlbar.js"]
