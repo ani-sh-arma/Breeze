@@ -46,23 +46,29 @@ function startFixtureServer() {
       return;
     }
     if (urlPath.startsWith('/article')) {
-      res.end(`<!doctype html><html><head><title>Breeze — Calm Daily-Driver Browser</title></head>
-        <body style="font-family:Inter,system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;padding:56px 64px;max-width:740px;margin:0 auto;line-height:1.68;">
-          <div style="font-size:11px;letter-spacing:0.09em;text-transform:uppercase;color:#8b949e;margin-bottom:12px;">Breeze Browser · Phase 9 · Gecko 162</div>
+      res.end(`<!doctype html><html><head><title>Breeze — Calm Daily-Driver Browser</title><style>
+        :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8b949e; --body: #c9d1d9; --card: #161b22; --border: #30363d; }
+        @media (prefers-color-scheme: light) {
+          :root { --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --body: #424a53; --card: #f6f8fa; --border: #d0d7de; }
+        }
+        body { font-family: Inter, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); padding: 56px 64px; max-width: 740px; margin: 0 auto; line-height: 1.68; }
+      </style></head>
+        <body>
+          <div style="font-size:11px;letter-spacing:0.09em;text-transform:uppercase;color:var(--muted);margin-bottom:12px;">Breeze Browser · Phase 9 · Gecko 162</div>
           <h1 style="margin:0 0 16px;font-size:30px;font-weight:650;letter-spacing:-0.02em;">Zero Bloat, Crisp Daily-Driver Geometry</h1>
-          <p style="color:#c9d1d9;font-size:15.5px;margin:0 0 18px;">Single-toolbar vertical sidebar, true zero-strip Compact Zen auto-hide, edge hover reveal, centered floating URL modal with suggestions below, and live !bang resolution.</p>
+          <p style="color:var(--body);font-size:15.5px;margin:0 0 18px;">Single-toolbar vertical sidebar, true zero-strip Compact Zen auto-hide, edge hover reveal, centered floating URL modal with suggestions below, and live !bang resolution.</p>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:28px;">
-            <div style="background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px 16px;">
-              <div style="font-size:11px;color:#8b949e;margin-bottom:4px;">Sidebar Strip</div>
-              <div style="font-size:20px;font-weight:600;color:#3fb950;">0 px</div>
+            <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
+              <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Sidebar Strip</div>
+              <div style="font-size:20px;font-weight:600;color:#2da44e;">0 px</div>
             </div>
-            <div style="background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px 16px;">
-              <div style="font-size:11px;color:#8b949e;margin-bottom:4px;">!Bangs</div>
-              <div style="font-size:20px;font-weight:600;color:#2f81f7;">50 Live</div>
+            <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
+              <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">!Bangs</div>
+              <div style="font-size:20px;font-weight:600;color:#0969da;">50 Live</div>
             </div>
-            <div style="background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px 16px;">
-              <div style="font-size:11px;color:#8b949e;margin-bottom:4px;">Ghost Windows</div>
-              <div style="font-size:20px;font-weight:600;color:#e6edf3;">0</div>
+            <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;">
+              <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Ghost Windows</div>
+              <div style="font-size:20px;font-weight:600;color:var(--fg);">0</div>
             </div>
           </div>
         </body></html>`);
@@ -131,8 +137,8 @@ function inspectPngIntegrity(filePath) {
   const varB = sumSqB / count - (sumB / count) ** 2;
   const variance = Math.round(((varR + varG + varB) / 3) * 100) / 100;
   assert.ok(
-    variance > 0,
-    `Screenshot ${path.basename(filePath)} appears blank/solid (pixel variance === 0)`
+    variance >= 10,
+    `Screenshot ${path.basename(filePath)} appears blank/near-uniform (pixel variance=${variance} < 10)`
   );
   return {
     file: path.relative(PROJECT_ROOT, filePath),
@@ -349,6 +355,14 @@ export async function runUiUxVerification() {
         const dock = doc.getElementById("breeze-space-dock");
 
         const sbStyle = sidebar ? window.getComputedStyle(sidebar) : null;
+        const sidebarMain = doc.querySelector("sidebar-main");
+        const overflowBtn = sidebarMain?.shadowRoot?.querySelector("moz-button.more-tools-button") || null;
+        const overflowBtnVisible = (() => {
+          if (!overflowBtn) return false;
+          const r = overflowBtn.getBoundingClientRect();
+          const cs = window.getComputedStyle(overflowBtn);
+          return !overflowBtn.hidden && r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden";
+        })();
         return JSON.stringify({
           sidebarFound: Boolean(sidebar),
           urlBarFound: Boolean(urlBar),
@@ -358,6 +372,7 @@ export async function runUiUxVerification() {
           pinnedTabCount: pinned ? pinned.querySelectorAll("tab").length : 0,
           headerFound: Boolean(header),
           dockFound: Boolean(dock),
+          overflowBtnVisible,
           sbRect: rectOf(sidebar),
           urlBarRect: rectOf(urlBar),
           toolboxRect: rectOf(toolbox),
@@ -375,6 +390,11 @@ export async function runUiUxVerification() {
       assert.ok(data.toolboxFound, '#navigator-toolbox must exist');
       assert.ok(data.headerFound, '#breeze-space-header must exist');
       assert.ok(data.dockFound, '#breeze-space-dock must exist');
+      assert.equal(
+        data.overflowBtnVisible,
+        false,
+        'Expected NO stray >> overflow chevron in docked sidebar-main shadow DOM'
+      );
 
       assert.ok(
         data.urlBarRect.width >= 150,
@@ -770,7 +790,13 @@ export async function runUiUxVerification() {
         );
 
         const postClickState = JSON.parse(await gecko.chromeEval(`(async () => {
-          await new Promise((r) => window.requestAnimationFrame(() => setTimeout(r, 100)));
+          const deadline = Date.now() + 2500;
+          while (Date.now() < deadline) {
+            const tab = window.gBrowser.selectedTab;
+            if (!tab?.hasAttribute("busy") && !tab?.hasAttribute("progress")) break;
+            await new Promise((r) => setTimeout(r, 40));
+          }
+          await new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => setTimeout(r, 220))));
           return JSON.stringify({
             floatingAttr: window.document.documentElement.getAttribute("breeze-floating-urlbar"),
             backdropExists: Boolean(window.document.getElementById("breeze-floating-urlbar-backdrop")),
@@ -995,7 +1021,6 @@ export async function runUiUxVerification() {
 
     // Check 8 — Single Settings Gear & Unified about:breeze Journey
     await runCheck('Check 8: Single settings gear & unified about:breeze journey', async () => {
-      const openedTabs = [];
       const baseTabCount = await gecko.chromeEval('window.gBrowser.tabs.length');
 
       try {
@@ -1093,6 +1118,20 @@ export async function runUiUxVerification() {
           const hasBangsSection = bodyText.includes("bang");
           const hasImportSection = bodyText.includes("import");
 
+          // Verify real control persistence inside about:breeze (#general -> browser.urlbar.suggest.history)
+          const histToggle = doc?.getElementById("pref-urlbar-suggest-history");
+          let prefPersisted = false;
+          if (histToggle) {
+            const origVal = Services.prefs.getBoolPref("browser.urlbar.suggest.history", true);
+            histToggle.click();
+            await new Promise((r) => setTimeout(r, 60));
+            const toggledVal = Services.prefs.getBoolPref("browser.urlbar.suggest.history", true);
+            prefPersisted = toggledVal !== origVal;
+            // Restore original value
+            histToggle.click();
+            await new Promise((r) => setTimeout(r, 60));
+          }
+
           return JSON.stringify({
             spec: window.gBrowser.currentURI?.spec || "",
             sidebarBoxHidden,
@@ -1100,6 +1139,7 @@ export async function runUiUxVerification() {
             hasLegacyNativePrefsBtn,
             generalNavFound: Boolean(generalBtn),
             defaultSearchSelectFound: Boolean(defaultSearchSelect),
+            prefPersisted,
             sections: {
               startup: hasStartupSection,
               downloads: hasDownloadsSection,
@@ -1121,6 +1161,11 @@ export async function runUiUxVerification() {
           settingsDetail.defaultSearchSelectFound,
           true,
           'Expected #breeze-default-search-select inside unified about:breeze #general settings'
+        );
+        assert.equal(
+          settingsDetail.prefPersisted,
+          true,
+          'Toggling #pref-urlbar-suggest-history in about:breeze must persist to Services.prefs'
         );
         assert.ok(
           settingsDetail.sections.startup &&
@@ -1169,7 +1214,6 @@ export async function runUiUxVerification() {
           settingsDetail,
           privacyInterceptSpec: privacyRes.spec,
           customizeInterceptSpec: customizeRes.spec,
-          openedTabsTracked: openedTabs.length,
         };
       } finally {
         await gecko.chromeEval(`(() => {
@@ -1290,10 +1334,32 @@ export async function runUiUxVerification() {
 
         const typingShot = await saveShot(gecko, 'ui-newtab-search-typing.png');
 
-        // Replace with local fixture URL and submit with real Enter (\uE007)
+        // Dismiss via Escape, assert handoff resets cleanly, then click about:newtab search a SECOND time!
+        await bidiPressKey(gecko, gecko.chromeContext, '\uE00C');
+        await gecko.chromeEval('new Promise((r) => setTimeout(r, 150))', { awaitPromise: true });
+        const afterEscapeAttr = await gecko.chromeEval(
+          'window.document.documentElement.getAttribute("breeze-floating-urlbar")'
+        );
+        assert.notEqual(
+          afterEscapeAttr,
+          'true',
+          `Expected Escape to dismiss floating URL bar during about:newtab search, got ${JSON.stringify(afterEscapeAttr)}`
+        );
+
+        // Second click on about:newtab search handoff button & real typing + Enter navigation
+        await bidiClickPoint(gecko, tabContext, cx, cy);
+        await gecko.chromeEval('new Promise((r) => setTimeout(r, 150))', { awaitPromise: true });
         await bidiPressKey(gecko, gecko.chromeContext, 'a', { ctrl: true });
         await bidiPressKey(gecko, gecko.chromeContext, '\uE003');
         await bidiTypeText(gecko, gecko.chromeContext, targetFromNewTab);
+        const secondHandoffOpen = await gecko.chromeEval(
+          'window.document.documentElement.getAttribute("breeze-floating-urlbar")'
+        );
+        assert.equal(
+          secondHandoffOpen,
+          'true',
+          `Second click on about:newtab search after Escape must re-open floating URL bar, got ${JSON.stringify(secondHandoffOpen)}`
+        );
         await bidiPressKey(gecko, gecko.chromeContext, '\uE007');
 
         const navRes = await waitForChromeUrl(gecko, targetFromNewTab, { timeoutMs: 5000 });
@@ -1303,6 +1369,7 @@ export async function runUiUxVerification() {
           `Expected Enter from newtab search handoff to navigate to ${targetFromNewTab}, got ${navRes.spec}`
         );
 
+        await gecko.chromeEval('new Promise((r) => setTimeout(r, 80))', { awaitPromise: true });
         const afterEnterAttr = await gecko.chromeEval(
           'window.document.documentElement.getAttribute("breeze-floating-urlbar")'
         );
@@ -1439,6 +1506,65 @@ export async function runUiUxVerification() {
         assert.equal(barButtons.barFound, true, '#breeze-sidebar-urlbar must exist');
         assert.equal(barButtons.menuFound && barButtons.menuInBar && barButtons.menuVisible, true, '#breeze-sb-menu must exist and be visible inside #breeze-sidebar-urlbar');
         assert.equal(barButtons.downloadsFound && barButtons.downloadsInBar && barButtons.downloadsVisible, true, '#breeze-sb-downloads must exist and be visible inside #breeze-sidebar-urlbar');
+
+        // 2b. Actually click #breeze-sb-menu and verify #appMenu-popup opens visibly near the sidebar (not off-screen!)
+        const menuPopupRes = JSON.parse(await gecko.chromeEval(`(async () => {
+          const menuBtn = window.document.getElementById("breeze-sb-menu");
+          const panel = window.PanelUI?.panel || window.document.getElementById("appMenu-popup");
+          if (!menuBtn || !panel) return JSON.stringify({ error: "Missing menu button or appMenu-popup" });
+          menuBtn.click();
+          const deadline = Date.now() + 2500;
+          while (Date.now() < deadline) {
+            if (panel.state === "open") break;
+            await new Promise((r) => setTimeout(r, 40));
+          }
+          await new Promise((r) => window.requestAnimationFrame(() => setTimeout(r, 80)));
+          const r = panel.getBoundingClientRect();
+          const stateOpen = panel.state;
+          const hasBreezeSettings = Boolean(window.document.getElementById("appMenu-breeze-settings-button"));
+          const nativeSettingsHidden = Boolean(window.document.getElementById("appMenu-settings-button")?.hidden);
+          window.PanelUI?.hide?.();
+          await new Promise((r) => setTimeout(r, 80));
+          return JSON.stringify({
+            stateOpen,
+            rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
+            hasBreezeSettings,
+            nativeSettingsHidden,
+          });
+        })()`, { awaitPromise: true }));
+
+        assert.ok(!menuPopupRes.error, menuPopupRes.error);
+        assert.equal(menuPopupRes.stateOpen, 'open', `Expected #appMenu-popup to open on #breeze-sb-menu click, got state=${menuPopupRes.stateOpen}`);
+        assert.ok(
+          menuPopupRes.rect.width >= 150 && menuPopupRes.rect.height >= 150 && menuPopupRes.rect.left >= 0 && menuPopupRes.rect.left <= 360,
+          `Expected #appMenu-popup anchored visibly near sidebar, got ${JSON.stringify(roundRect(menuPopupRes.rect))}`
+        );
+        assert.equal(menuPopupRes.hasBreezeSettings, true, 'App Menu must include #appMenu-breeze-settings-button');
+        assert.equal(menuPopupRes.nativeSettingsHidden, true, 'Duplicate #appMenu-settings-button must be hidden in App Menu');
+
+        // 2c. Click #breeze-sb-pin twice and verify docked -> floating -> docked round-trip
+        const pinToggleRes = JSON.parse(await gecko.chromeEval(`(async () => {
+          const pinBtn = window.document.getElementById("breeze-sb-pin");
+          if (!pinBtn) return JSON.stringify({ error: "Missing #breeze-sb-pin" });
+          const root = window.document.documentElement;
+          const initialPinned = pinBtn.getAttribute("aria-pressed");
+          pinBtn.click();
+          await new Promise((r) => window.requestAnimationFrame(() => setTimeout(r, 100)));
+          const afterFirstFloating = root.getAttribute("breeze-floating-sidebar");
+          const afterFirstPinned = pinBtn.getAttribute("aria-pressed");
+          pinBtn.click();
+          await new Promise((r) => window.requestAnimationFrame(() => setTimeout(r, 100)));
+          const afterSecondFloating = root.getAttribute("breeze-floating-sidebar");
+          const afterSecondPinned = pinBtn.getAttribute("aria-pressed");
+          return JSON.stringify({ initialPinned, afterFirstFloating, afterFirstPinned, afterSecondFloating, afterSecondPinned });
+        })()`, { awaitPromise: true }));
+
+        assert.ok(!pinToggleRes.error, pinToggleRes.error);
+        assert.equal(pinToggleRes.initialPinned, 'true', 'Initially docked sidebar must have #breeze-sb-pin aria-pressed="true"');
+        assert.equal(pinToggleRes.afterFirstFloating, 'true', 'First click on #breeze-sb-pin must enable floating Compact Zen mode');
+        assert.equal(pinToggleRes.afterFirstPinned, 'false', 'Floating sidebar must have #breeze-sb-pin aria-pressed="false"');
+        assert.notEqual(pinToggleRes.afterSecondFloating, 'true', 'Second click on #breeze-sb-pin must restore docked sidebar');
+        assert.equal(pinToggleRes.afterSecondPinned, 'true', 'Restored docked sidebar must have #breeze-sb-pin aria-pressed="true"');
 
         // 3. Back / Forward navigation via #breeze-sb-back and #breeze-sb-forward
         await gecko.navigate(gecko.contentContext, step2Url);
