@@ -335,7 +335,7 @@ add_task(function test_toggle_sidebar_fold_rail_and_hide_modes() {
   win.dispatchUnload();
 });
 
-add_task(function test_floating_urlbar_and_detach_cleanup() {
+add_task(async function test_floating_urlbar_and_detach_cleanup() {
   resetTestPrefs();
   const win = makeMockWindow();
   const root = win.document.documentElement;
@@ -358,8 +358,12 @@ add_task(function test_floating_urlbar_and_detach_cleanup() {
   win.gURLBar.inputField.dispatchEvent({ type: "blur", relatedTarget: win.urlbarChild });
   Assert.equal(isFloatingUrlBarOpen(win), true);
 
-  // Blur to element outside #urlbar closes floating URL bar
+  // Blur to element outside #urlbar closes floating URL bar after deferred click-safe delay
   win.gURLBar.inputField.dispatchEvent({ type: "blur", relatedTarget: win.outsideEl });
+  await new Promise((resolve) => {
+    const timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
+    timer.initWithCallback(resolve, 100, Ci.nsITimer.TYPE_ONE_SHOT);
+  });
   Assert.equal(isFloatingUrlBarOpen(win), false);
   Assert.ok(!root.hasAttribute("breeze-floating-urlbar"));
   Assert.equal(win.document.getElementById("breeze-floating-urlbar-backdrop"), null);
@@ -408,9 +412,12 @@ add_task(function test_floating_urlbar_and_detach_cleanup() {
     "Zero lingering urlbar inputField listeners after detach"
   );
 
-  // Pref changes after detach must not mutate detached window
+  // Detach cleans up layout attributes and pref changes after detach must not mutate detached window
+  Assert.equal(root.getAttribute("breeze-compact-toolbar"), null);
+  Services.prefs.setBoolPref("breeze.ui.compactToolbar", true);
+  Assert.equal(root.getAttribute("breeze-compact-toolbar"), null);
   Services.prefs.setBoolPref("breeze.ui.compactToolbar", false);
-  Assert.equal(root.getAttribute("breeze-compact-toolbar"), "true");
+  Assert.equal(root.getAttribute("breeze-compact-toolbar"), null);
 
   win.dispatchUnload();
 });

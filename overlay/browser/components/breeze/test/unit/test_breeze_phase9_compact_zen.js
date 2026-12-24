@@ -227,6 +227,7 @@ function makeMockWindow({ innerWidth = 1280, sidebarController } = {}) {
       createElement: (tag) => makeMockElement(tag),
       createElementNS: (_ns, tag) => makeMockElement(tag),
       getElementById: (id) => findById(root, id),
+      querySelector: (sel) => (sel === "sidebar-main" ? sidebarMain : null),
     },
     gURLBar: {
       inputField: urlbarInput,

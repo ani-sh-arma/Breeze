@@ -442,9 +442,12 @@ add_task(function test_open_close_link_peek_and_xul_browser() {
   Assert.equal(removeLog[0], "breeze-peek-browser", "browser removed first");
   Assert.equal(removeLog[1], "breeze-peek-backdrop", "backdrop removed second");
 
-  // Backdrop click closes peek
+  // Backdrop mousedown closes peek (click alone does not dismiss on text-selection release)
   Assert.equal(openLinkPeek(win, "https://example.com/two"), true);
-  root.findById("breeze-peek-backdrop").dispatchEvent({ type: "click" });
+  const peekBackdrop = root.findById("breeze-peek-backdrop");
+  peekBackdrop.dispatchEvent({ type: "click", target: peekBackdrop });
+  Assert.equal(isLinkPeekOpen(win), true);
+  peekBackdrop.dispatchEvent({ type: "mousedown", target: peekBackdrop });
   Assert.equal(isLinkPeekOpen(win), false);
 
   // TabSelect closes peek

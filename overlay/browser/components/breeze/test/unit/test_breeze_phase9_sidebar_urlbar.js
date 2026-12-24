@@ -393,11 +393,11 @@ add_task(async function test_attach_update_click_and_detach() {
   equal(trigger.getAttribute("data-secure"), "false");
   equal(shieldBtn.getAttribute("data-shield-state"), "internal");
 
-  // Pin toggle mirrors breeze.ui.compactToolbar
+  // Pin toggle reflects docked state (aria-pressed="true" when pinned/docked, "false" in compact floating mode)
   const pinBtn = win.document.getElementById("breeze-sb-pin");
-  equal(pinBtn.getAttribute("aria-pressed"), "false");
-  Services.prefs.setBoolPref("breeze.ui.compactToolbar", true);
   equal(pinBtn.getAttribute("aria-pressed"), "true");
+  Services.prefs.setBoolPref("breeze.ui.compactToolbar", true);
+  equal(pinBtn.getAttribute("aria-pressed"), "false");
 
   // Clicking nav buttons dispatches BrowserCommands once (no double call)
   clickEl(backBtn);

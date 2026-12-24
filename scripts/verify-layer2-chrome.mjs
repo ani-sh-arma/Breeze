@@ -779,7 +779,16 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
       const res = JSON.parse(raw);
       assert.equal(res.hasStrictCsp, true);
       assert.equal(res.themeCards, 5);
-      assert.deepEqual(res.navItems, ['appearance', 'spaces', 'sleep', 'shield', 'tools', 'shortcuts']);
+      assert.deepEqual(res.navItems, [
+        'appearance',
+        'general',
+        'spaces',
+        'sleep',
+        'shield',
+        'tools',
+        'bangs',
+        'shortcuts',
+      ]);
       assert.equal(res.inlineScripts, 0);
       assert.equal(res.themeAfterClick, 'tokyo-night');
       assert.equal(res.slateColour, 0);
@@ -855,7 +864,7 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
       };
     });
 
-    await runCheck('Live Anti-Zen DOM Audit (incl. Space Dock & Shield): 0 backdrop-filter, 0 infinite anims, 0 viewport clip-masks', async () => {
+    await runCheck('Live Anti-Zen DOM Audit (incl. Shadow DOM, Space Dock & Shield): 0 backdrop-filter, 0 infinite anims, 0 viewport clip-masks', async () => {
       const raw = await gecko.chromeEval(`(() => {
         const regions = [
           document.getElementById("navigator-toolbox"),
@@ -865,23 +874,56 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
 
         const backdropViolations = [];
         const animViolations = [];
+        const visited = new Set();
+        const stack = [...regions];
         let inspected = 0;
+        let shadowRootsTraversed = 0;
 
-        for (const root of regions) {
-          for (const el of [root, ...root.querySelectorAll("*")]) {
-            inspected++;
-            const cs = getComputedStyle(el);
-            if (cs.backdropFilter && cs.backdropFilter !== "none") {
-              backdropViolations.push({ tag: el.tagName, id: el.id, val: cs.backdropFilter });
+        function isInBusyContext(el) {
+          let cur = el;
+          while (cur) {
+            if (cur.closest && cur.closest("[busy],[progress]")) return true;
+            const root = cur.getRootNode ? cur.getRootNode() : null;
+            cur = root && root.host ? root.host : null;
+          }
+          return false;
+        }
+
+        function isInShadow(el) {
+          const root = el.getRootNode ? el.getRootNode() : null;
+          return Boolean(root && root.nodeType === Node.DOCUMENT_FRAGMENT_NODE && root.host);
+        }
+
+        while (stack.length > 0) {
+          const el = stack.pop();
+          if (!el || visited.has(el)) continue;
+          visited.add(el);
+
+          if (el.children) {
+            for (const child of el.children) {
+              stack.push(child);
             }
-            if (cs.animationIterationCount === "infinite" && cs.animationName !== "none" && !el.closest("[busy],[progress]")) {
-              animViolations.push({ tag: el.tagName, id: el.id, name: cs.animationName });
+          }
+          if (el.shadowRoot) {
+            shadowRootsTraversed++;
+            for (const sChild of el.shadowRoot.children) {
+              stack.push(sChild);
             }
+          }
+
+          inspected++;
+          const cs = getComputedStyle(el);
+          if (cs.backdropFilter && cs.backdropFilter !== "none") {
+            backdropViolations.push({ tag: el.tagName, id: el.id, inShadow: isInShadow(el), val: cs.backdropFilter });
+          }
+          if (cs.animationIterationCount === "infinite" && cs.animationName !== "none" && !isInBusyContext(el)) {
+            animViolations.push({ tag: el.tagName, id: el.id, inShadow: isInShadow(el), name: cs.animationName });
           }
         }
         const stageCs = getComputedStyle(document.getElementById("tabbrowser-tabpanels"));
         return JSON.stringify({
           inspected,
+          shadowRootsTraversed,
           backdropViolations,
           animViolations,
           stageRadius: stageCs.borderRadius,
@@ -890,6 +932,7 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
       })()`);
       const res = JSON.parse(raw);
       assert.ok(res.inspected >= 80);
+      assert.ok(res.shadowRootsTraversed >= 1, `Expected at least 1 shadowRoot traversed (e.g. sidebar-main), got ${res.shadowRootsTraversed}`);
       assert.deepEqual(res.backdropViolations, []);
       assert.deepEqual(res.animViolations, []);
       assert.equal(res.stageRadius, '0px');
