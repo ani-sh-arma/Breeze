@@ -695,12 +695,18 @@ export function openFloatingUrlBar(win, options = {}) {
     { signal: ac.signal }
   );
 
+  const isUrlbarPopupOpen = () =>
+    Boolean(
+      win.gURLBar?.view?.isResultMenuOpen?.() ||
+        doc.querySelector?.('.searchmode-switcher-panel[state="open"]')
+    );
+
   win.addEventListener(
     "keydown",
     (ev) => {
       if (ev?.key === "Escape") {
         if (ev.isComposing) return;
-        if (win.gURLBar?.view?.isResultMenuOpen?.()) return;
+        if (isUrlbarPopupOpen()) return;
         ev.preventDefault?.();
         ev.stopPropagation?.();
         closeFloatingUrlBar(win);
@@ -742,7 +748,7 @@ export function openFloatingUrlBar(win, options = {}) {
           state.cancelBlurCloseTimer = null;
           if (
             state.pointerDownInsideUrlbar ||
-            win.gURLBar?.view?.isResultMenuOpen?.() ||
+            isUrlbarPopupOpen() ||
             isNodeInsideUrlbar(doc.activeElement, urlbarEl)
           ) {
             return;
@@ -755,7 +761,7 @@ export function openFloatingUrlBar(win, options = {}) {
     inputField.addEventListener(
       "keydown",
       (ev) => {
-        if (ev?.key === "Enter" && !ev?.defaultPrevented) {
+        if (ev?.key === "Enter") {
           if (ev.isComposing) return;
           const prevSearchMode = win.gURLBar?.searchMode || null;
           clearFloatingTimer(state, "enterCloseTimer", "cancelEnterCloseTimer");
@@ -772,7 +778,7 @@ export function openFloatingUrlBar(win, options = {}) {
           }, 40);
         }
       },
-      { signal: ac.signal }
+      { capture: true, signal: ac.signal }
     );
   }
 
@@ -825,7 +831,8 @@ export function attachLayoutController(win) {
 
   const isUrlbarHiddenByLayout = () =>
     root?.getAttribute?.("breeze-sidebar-urlbar") === "true" ||
-    root?.getAttribute?.("breeze-compact-toolbar") === "true";
+    (root?.getAttribute?.("breeze-tabs-layout") === "vertical" &&
+      root?.getAttribute?.("breeze-compact-toolbar") === "true");
 
   syncLayoutAttributes(win);
 

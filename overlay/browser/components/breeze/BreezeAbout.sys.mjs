@@ -354,6 +354,8 @@ export function attachSettingsInterceptors(win, openSettingsFn) {
     wrappedSidebarShow: false,
     origSidebarToggle: null,
     wrappedSidebarToggle: false,
+    origBottomActions: null,
+    clearedBottomActions: false,
     cleanup: null,
   };
 
@@ -417,11 +419,33 @@ export function attachSettingsInterceptors(win, openSettingsFn) {
   }
 
   // 3. Hide duplicate native customize gear inside <sidebar-main> shadow DOM
+  //    and clear bottomActions so IntersectionObserver never trips a bogus `>>` overflow chevron.
   const injectHideCustomizeStyle = () => {
     if (ac.signal.aborted || !settingsInterceptors.has(win)) return false;
     const sidebarMain = doc?.querySelector?.("sidebar-main");
+    if (sidebarMain && Array.isArray(sidebarMain.bottomActions) && sidebarMain.bottomActions.length > 0) {
+      if (!state.clearedBottomActions) {
+        state.origBottomActions = sidebarMain.bottomActions.slice();
+        state.clearedBottomActions = true;
+      }
+      try {
+        sidebarMain.bottomActions = [];
+        sidebarMain.shouldShowOverflowButton = false;
+        sidebarMain.requestUpdate?.();
+      } catch {
+        // ignore
+      }
+    }
     const sr = sidebarMain?.shadowRoot;
     if (!sr) return false;
+    try {
+      const nativeCustomizeBtn = sr.querySelector?.('moz-button[view="viewCustomizeSidebar"]');
+      if (nativeCustomizeBtn && sidebarMain?._toolsIntersectionObserver?.unobserve) {
+        sidebarMain._toolsIntersectionObserver.unobserve(nativeCustomizeBtn);
+      }
+    } catch {
+      // ignore
+    }
     const existing =
       sr.getElementById?.(HIDE_NATIVE_CUSTOMIZE_STYLE_ID) ||
       sr.querySelector?.(`#${HIDE_NATIVE_CUSTOMIZE_STYLE_ID}`);
@@ -475,7 +499,14 @@ export function attachSettingsInterceptors(win, openSettingsFn) {
     }
 
     try {
-      const sr = doc?.querySelector?.("sidebar-main")?.shadowRoot;
+      const sidebarMain = doc?.querySelector?.("sidebar-main");
+      if (rec.clearedBottomActions && sidebarMain && Array.isArray(rec.origBottomActions)) {
+        sidebarMain.bottomActions = rec.origBottomActions;
+        sidebarMain.requestUpdate?.();
+        rec.origBottomActions = null;
+        rec.clearedBottomActions = false;
+      }
+      const sr = sidebarMain?.shadowRoot;
       const style =
         sr?.getElementById?.(HIDE_NATIVE_CUSTOMIZE_STYLE_ID) ||
         sr?.querySelector?.(`#${HIDE_NATIVE_CUSTOMIZE_STYLE_ID}`);

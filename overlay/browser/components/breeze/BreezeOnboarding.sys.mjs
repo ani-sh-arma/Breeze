@@ -188,7 +188,10 @@ export function launchBrowserImport(win) {
   try {
     const showWizard = lazy.MigrationUtils?.showMigrationWizard;
     if (typeof showWizard === "function") {
-      showWizard.call(lazy.MigrationUtils, win, { entrypoint: "breeze-welcome" });
+      showWizard.call(lazy.MigrationUtils, win, {
+        tabModal: true,
+        entrypoint: lazy.MigrationUtils.MIGRATION_ENTRYPOINTS?.UNKNOWN || "breeze-welcome",
+      });
       return true;
     }
   } catch {

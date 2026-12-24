@@ -100,6 +100,7 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
   try {
     ChromeUtils.defineESModuleGetters(pbuLazy, {
       PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+      PanelMultiView: "moz-src:///browser/components/customizableui/PanelMultiView.sys.mjs",
     });
   } catch {
     // ignore in restricted/mock environments
@@ -627,8 +628,35 @@ export function attachSidebarUrlBarController(win) {
     (ev) => {
       ev.preventDefault?.();
       ev.stopPropagation?.();
-      if (typeof win.PanelUI?.show === "function") {
-        win.PanelUI.show(menuBtn);
+      const panelUI = win.PanelUI;
+      if (panelUI?.panel && typeof panelUI.ensureReady === "function") {
+        if (panelUI.panel.state === "open") {
+          panelUI.hide?.();
+          return;
+        }
+        panelUI
+          .ensureReady()
+          .then(() => {
+            if (
+              panelUI.panel.state !== "open" &&
+              !doc.documentElement.hasAttribute("customizing")
+            ) {
+              panelUI._ensureShortcutsShown?.();
+              panelUI._ensureEventListenersAdded?.();
+              const pmv = pbuLazy.PanelMultiView || win.PanelMultiView;
+              if (pmv && typeof pmv.openPopup === "function") {
+                return pmv.openPopup(panelUI.panel, menuBtn, {
+                  position: "bottomleft topleft",
+                  triggerEvent: ev,
+                });
+              }
+              return panelUI.show?.(ev);
+            }
+            return undefined;
+          })
+          .catch(() => {});
+      } else if (typeof panelUI?.show === "function") {
+        panelUI.show(ev);
       } else if (typeof win.switchToTabHavingURI === "function") {
         win.switchToTabHavingURI("about:breeze", true);
       } else if (typeof win.openTrustedLinkIn === "function") {

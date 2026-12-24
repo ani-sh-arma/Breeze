@@ -1081,7 +1081,10 @@ function buildGeneralSection() {
       onClick: () => {
         const mod = importOptionalModule("moz-src:///browser/components/migration/MigrationUtils.sys.mjs");
         if (mod?.MigrationUtils?.showMigrationWizard) {
-          mod.MigrationUtils.showMigrationWizard(topWin);
+          mod.MigrationUtils.showMigrationWizard(topWin, {
+            tabModal: true,
+            entrypoint: mod.MigrationUtils.MIGRATION_ENTRYPOINTS?.UNKNOWN || "breeze-settings",
+          });
         } else {
           flashSaved("Import wizard unavailable");
         }

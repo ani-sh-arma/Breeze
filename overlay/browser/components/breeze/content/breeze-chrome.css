@@ -1023,7 +1023,8 @@
   color: var(--breeze-ink);
 }
 
-:root[breeze-theme] .breeze-sb-win-btn[data-action="close"]:hover {
+:root[breeze-theme] .breeze-sb-win-btn[data-action="close"]:hover,
+:root[breeze-theme] .breeze-sb-win-close:hover {
   background-color: color-mix(in srgb, var(--breeze-danger) 18%, transparent) !important;
   color: var(--breeze-danger) !important;
 }
@@ -1051,6 +1052,19 @@
   align-items: center;
   gap: 3px;
   -moz-window-dragging: drag;
+}
+
+/* Compact 190px (S) sidebar width preset: keep all 7 nav/utility buttons within 174px inner width */
+:root[breeze-theme][breeze-sidebar-width="s"] .breeze-sb-nav-row {
+  gap: 2px;
+}
+
+:root[breeze-theme][breeze-sidebar-width="s"] .breeze-sb-nav-btn,
+:root[breeze-theme][breeze-sidebar-width="s"] .breeze-sb-icon-btn,
+:root[breeze-theme][breeze-sidebar-width="s"] #breeze-sb-downloads,
+:root[breeze-theme][breeze-sidebar-width="s"] #breeze-sb-menu {
+  width: 22px;
+  height: 22px;
 }
 
 :root[breeze-theme] .breeze-sb-nav-btn,
@@ -1198,9 +1212,16 @@
   display: none;
 }
 
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-window-row,
 :root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-nav-row {
   flex-direction: column;
   align-items: center;
+}
+
+/* Clean tab title ellipsis instead of hard right-edge clipping */
+:root[breeze-theme] #tabbrowser-tabs[orient="vertical"] .tab-label {
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 
 /* Collapse #navigator-toolbox to 0px when sidebar URL bar owns navigation */
@@ -1344,6 +1365,7 @@
   border-bottom-right-radius: 0 !important;
   border-bottom-width: 0 !important;
   border-bottom-style: none !important;
+  box-shadow: none !important;
 }
 
 :root[breeze-theme][breeze-floating-urlbar="true"] #urlbar > .urlbar-input-container,
