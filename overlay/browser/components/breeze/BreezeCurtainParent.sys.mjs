@@ -668,6 +668,7 @@ export function closeUnveilPanel(win) {
         Services.prefs.removeObserver("breeze.curtain.rules", ctrl.prefObserver);
       } catch {}
     }
+    ctrl.renderAc?.abort();
     ctrl.ac.abort();
     unveilControllers.delete(win);
   }
@@ -678,6 +679,127 @@ function createHtmlEl(doc, tag) {
   return typeof doc.createElementNS === "function"
     ? doc.createElementNS(XHTML_NS, tag)
     : doc.createElement(tag);
+}
+
+function replaceChildrenSafe(parent, ...nodes) {
+  if (typeof parent.replaceChildren === "function") {
+    parent.replaceChildren(...nodes);
+    return;
+  }
+  while (parent.firstChild) {
+    parent.firstChild.remove();
+  }
+  for (const node of nodes) {
+    parent.appendChild(node);
+  }
+}
+
+function renderUnveilPanelBody(win, panel) {
+  const ctrl = unveilControllers.get(win);
+  const doc = win?.document;
+  if (!ctrl || !doc || !panel) return;
+
+  ctrl.renderAc?.abort();
+  const renderAc = new AbortController();
+  ctrl.renderAc = renderAc;
+
+  const { panelHost, listEl, footEl, closeBtn } = ctrl;
+  const store = loadCurtainStore();
+  const rules = panelHost ? store[panelHost] || [] : [];
+
+  const activeInsideList = Boolean(
+    listEl && doc.activeElement && listEl.contains?.(doc.activeElement)
+  );
+  const activeInsideFoot = Boolean(
+    footEl && doc.activeElement && footEl.contains?.(doc.activeElement)
+  );
+
+  const rowNodes = [];
+  let firstRestoreBtn = null;
+
+  if (!panelHost || rules.length === 0) {
+    const empty = createHtmlEl(doc, "div");
+    empty.className = "breeze-card-empty";
+    empty.textContent = panelHost
+      ? formatBreezeString("breeze-unveil-empty")
+      : formatBreezeString("breeze-unveil-empty-internal");
+    rowNodes.push(empty);
+  } else {
+    for (const rule of rules) {
+      const row = createHtmlEl(doc, "div");
+      row.className = "breeze-card-row";
+
+      const meta = createHtmlEl(doc, "div");
+      meta.className = "breeze-card-meta";
+      const lbl = createHtmlEl(doc, "div");
+      lbl.className = "breeze-card-label";
+      lbl.textContent = rule.label;
+      const sel = createHtmlEl(doc, "div");
+      sel.className = "breeze-card-sub";
+      sel.textContent = rule.selector;
+      meta.appendChild(lbl);
+      meta.appendChild(sel);
+
+      const restoreBtn = createHtmlEl(doc, "button");
+      restoreBtn.type = "button";
+      restoreBtn.className = "breeze-card-action";
+      restoreBtn.textContent = formatBreezeString("breeze-unveil-restore");
+      restoreBtn.addEventListener(
+        "click",
+        () => {
+          ctrl.selfMutating = true;
+          try {
+            unhideSelectorForHost(panelHost, rule.selector, win);
+          } finally {
+            ctrl.selfMutating = false;
+          }
+          renderUnveilPanelBody(win, panel);
+        },
+        { signal: renderAc.signal }
+      );
+      if (!firstRestoreBtn) firstRestoreBtn = restoreBtn;
+
+      row.appendChild(meta);
+      row.appendChild(restoreBtn);
+      rowNodes.push(row);
+    }
+  }
+  replaceChildrenSafe(listEl, ...rowNodes);
+
+  if (panelHost && rules.length > 0) {
+    const clearBtn = createHtmlEl(doc, "button");
+    clearBtn.type = "button";
+    clearBtn.className = "breeze-card-danger";
+    clearBtn.textContent = formatBreezeString("breeze-unveil-clear-all");
+    clearBtn.addEventListener(
+      "click",
+      () => {
+        ctrl.selfMutating = true;
+        try {
+          clearVeilsForHost(panelHost, win);
+        } finally {
+          ctrl.selfMutating = false;
+        }
+        closeUnveilPanel(win);
+      },
+      { signal: renderAc.signal }
+    );
+    replaceChildrenSafe(footEl, clearBtn);
+    if (!footEl.parentNode) {
+      panel.appendChild(footEl);
+    }
+  } else {
+    replaceChildrenSafe(footEl);
+    footEl.remove?.();
+  }
+
+  if (activeInsideList || activeInsideFoot) {
+    try {
+      (firstRestoreBtn || closeBtn)?.focus?.();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 /**
@@ -695,11 +817,8 @@ export function toggleUnveilPanel(win) {
   const doc = win.document;
   const url = win.gBrowser?.selectedBrowser?.currentURI?.spec || "";
   const panelHost = normalizeCurtainHost(url);
-  const store = loadCurtainStore();
-  const rules = panelHost ? store[panelHost] || [] : [];
 
   const ac = new AbortController();
-  let selfMutating = false;
   const panel = createHtmlEl(doc, "div");
   panel.id = "breeze-unveil-panel";
   panel.className = "breeze-floating-card";
@@ -726,80 +845,32 @@ export function toggleUnveilPanel(win) {
 
   const listEl = createHtmlEl(doc, "div");
   listEl.className = "breeze-card-list";
-
-  if (!panelHost || rules.length === 0) {
-    const empty = createHtmlEl(doc, "div");
-    empty.className = "breeze-card-empty";
-    empty.textContent = panelHost
-      ? formatBreezeString("breeze-unveil-empty")
-      : formatBreezeString("breeze-unveil-empty-internal");
-    listEl.appendChild(empty);
-  } else {
-    for (const rule of rules) {
-      const row = createHtmlEl(doc, "div");
-      row.className = "breeze-card-row";
-
-      const meta = createHtmlEl(doc, "div");
-      meta.className = "breeze-card-meta";
-      const lbl = createHtmlEl(doc, "div");
-      lbl.className = "breeze-card-label";
-      lbl.textContent = rule.label;
-      const sel = createHtmlEl(doc, "div");
-      sel.className = "breeze-card-sub";
-      sel.textContent = rule.selector;
-      meta.appendChild(lbl);
-      meta.appendChild(sel);
-
-      const restoreBtn = createHtmlEl(doc, "button");
-      restoreBtn.type = "button";
-      restoreBtn.className = "breeze-card-action";
-      restoreBtn.textContent = formatBreezeString("breeze-unveil-restore");
-      restoreBtn.addEventListener(
-        "click",
-        () => {
-          selfMutating = true;
-          try {
-            unhideSelectorForHost(panelHost, rule.selector, win);
-          } finally {
-            selfMutating = false;
-          }
-          closeUnveilPanel(win);
-          toggleUnveilPanel(win);
-        },
-        { signal: ac.signal }
-      );
-
-      row.appendChild(meta);
-      row.appendChild(restoreBtn);
-      listEl.appendChild(row);
-    }
-  }
   panel.appendChild(listEl);
 
-  if (panelHost && rules.length > 0) {
-    const foot = createHtmlEl(doc, "div");
-    foot.className = "breeze-card-foot";
-    const clearBtn = createHtmlEl(doc, "button");
-    clearBtn.type = "button";
-    clearBtn.className = "breeze-card-danger";
-    clearBtn.textContent = formatBreezeString("breeze-unveil-clear-all");
-    clearBtn.addEventListener(
-      "click",
-      () => {
-        selfMutating = true;
-        try {
-          clearVeilsForHost(panelHost, win);
-        } finally {
-          selfMutating = false;
-        }
-        closeUnveilPanel(win);
-      },
-      { signal: ac.signal }
-    );
-    foot.appendChild(clearBtn);
-    panel.appendChild(foot);
-  }
+  const footEl = createHtmlEl(doc, "div");
+  footEl.className = "breeze-card-foot";
 
+  const prefObserver = {
+    observe() {
+      const ctrl = unveilControllers.get(win);
+      if (!ctrl || ctrl.selfMutating) return;
+      // Re-render rows in-place so dialog & focus trap stay intact
+      renderUnveilPanelBody(win, panel);
+    },
+  };
+
+  unveilControllers.set(win, {
+    ac,
+    renderAc: null,
+    prefObserver,
+    panelHost,
+    listEl,
+    footEl,
+    closeBtn,
+    selfMutating: false,
+  });
+
+  renderUnveilPanelBody(win, panel);
   doc.documentElement.appendChild(panel);
 
   attachFocusTrap(panel, { win, signal: ac.signal, initialFocus: closeBtn });
@@ -809,7 +880,9 @@ export function toggleUnveilPanel(win) {
     "keydown",
     (ev) => {
       if (ev.key === "Escape") {
+        if (ev.isComposing) return;
         ev.preventDefault();
+        ev.stopPropagation();
         closeUnveilPanel(win);
       }
     },
@@ -828,19 +901,10 @@ export function toggleUnveilPanel(win) {
     signal: ac.signal,
   });
 
-  const prefObserver = {
-    observe() {
-      if (selfMutating) return;
-      // Refresh if Curtain rules changed externally while Unveil is open
-      closeUnveilPanel(win);
-      toggleUnveilPanel(win);
-    },
-  };
   if (typeof Services !== "undefined") {
     Services.prefs.addObserver("breeze.curtain.rules", prefObserver);
   }
 
   win.addEventListener("unload", () => closeUnveilPanel(win), { once: true, signal: ac.signal });
-  unveilControllers.set(win, { ac, prefObserver });
   return true;
 }

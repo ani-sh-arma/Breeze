@@ -76,6 +76,7 @@ pref("browser.startup.homepage_override.mstone", "ignore");
 pref("browser.shell.checkDefaultBrowser", false);
 
 // Clean New Tab & URL Bar (zero sponsored tiles, zero Pocket, zero clutter)
+pref("browser.toolbars.bookmarks.visibility", "never"); // Keep about:newtab clean; user can toggle via Ctrl+Shift+B
 pref("browser.newtabpage.activity-stream.feeds.topsites", false);
 pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
 pref("browser.newtabpage.activity-stream.showSponsored", false);

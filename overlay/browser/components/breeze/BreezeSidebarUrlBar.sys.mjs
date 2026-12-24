@@ -69,17 +69,41 @@ const ICON_PATHS = Object.freeze({
     "M8 2.5a8.5 8.5 0 0 1 0 11",
     "M8 2.5a8.5 8.5 0 0 0 0 11",
   ],
+  downloads: [
+    "M8 2.8v6.9",
+    "M5.3 7.2L8 9.9l2.7-2.7",
+    "M3.2 11.4v1.4h9.6v-1.4",
+  ],
+  menu: [
+    "M3 4.5h10",
+    "M3 8h10",
+    "M3 11.5h10",
+  ],
+  winMin: ["M3.5 8.5h9"],
+  winMax: ["M3.5 3.5h9v9h-9z"],
+  winClose: [
+    "M4 4l8 8",
+    "M12 4l-8 8",
+  ],
 });
 
 const lazy = {};
+const pbuLazy = {};
 if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
   ChromeUtils.defineESModuleGetters(lazy, {
     openFloatingUrlBar: `${MODULE_BASE}BreezeLayout.sys.mjs`,
-    toggleCompactToolbar: `${MODULE_BASE}BreezeLayout.sys.mjs`,
+    toggleSidebarPin: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     getShieldStatusForUrl: `${MODULE_BASE}BreezeShield.sys.mjs`,
     toggleSiteCard: `${MODULE_BASE}BreezeSiteCard.sys.mjs`,
     showToast: `${MODULE_BASE}BreezeToast.sys.mjs`,
   });
+  try {
+    ChromeUtils.defineESModuleGetters(pbuLazy, {
+      PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+    });
+  } catch {
+    // ignore in restricted/mock environments
+  }
 }
 
 const sidebarUrlBarControllers = new WeakMap();
@@ -234,10 +258,20 @@ function getShieldStatusSafe(rawSpec, browser, win) {
   return null;
 }
 
-function isCompactToolbarEnabled() {
-  if (typeof Services === "undefined" || !Services.prefs) return false;
+function isSidebarPinned() {
+  if (typeof Services === "undefined" || !Services.prefs) return true;
   try {
-    return Services.prefs.getBoolPref("breeze.ui.compactToolbar", false);
+    const compactToolbar = Services.prefs.getBoolPref("breeze.ui.compactToolbar", false);
+    const sidebarVisibility = Services.prefs.getStringPref("sidebar.visibility", "always-show");
+    return !(compactToolbar || sidebarVisibility === "expand-on-hover");
+  } catch {
+    return true;
+  }
+}
+
+function isWindowPrivateSafe(win) {
+  try {
+    return Boolean(pbuLazy.PrivateBrowsingUtils?.isWindowPrivate?.(win));
   } catch {
     return false;
   }
@@ -323,7 +357,12 @@ export function updateSidebarUrlBar(win) {
 
   const pinBtn = doc.getElementById("breeze-sb-pin");
   if (pinBtn) {
-    pinBtn.setAttribute("aria-pressed", isCompactToolbarEnabled() ? "true" : "false");
+    const pinned = isSidebarPinned();
+    pinBtn.setAttribute("aria-pressed", pinned ? "true" : "false");
+    pinBtn.setAttribute(
+      "title",
+      pinned ? "Unpin sidebar (Compact Zen)" : "Pin sidebar open"
+    );
   }
 }
 
@@ -356,7 +395,90 @@ export function attachSidebarUrlBarController(win) {
   wrap.id = "breeze-sidebar-urlbar";
   wrap.className = "breeze-sidebar-urlbar";
 
-  // Row 1: Navigation, Shield, and Compact Zen Mode controls
+  // Row 0: Custom titlebar window controls (shown via CSS only when :root[customtitlebar] is set)
+  const windowRow = createHtmlEl(doc, "div");
+  windowRow.className = "breeze-sb-window-row";
+
+  const winDrag = createHtmlEl(doc, "div");
+  winDrag.className = "breeze-sb-window-drag";
+
+  const winMinBtn = makeNavButton(doc, {
+    id: "breeze-sb-win-min",
+    className: "breeze-sb-win-btn",
+    ariaLabel: "Minimize",
+    title: "Minimize",
+    iconName: "winMin",
+  });
+  winMinBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      win.minimize?.();
+    },
+    { signal: ac.signal }
+  );
+
+  const winMaxBtn = makeNavButton(doc, {
+    id: "breeze-sb-win-max",
+    className: "breeze-sb-win-btn",
+    ariaLabel: "Maximize or restore",
+    title: "Maximize or restore",
+    iconName: "winMax",
+  });
+  winMaxBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      if (win.STATE_MAXIMIZED !== undefined && win.windowState === win.STATE_MAXIMIZED) {
+        win.restore?.();
+      } else {
+        win.maximize?.();
+      }
+    },
+    { signal: ac.signal }
+  );
+
+  const winCloseBtn = makeNavButton(doc, {
+    id: "breeze-sb-win-close",
+    className: "breeze-sb-win-btn breeze-sb-win-close",
+    ariaLabel: "Close window",
+    title: "Close window",
+    iconName: "winClose",
+  });
+  winCloseBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      if (typeof win.BrowserCommands?.tryToCloseWindow === "function") {
+        win.BrowserCommands.tryToCloseWindow();
+      } else {
+        win.close?.();
+      }
+    },
+    { signal: ac.signal }
+  );
+
+  windowRow.appendChild(winDrag);
+  windowRow.appendChild(winMinBtn);
+  windowRow.appendChild(winMaxBtn);
+  windowRow.appendChild(winCloseBtn);
+  wrap.appendChild(windowRow);
+
+  // Private window indicator badge (only in Private Browsing windows)
+  if (isWindowPrivateSafe(win)) {
+    const privateBadge = createHtmlEl(doc, "span");
+    privateBadge.id = "breeze-sb-private-badge";
+    privateBadge.className = "breeze-sb-private-badge";
+    privateBadge.setAttribute("role", "status");
+    privateBadge.setAttribute("aria-label", "Private Browsing window");
+    privateBadge.textContent = "Private";
+    wrap.appendChild(privateBadge);
+  }
+
+  // Row 1: Navigation, Shield, Downloads, Pin, and App Menu controls
   const navRow = createHtmlEl(doc, "div");
   navRow.className = "breeze-sb-nav-row";
 
@@ -424,7 +546,7 @@ export function attachSidebarUrlBarController(win) {
   );
 
   const spacer = createHtmlEl(doc, "div");
-  spacer.className = "breeze-sb-spacer";
+  spacer.className = "breeze-sb-spacer breeze-sb-nav-spacer";
 
   const shieldBtn = makeNavButton(doc, {
     id: "breeze-sb-shield",
@@ -448,25 +570,70 @@ export function attachSidebarUrlBarController(win) {
     { signal: ac.signal }
   );
 
+  const downloadsBtn = makeNavButton(doc, {
+    id: "breeze-sb-downloads",
+    className: "breeze-sb-nav-btn breeze-sb-downloads-btn",
+    ariaLabel: "Downloads",
+    title: "Downloads (Ctrl+J)",
+    iconName: "downloads",
+  });
+  downloadsBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      if (typeof win.BrowserCommands?.downloadsUI === "function") {
+        win.BrowserCommands.downloadsUI();
+      } else if (typeof win.openTrustedLinkIn === "function") {
+        win.openTrustedLinkIn("about:downloads", "tab");
+      }
+    },
+    { signal: ac.signal }
+  );
+
+  const initialPinned = isSidebarPinned();
   const pinBtn = makeNavButton(doc, {
     id: "breeze-sb-pin",
     className: "breeze-sb-nav-btn breeze-sb-pin-btn",
-    ariaLabel: "Toggle Compact Zen Mode",
-    title: "Toggle Compact Zen Mode (Ctrl+Alt+T)",
+    ariaLabel: "Pin sidebar open",
+    title: initialPinned ? "Unpin sidebar (Compact Zen)" : "Pin sidebar open",
     iconName: "pin",
   });
-  pinBtn.setAttribute("aria-pressed", isCompactToolbarEnabled() ? "true" : "false");
+  pinBtn.setAttribute("aria-pressed", initialPinned ? "true" : "false");
   pinBtn.addEventListener(
     "click",
     (ev) => {
       ev.preventDefault?.();
       ev.stopPropagation?.();
       try {
-        lazy.toggleCompactToolbar?.(win);
+        lazy.toggleSidebarPin?.(win);
       } catch {
         // ignore if Layout module is unavailable
       }
       updateSidebarUrlBar(win);
+    },
+    { signal: ac.signal }
+  );
+
+  const menuBtn = makeNavButton(doc, {
+    id: "breeze-sb-menu",
+    className: "breeze-sb-nav-btn breeze-sb-menu-btn",
+    ariaLabel: "Menu",
+    title: "Menu",
+    iconName: "menu",
+  });
+  menuBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      if (typeof win.PanelUI?.show === "function") {
+        win.PanelUI.show(menuBtn);
+      } else if (typeof win.switchToTabHavingURI === "function") {
+        win.switchToTabHavingURI("about:breeze", true);
+      } else if (typeof win.openTrustedLinkIn === "function") {
+        win.openTrustedLinkIn("about:breeze", "tab");
+      }
     },
     { signal: ac.signal }
   );
@@ -476,7 +643,9 @@ export function attachSidebarUrlBarController(win) {
   navRow.appendChild(reloadBtn);
   navRow.appendChild(spacer);
   navRow.appendChild(shieldBtn);
+  navRow.appendChild(downloadsBtn);
   navRow.appendChild(pinBtn);
+  navRow.appendChild(menuBtn);
 
   // Row 2: URL pill trigger & copy URL button
   const urlRow = createHtmlEl(doc, "div");
@@ -604,6 +773,7 @@ export function attachSidebarUrlBarController(win) {
   if (typeof Services !== "undefined" && Services.prefs) {
     Services.prefs.addObserver("breeze.shield.", prefObserver);
     Services.prefs.addObserver("breeze.ui.compactToolbar", prefObserver);
+    Services.prefs.addObserver("sidebar.visibility", prefObserver);
   }
 
   const cleanup = () => {
@@ -626,6 +796,11 @@ export function attachSidebarUrlBarController(win) {
       }
       try {
         Services.prefs.removeObserver("breeze.ui.compactToolbar", state.prefObserver);
+      } catch {
+        // ignore
+      }
+      try {
+        Services.prefs.removeObserver("sidebar.visibility", state.prefObserver);
       } catch {
         // ignore
       }

@@ -73,8 +73,11 @@ function clearSidebarHideTimer(win) {
   }
 }
 
-function hasBlockingFloatingOverlay(doc) {
+function hasBlockingFloatingOverlay(doc, state) {
   if (!doc) return false;
+  if (state?.dragging) {
+    return true;
+  }
   if (doc.documentElement?.getAttribute?.("breeze-floating-urlbar") === "true") {
     return true;
   }
@@ -84,8 +87,48 @@ function hasBlockingFloatingOverlay(doc) {
         return true;
       }
     }
+    const sidebarBox = doc.getElementById("sidebar-box");
+    if (sidebarBox && !sidebarBox.hidden) {
+      return true;
+    }
+  }
+  if (typeof doc.querySelector === "function") {
+    if (doc.querySelector("menupopup[state='open'], panel[state='open']")) {
+      return true;
+    }
   }
   return false;
+}
+
+function isNodeInsideUrlbar(node, urlbarEl) {
+  if (!node || !urlbarEl) return false;
+  let cur = node;
+  while (cur) {
+    if (cur === urlbarEl) return true;
+    if (typeof urlbarEl.contains === "function" && urlbarEl.contains(cur)) {
+      return true;
+    }
+    if (cur.closest?.("#urlbar") === urlbarEl) {
+      return true;
+    }
+    const rootNode = typeof cur.getRootNode === "function" ? cur.getRootNode() : null;
+    const next = rootNode && rootNode !== cur && rootNode.host ? rootNode.host : cur.parentNode || null;
+    if (!next || next === cur) break;
+    cur = next;
+  }
+  return false;
+}
+
+function clearFloatingTimer(state, timerKey, cancelKey) {
+  if (state?.[timerKey] != null) {
+    try {
+      state[cancelKey]?.(state[timerKey]);
+    } catch {
+      // ignore
+    }
+    state[timerKey] = null;
+    state[cancelKey] = null;
+  }
 }
 
 export const SIDEBAR_HOVER_EDGE_PX = 10;
@@ -199,7 +242,7 @@ export function revealFloatingSidebar(win) {
     if (ctrlState && ctrlState.launcherExpanded === false) {
       ctrlState.launcherExpanded = true;
     }
-    const sidebarMain = doc.getElementById?.("sidebar-main");
+    const sidebarMain = doc.querySelector?.("sidebar-main");
     if (sidebarMain && "expanded" in sidebarMain && !sidebarMain.expanded) {
       sidebarMain.expanded = true;
     }
@@ -216,7 +259,8 @@ export function hideFloatingSidebar(win, { immediate = false } = {}) {
   const doc = win?.document;
   const root = doc?.documentElement;
   if (!win || !root) return false;
-  if (!immediate && hasBlockingFloatingOverlay(doc)) {
+  const ctrl = layoutControllers.get(win);
+  if (!immediate && hasBlockingFloatingOverlay(doc, ctrl)) {
     return false;
   }
   clearSidebarHideTimer(win);
@@ -225,13 +269,12 @@ export function hideFloatingSidebar(win, { immediate = false } = {}) {
     return true;
   }
   const { schedule, cancel } = getTimerFns(win);
-  const ctrl = layoutControllers.get(win);
   const timerId = schedule(() => {
     if (ctrl) {
       ctrl.hideTimer = null;
       ctrl.cancelHideTimer = null;
     }
-    if (hasBlockingFloatingOverlay(win?.document)) {
+    if (hasBlockingFloatingOverlay(win?.document, ctrl)) {
       return;
     }
     try {
@@ -265,6 +308,23 @@ export function toggleCompactToolbar(win, prefsBranch = Services.prefs) {
   prefsBranch.setBoolPref("breeze.ui.compactToolbar", next);
   syncLayoutAttributes(win, prefsBranch);
   return next;
+}
+
+/**
+ * Toggle sidebar pin state reliably across Compact Zen Mode and expand-on-hover.
+ * Returns true if the sidebar is now pinned open (docked), false if floating.
+ */
+export function toggleSidebarPin(win, prefsBranch = Services.prefs) {
+  const { floatingSidebar } = getLayoutState(prefsBranch);
+  if (floatingSidebar) {
+    prefsBranch.setBoolPref("breeze.ui.compactToolbar", false);
+    prefsBranch.setStringPref("sidebar.visibility", "always-show");
+    syncLayoutAttributes(win, prefsBranch);
+    return true;
+  }
+  prefsBranch.setBoolPref("breeze.ui.compactToolbar", true);
+  syncLayoutAttributes(win, prefsBranch);
+  return false;
 }
 
 /**
@@ -474,15 +534,10 @@ export function closeFloatingUrlBar(win) {
   const state = floatingUrlBarStates.get(win);
   if (!state) return false;
   floatingUrlBarStates.delete(win);
-  if (state.enterCloseTimer != null) {
-    try {
-      state.cancelEnterCloseTimer?.(state.enterCloseTimer);
-    } catch {
-      // ignore
-    }
-    state.enterCloseTimer = null;
-    state.cancelEnterCloseTimer = null;
-  }
+  clearFloatingTimer(state, "enterCloseTimer", "cancelEnterCloseTimer");
+  clearFloatingTimer(state, "blurCloseTimer", "cancelBlurCloseTimer");
+  clearFloatingTimer(state, "rowPickCloseTimer", "cancelRowPickCloseTimer");
+  state.pointerDownInsideUrlbar = false;
   try {
     state.ac.abort();
   } catch {
@@ -511,23 +566,38 @@ export function closeFloatingUrlBar(win) {
   return true;
 }
 
-export function openFloatingUrlBar(win) {
+export function openFloatingUrlBar(win, options = {}) {
+  const { skipSelect = false, skipQuery = false, preserveValue = false } = options || {};
   const doc = win?.document;
   const root = doc?.documentElement;
   if (!doc || !root) return false;
 
+  const focusUrlbar = () => {
+    try {
+      if (preserveValue && typeof win.gURLBar?.inputField?.focus === "function") {
+        win.gURLBar.inputField.focus();
+      } else {
+        win.gURLBar?.focus?.();
+      }
+      if (!skipSelect) {
+        win.gURLBar?.select?.();
+      }
+    } catch {
+      // ignore
+    }
+    if (!skipQuery) {
+      try {
+        win.gURLBar?.startQuery?.({ allowAutofill: false });
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   if (floatingUrlBarStates.has(win)) {
-    try {
-      win.gURLBar?.focus?.();
-      win.gURLBar?.select?.();
-    } catch {
-      // ignore
-    }
-    try {
-      win.gURLBar?.startQuery?.({ allowAutofill: false });
-    } catch {
-      // ignore
-    }
+    const existing = floatingUrlBarStates.get(win);
+    clearFloatingTimer(existing, "blurCloseTimer", "cancelBlurCloseTimer");
+    focusUrlbar();
     return true;
   }
 
@@ -555,17 +625,84 @@ export function openFloatingUrlBar(win) {
   const state = {
     ac,
     backdrop,
+    pointerDownInsideUrlbar: false,
     enterCloseTimer: null,
     cancelEnterCloseTimer: null,
+    blurCloseTimer: null,
+    cancelBlurCloseTimer: null,
+    rowPickCloseTimer: null,
+    cancelRowPickCloseTimer: null,
   };
   root.setAttribute("breeze-floating-urlbar", "true");
   floatingUrlBarStates.set(win, state);
+
+  const urlbarEl = doc.getElementById?.("urlbar");
+
+  if (typeof doc.addEventListener === "function") {
+    doc.addEventListener(
+      "pointerdown",
+      (ev) => {
+        const path = typeof ev?.composedPath === "function" ? ev.composedPath() : null;
+        const inside =
+          Boolean(Array.isArray(path) && urlbarEl && path.includes(urlbarEl)) ||
+          isNodeInsideUrlbar(ev?.target, urlbarEl);
+        state.pointerDownInsideUrlbar = inside;
+      },
+      { capture: true, signal: ac.signal }
+    );
+    doc.addEventListener(
+      "pointercancel",
+      () => {
+        state.pointerDownInsideUrlbar = false;
+      },
+      { capture: true, signal: ac.signal }
+    );
+    doc.addEventListener(
+      "pointerup",
+      (ev) => {
+        state.pointerDownInsideUrlbar = false;
+        const target = ev?.target;
+        const rowEl = target?.closest?.(".urlbarView-row");
+        const isMenuBtn = Boolean(
+          target?.closest?.(".urlbarView-button-menu, .urlbarView-button")
+        );
+        if (rowEl && !isMenuBtn) {
+          clearFloatingTimer(state, "rowPickCloseTimer", "cancelRowPickCloseTimer");
+          const { schedule, cancel } = getTimerFns(win);
+          state.cancelRowPickCloseTimer = cancel;
+          state.rowPickCloseTimer = schedule(() => {
+            state.rowPickCloseTimer = null;
+            state.cancelRowPickCloseTimer = null;
+            if (
+              isFloatingUrlBarOpen(win) &&
+              !win.gURLBar?.view?.isOpen &&
+              !win.gURLBar?.view?.isResultMenuOpen?.()
+            ) {
+              closeFloatingUrlBar(win);
+            }
+          }, 80);
+        }
+      },
+      { capture: true, signal: ac.signal }
+    );
+  }
+
+  win.gBrowser?.tabContainer?.addEventListener?.(
+    "TabSelect",
+    () => {
+      closeFloatingUrlBar(win);
+    },
+    { signal: ac.signal }
+  );
 
   win.addEventListener(
     "keydown",
     (ev) => {
       if (ev?.key === "Escape") {
+        if (ev.isComposing) return;
+        if (win.gURLBar?.view?.isResultMenuOpen?.()) return;
         ev.preventDefault?.();
+        ev.stopPropagation?.();
         closeFloatingUrlBar(win);
       }
     },
@@ -581,23 +718,37 @@ export function openFloatingUrlBar(win) {
     { signal: ac.signal }
   );
 
-  const urlbarEl = doc.getElementById?.("urlbar");
   const inputField = win.gURLBar?.inputField;
   if (inputField && typeof inputField.addEventListener === "function") {
+    inputField.addEventListener(
+      "focus",
+      () => {
+        clearFloatingTimer(state, "blurCloseTimer", "cancelBlurCloseTimer");
+      },
+      { signal: ac.signal }
+    );
     inputField.addEventListener(
       "blur",
       (ev) => {
         const nextTarget = ev?.relatedTarget;
-        if (
-          nextTarget &&
-          urlbarEl &&
-          (nextTarget === urlbarEl ||
-            urlbarEl.contains?.(nextTarget) ||
-            nextTarget.closest?.("#urlbar") === urlbarEl)
-        ) {
+        if (nextTarget && isNodeInsideUrlbar(nextTarget, urlbarEl)) {
           return;
         }
-        closeFloatingUrlBar(win);
+        clearFloatingTimer(state, "blurCloseTimer", "cancelBlurCloseTimer");
+        const { schedule, cancel } = getTimerFns(win);
+        state.cancelBlurCloseTimer = cancel;
+        state.blurCloseTimer = schedule(() => {
+          state.blurCloseTimer = null;
+          state.cancelBlurCloseTimer = null;
+          if (
+            state.pointerDownInsideUrlbar ||
+            win.gURLBar?.view?.isResultMenuOpen?.() ||
+            isNodeInsideUrlbar(doc.activeElement, urlbarEl)
+          ) {
+            return;
+          }
+          closeFloatingUrlBar(win);
+        }, 60);
       },
       { signal: ac.signal }
     );
@@ -605,20 +756,20 @@ export function openFloatingUrlBar(win) {
       "keydown",
       (ev) => {
         if (ev?.key === "Enter" && !ev?.defaultPrevented) {
-          if (state.enterCloseTimer != null) {
-            try {
-              state.cancelEnterCloseTimer?.(state.enterCloseTimer);
-            } catch {
-              // ignore
-            }
-          }
+          if (ev.isComposing) return;
+          const prevSearchMode = win.gURLBar?.searchMode || null;
+          clearFloatingTimer(state, "enterCloseTimer", "cancelEnterCloseTimer");
           const { schedule, cancel } = getTimerFns(win);
           state.cancelEnterCloseTimer = cancel;
           state.enterCloseTimer = schedule(() => {
             state.enterCloseTimer = null;
             state.cancelEnterCloseTimer = null;
+            const curSearchMode = win.gURLBar?.searchMode || null;
+            if (curSearchMode && curSearchMode !== prevSearchMode) {
+              return;
+            }
             closeFloatingUrlBar(win);
-          }, 0);
+          }, 40);
         }
       },
       { signal: ac.signal }
@@ -633,17 +784,7 @@ export function openFloatingUrlBar(win) {
     { once: true, signal: ac.signal }
   );
 
-  try {
-    win.gURLBar?.focus?.();
-    win.gURLBar?.select?.();
-  } catch {
-    // ignore
-  }
-  try {
-    win.gURLBar?.startQuery?.({ allowAutofill: false });
-  } catch {
-    // ignore
-  }
+  focusUrlbar();
 
   return true;
 }
@@ -662,6 +803,29 @@ export function attachLayoutController(win) {
   const doc = win.document;
   const root = doc?.documentElement;
   let edge = null;
+  let lastPointerMoveTs = -Infinity;
+  const nowMs = () =>
+    typeof performance !== "undefined" && typeof performance.now === "function"
+      ? performance.now()
+      : Date.now();
+
+  const controller = {
+    ac,
+    cleanup: null,
+    edge: null,
+    dragging: false,
+    hideTimer: null,
+    cancelHideTimer: null,
+    urlbarObj: null,
+    origSetHiddenFocus: null,
+    wrappedSetHiddenFocus: null,
+    origHandoff: null,
+    wrappedHandoff: null,
+  };
+
+  const isUrlbarHiddenByLayout = () =>
+    root?.getAttribute?.("breeze-sidebar-urlbar") === "true" ||
+    root?.getAttribute?.("breeze-compact-toolbar") === "true";
 
   syncLayoutAttributes(win);
 
@@ -690,9 +854,12 @@ export function attachLayoutController(win) {
       edge.addEventListener?.("pointerenter", onEdgeEnter, { signal: ac.signal });
       edge.addEventListener?.("mouseenter", onEdgeEnter, { signal: ac.signal });
       edge.addEventListener?.("mousemove", onEdgeEnter, { signal: ac.signal });
+      edge.addEventListener?.("dragenter", onEdgeEnter, { signal: ac.signal });
+      edge.addEventListener?.("dragover", onEdgeEnter, { signal: ac.signal });
     }
+    controller.edge = edge;
 
-    const onPointerMove = (ev) => {
+    const handlePointerMove = (ev) => {
       if (root.getAttribute("breeze-floating-sidebar") !== "true") return;
       const x = ev?.clientX;
       if (typeof x !== "number" || !Number.isFinite(x)) return;
@@ -725,8 +892,29 @@ export function attachLayoutController(win) {
       }
     };
 
-    win.addEventListener("mousemove", onPointerMove, { capture: true, signal: ac.signal });
+    const onPointerMove = (ev) => {
+      lastPointerMoveTs = nowMs();
+      handlePointerMove(ev);
+    };
+
+    const onMouseMove = (ev) => {
+      if (nowMs() - lastPointerMoveTs < 20) return;
+      handlePointerMove(ev);
+    };
+
     win.addEventListener("pointermove", onPointerMove, { capture: true, signal: ac.signal });
+    win.addEventListener("mousemove", onMouseMove, { capture: true, signal: ac.signal });
+
+    const onDragStart = () => {
+      controller.dragging = true;
+      clearSidebarHideTimer(win);
+    };
+    const onDragEnd = () => {
+      controller.dragging = false;
+    };
+    win.addEventListener("dragstart", onDragStart, { capture: true, signal: ac.signal });
+    win.addEventListener("dragend", onDragEnd, { capture: true, signal: ac.signal });
+    win.addEventListener("drop", onDragEnd, { capture: true, signal: ac.signal });
 
     const sidebarContainer = doc.getElementById?.("sidebar-container");
     if (sidebarContainer && typeof sidebarContainer.addEventListener === "function") {
@@ -759,10 +947,7 @@ export function attachLayoutController(win) {
         typeof ev?.key === "string" &&
         ev.key.toLowerCase() === "l"
       ) {
-        if (
-          root.getAttribute("breeze-sidebar-urlbar") === "true" ||
-          root.getAttribute("breeze-compact-toolbar") === "true"
-        ) {
+        if (isUrlbarHiddenByLayout()) {
           ev.preventDefault?.();
           ev.stopPropagation?.();
           openFloatingUrlBar(win);
@@ -770,6 +955,66 @@ export function attachLayoutController(win) {
       }
     };
     win.addEventListener("keydown", onAccelL, { capture: true, signal: ac.signal });
+
+    // Wrap gURLBar.setHiddenFocus / gURLBar.handoff so about:newtab search handoff
+    // makes #urlbar visible & focusable BEFORE focusing (never trapped in hidden input).
+    const urlbarObj = win.gURLBar;
+    if (urlbarObj) {
+      controller.urlbarObj = urlbarObj;
+      if (typeof urlbarObj.setHiddenFocus === "function") {
+        const origSetHiddenFocus = urlbarObj.setHiddenFocus;
+        const wrappedSetHiddenFocus = function breezeWrappedSetHiddenFocus(...args) {
+          if (isUrlbarHiddenByLayout()) {
+            openFloatingUrlBar(win, { skipSelect: true, skipQuery: true, preserveValue: true });
+            try {
+              this?.removeHiddenFocus?.();
+            } catch {
+              // ignore
+            }
+            try {
+              if (typeof this?.inputField?.focus === "function") {
+                this.inputField.focus();
+              } else {
+                this?.focus?.();
+              }
+            } catch {
+              // ignore
+            }
+            return undefined;
+          }
+          return origSetHiddenFocus.apply(this, args);
+        };
+        controller.origSetHiddenFocus = origSetHiddenFocus;
+        controller.wrappedSetHiddenFocus = wrappedSetHiddenFocus;
+        urlbarObj.setHiddenFocus = wrappedSetHiddenFocus;
+      }
+
+      if (typeof urlbarObj.handoff === "function") {
+        const origHandoff = urlbarObj.handoff;
+        const wrappedHandoff = function breezeWrappedHandoff(...args) {
+          if (isUrlbarHiddenByLayout()) {
+            openFloatingUrlBar(win, { skipSelect: true, skipQuery: true, preserveValue: true });
+          }
+          return origHandoff.apply(this, args);
+        };
+        controller.origHandoff = origHandoff;
+        controller.wrappedHandoff = wrappedHandoff;
+        urlbarObj.handoff = wrappedHandoff;
+      }
+
+      const inputField = urlbarObj.inputField;
+      if (inputField && typeof inputField.addEventListener === "function") {
+        inputField.addEventListener(
+          "focus",
+          () => {
+            if (isUrlbarHiddenByLayout() && !isFloatingUrlBarOpen(win)) {
+              openFloatingUrlBar(win, { skipSelect: true, skipQuery: true, preserveValue: true });
+            }
+          },
+          { signal: ac.signal }
+        );
+      }
+    }
   }
 
   const prefObserver = {
@@ -786,9 +1031,33 @@ export function attachLayoutController(win) {
 
   const cleanup = () => {
     if (!layoutControllers.has(win)) return;
+    controller.dragging = false;
     clearSidebarHideTimer(win);
     ac.abort();
     closeFloatingUrlBar(win);
+    if (controller.urlbarObj) {
+      try {
+        if (
+          controller.origSetHiddenFocus &&
+          controller.urlbarObj.setHiddenFocus === controller.wrappedSetHiddenFocus
+        ) {
+          controller.urlbarObj.setHiddenFocus = controller.origSetHiddenFocus;
+        }
+        if (
+          controller.origHandoff &&
+          controller.urlbarObj.handoff === controller.wrappedHandoff
+        ) {
+          controller.urlbarObj.handoff = controller.origHandoff;
+        }
+      } catch {
+        // ignore
+      }
+      controller.urlbarObj = null;
+      controller.origSetHiddenFocus = null;
+      controller.wrappedSetHiddenFocus = null;
+      controller.origHandoff = null;
+      controller.wrappedHandoff = null;
+    }
     try {
       edge?.remove?.();
       doc?.getElementById?.(HOVER_EDGE_ID)?.remove?.();
@@ -796,9 +1065,14 @@ export function attachLayoutController(win) {
       // ignore
     }
     try {
-      root?.removeAttribute?.("breeze-sidebar-revealed");
-      root?.removeAttribute?.("breeze-floating-sidebar");
+      root?.removeAttribute?.("breeze-compact-toolbar");
+      root?.removeAttribute?.("breeze-sidebar-width");
+      root?.removeAttribute?.("breeze-sidebar-side");
+      root?.removeAttribute?.("breeze-tabs-layout");
+      root?.removeAttribute?.("breeze-sidebar-rail");
       root?.removeAttribute?.("breeze-sidebar-urlbar");
+      root?.removeAttribute?.("breeze-floating-sidebar");
+      root?.removeAttribute?.("breeze-sidebar-revealed");
     } catch {
       // ignore
     }
@@ -814,14 +1088,9 @@ export function attachLayoutController(win) {
     layoutControllers.delete(win);
   };
 
+  controller.cleanup = cleanup;
   win.addEventListener("unload", cleanup, { once: true, signal: ac.signal });
-  layoutControllers.set(win, {
-    ac,
-    cleanup,
-    edge,
-    hideTimer: null,
-    cancelHideTimer: null,
-  });
+  layoutControllers.set(win, controller);
 }
 
 export function detachLayoutController(win) {

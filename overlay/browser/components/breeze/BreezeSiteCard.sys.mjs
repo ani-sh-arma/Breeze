@@ -39,6 +39,7 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     isHostKeptAwake: `${MODULE_BASE}BreezeTabSleep.sys.mjs`,
     toggleKeepAwakeForTab: `${MODULE_BASE}BreezeTabSleep.sys.mjs`,
     showToast: `${MODULE_BASE}BreezeToast.sys.mjs`,
+    openBreezePreferences: `${MODULE_BASE}BreezeInit.sys.mjs`,
   });
 }
 
@@ -86,13 +87,16 @@ function nodeContains(container, target) {
 }
 
 function setIndicatorExpanded(win, expanded) {
-  try {
-    const indicator = win?.document?.getElementById("breeze-shield-indicator");
-    if (indicator) {
-      indicator.setAttribute("aria-expanded", expanded ? "true" : "false");
+  const value = expanded ? "true" : "false";
+  for (const id of ["breeze-shield-indicator", "breeze-sb-shield"]) {
+    try {
+      const indicator = win?.document?.getElementById(id);
+      if (indicator) {
+        indicator.setAttribute("aria-expanded", value);
+      }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
   }
 }
 
@@ -545,8 +549,10 @@ export function openSiteCard(win) {
         closeSiteCard(win);
         if (typeof win.BrowserCommands?.pageInfo === "function") {
           win.BrowserCommands.pageInfo(null, "permTab");
-        } else if (typeof win.switchToTabHavingURI === "function") {
-          win.switchToTabHavingURI("about:preferences#privacy", true);
+        } else if (typeof lazy.openBreezePreferences === "function") {
+          lazy.openBreezePreferences(win, "shield");
+        } else {
+          openTabUri(win, `${resolveBreezeSettingsUri()}#shield`);
         }
       },
     });
@@ -597,8 +603,12 @@ export function openSiteCard(win) {
     "mousedown",
     (ev) => {
       const target = ev?.target;
+      const path = typeof ev?.composedPath === "function" ? ev.composedPath() : null;
       const indicator = doc.getElementById("breeze-shield-indicator");
-      if (nodeContains(card, target) || nodeContains(indicator, target)) {
+      const sbShield = doc.getElementById("breeze-sb-shield");
+      const hitInside = (el) =>
+        Boolean(el && (nodeContains(el, target) || (Array.isArray(path) && path.includes(el))));
+      if (hitInside(card) || hitInside(indicator) || hitInside(sbShield)) {
         return;
       }
       closeSiteCard(win);
