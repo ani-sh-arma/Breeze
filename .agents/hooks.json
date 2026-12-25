@@ -1,0 +1,28 @@
+{
+  "breeze-guardrails": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../scripts/hook-pretool-breeze.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ../scripts/hook-posttool-breeze.mjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
