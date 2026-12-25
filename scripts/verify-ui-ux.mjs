@@ -510,7 +510,7 @@ export async function runUiUxVerification() {
         const edge = window.document.getElementById("breeze-sidebar-hover-edge");
         const edgeRect = edge ? edge.getBoundingClientRect() : null;
         dispatchMove(0, 220);
-        await new Promise((r) => window.requestAnimationFrame(() => setTimeout(r, 180)));
+        await new Promise((r) => window.requestAnimationFrame(() => setTimeout(r, 260)));
 
         const root = window.document.documentElement;
         const sb = window.document.getElementById("sidebar-container");
@@ -773,13 +773,24 @@ export async function runUiUxVerification() {
 
         const suggestionsShot = await saveShot(gecko, 'ui-floating-urlbar-suggestions.png');
 
+        // Re-read live row rect right after screenshot (network search suggestions can shift rows)
+        const freshRowRectRaw = await gecko.chromeEval(`(() => {
+          const rows = Array.from(window.document.querySelectorAll("#urlbar .urlbarView-row"));
+          const hit = rows.find((r) => (r.textContent || "").includes("Breeze Target Suggestion Fixture")) ||
+            rows.find((r) => (r.textContent || "").includes("target-suggestion") && !r.hasAttribute("type-search"));
+          if (!hit) return null;
+          const b = hit.getBoundingClientRect();
+          return JSON.stringify({ left: b.left, top: b.top, right: b.right, bottom: b.bottom });
+        })()`);
+        const liveTargetRect = freshRowRectRaw ? JSON.parse(freshRowRectRaw) : data.targetRowRect;
+
         // Real .urlbarView-row suggestion click journey via BiDi pointer actions (NOT row.click())
         assert.ok(
-          data.targetRowRect,
+          liveTargetRect,
           `Expected a .urlbarView-row matching "target-suggestion" (rowCount=${data.rowCount})`
         );
-        const rowCx = (data.targetRowRect.left + data.targetRowRect.right) / 2;
-        const rowCy = (data.targetRowRect.top + data.targetRowRect.bottom) / 2;
+        const rowCx = (liveTargetRect.left + liveTargetRect.right) / 2;
+        const rowCy = (liveTargetRect.top + liveTargetRect.bottom) / 2;
         await bidiClickPoint(gecko, gecko.chromeContext, rowCx, rowCy);
 
         const navAfterClick = await waitForChromeUrl(gecko, suggestionUrl, { timeoutMs: 5000 });

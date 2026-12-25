@@ -451,7 +451,8 @@ export async function runLayer2({ strict = process.argv.includes('--strict') } =
         });
 
         const idleDiscarded = idleTab.linkedPanel === null && idleTab.hasAttribute("pending") && idleTab.getAttribute("breeze-sleeping") === "true";
-        const idleOpacity = Number.parseFloat(getComputedStyle(idleTab).opacity);
+        const idleLabel = idleTab.querySelector(".tab-label-container") || idleTab;
+        const idleOpacity = Number.parseFloat(getComputedStyle(idleLabel).opacity);
         const awakeStillLoaded = Boolean(awakeTab.linkedPanel) && !awakeTab.hasAttribute("pending");
 
         // Selecting discarded tab wakes it and clears breeze-sleeping attribute via TabSelect listener

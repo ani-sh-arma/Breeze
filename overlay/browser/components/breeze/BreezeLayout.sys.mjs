@@ -121,14 +121,14 @@ function hasAnyOpenPopup(doc, selector = "menupopup, panel") {
 
 function setSidebarLauncherExpanded(win, expanded) {
   const ctrl = win?.SidebarController;
-  if (!ctrl) return;
+  const val = Boolean(expanded);
   try {
-    if (typeof ctrl.updateUIState === "function") {
-      ctrl.updateUIState({ launcherExpanded: Boolean(expanded) });
-      return;
+    if (ctrl?._state && ctrl._state.launcherExpanded !== val) {
+      ctrl._state.launcherExpanded = val;
     }
-    if (ctrl._state && ctrl._state.launcherExpanded !== Boolean(expanded)) {
-      ctrl._state.launcherExpanded = Boolean(expanded);
+    const sidebarMain = win?.document?.querySelector?.("sidebar-main");
+    if (sidebarMain && "expanded" in sidebarMain && sidebarMain.expanded !== val) {
+      sidebarMain.expanded = val;
     }
   } catch {
     // ignore
@@ -188,7 +188,7 @@ function clearFloatingTimer(state, timerKey, cancelKey) {
 }
 
 export const SIDEBAR_HOVER_EDGE_PX = 4;
-export const SIDEBAR_REVEAL_DELAY_MS = 85;
+export const SIDEBAR_REVEAL_DELAY_MS = 60;
 export const SIDEBAR_HIDE_DELAY_MS = 180;
 
 export const SIDEBAR_WIDTH_PRESETS = Object.freeze({
