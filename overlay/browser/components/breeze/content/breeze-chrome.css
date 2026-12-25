@@ -1743,6 +1743,58 @@
   display: none !important;
 }
 
+/* Unified Command / Space / Archive rows inside floating #urlbar */
+:root[breeze-theme] .breeze-urlbar-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px;
+  box-sizing: border-box;
+}
+
+:root[breeze-theme] .breeze-urlbar-cmd-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] .breeze-urlbar-cmd-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+:root[breeze-theme] .breeze-urlbar-cmd-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--breeze-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[breeze-theme] .breeze-urlbar-cmd-sub {
+  font-size: 11px;
+  color: var(--breeze-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[breeze-theme] .breeze-urlbar-cmd-badge {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--breeze-muted);
+  background-color: var(--breeze-tile);
+  border: 1px solid var(--breeze-hairline);
+  border-radius: var(--breeze-radius-xs);
+  padding: 2px 7px;
+}
+
 /* Zen Essentials Grid for native vertical pinned tabs (only when real pinned tabs exist) */
 :root[breeze-theme][breeze-essentials-grid="true"] #pinned-tabs-container[orient="vertical"]:has(.tabbrowser-tab[pinned]) {
   display: flex !important;

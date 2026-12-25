@@ -657,19 +657,37 @@ export function closeFloatingUrlBar(win) {
 }
 
 export function openFloatingUrlBar(win, options = {}) {
-  const { skipSelect = false, skipQuery = false, preserveValue = false } = options || {};
+  const {
+    skipSelect = false,
+    skipQuery = false,
+    preserveValue = false,
+    initialValue = null,
+  } = options || {};
   const doc = win?.document;
   const root = doc?.documentElement;
   if (!doc || !root) return false;
 
+  // Never stack two competing modals: dismiss standalone command bar if present
+  try {
+    doc.getElementById?.("breeze-command-backdrop")?.remove?.();
+  } catch {
+    // ignore
+  }
+
   const focusUrlbar = () => {
     try {
+      if (typeof initialValue === "string" && win.gURLBar) {
+        win.gURLBar.value = initialValue;
+      }
       if (preserveValue && typeof win.gURLBar?.inputField?.focus === "function") {
         win.gURLBar.inputField.focus();
       } else {
         win.gURLBar?.focus?.();
       }
-      if (!skipSelect) {
+      if (typeof initialValue === "string" && win.gURLBar?.inputField) {
+        const len = initialValue.length;
+        win.gURLBar.inputField.setSelectionRange?.(len, len);
+      } else if (!skipSelect) {
         win.gURLBar?.select?.();
       }
     } catch {

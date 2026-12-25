@@ -1154,6 +1154,15 @@ export function moveTabToSpace(win, tab, targetSpaceId) {
 
   setTabSpaceId(win, tab, targetSpace.id);
 
+  // Keep native Split View companion tabs together in the same Space
+  if (tab.splitview && win.gBrowser?.tabs) {
+    for (const sibling of win.gBrowser.tabs) {
+      if (sibling && sibling !== tab && !sibling.closing && sibling.splitview === tab.splitview) {
+        setTabSpaceId(win, sibling, targetSpace.id);
+      }
+    }
+  }
+
   const state = windowStates.get(win);
   if (state && targetSpace.id !== state.activeSpaceId) {
     if (tab === win.gBrowser.selectedTab) {
@@ -1660,6 +1669,13 @@ export function attachSpacesController(win) {
     observe(_s, _t, data) {
       if (data === "breeze.spaces.list") {
         invalidateSpacesCache();
+        if (!state.switching && isSpacesEnabled()) {
+          const latestSpaces = loadSpaces();
+          if (latestSpaces.length > 0 && !latestSpaces.some((s) => s.id === state.activeSpaceId)) {
+            switchSpace(win, latestSpaces[0].id);
+            return;
+          }
+        }
       }
       if (state.switching) return;
       if (data === "breeze.spaces.enabled") {

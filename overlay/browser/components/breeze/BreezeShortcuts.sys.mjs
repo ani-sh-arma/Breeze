@@ -21,11 +21,11 @@ export const BREEZE_SHORTCUTS = Object.freeze([
   { id: "tabs.split", section: "Tabs", title: "Split Current Page", defaultCombo: "Accel+Alt+N" },
   { id: "tabs.separateSplit", section: "Tabs", title: "Separate Split Tabs", defaultCombo: null },
   { id: "view.reader", section: "View", title: "Reading Mode", defaultCombo: "Alt+R" },
-  { id: "tabs.copyAddress", section: "Tabs", title: "Copy Current Tab Link", defaultCombo: "Accel+Shift+C" },
+  { id: "tabs.copyAddress", section: "Tabs", title: "Copy Current Tab Link", defaultCombo: "Alt+Shift+C" },
   { id: "edit.copyCleanLink", section: "Tabs", title: "Copy Clean Link (No Trackers)", defaultCombo: "Accel+Alt+C" },
   { id: "tabs.duplicate", section: "Tabs", title: "Duplicate Tab", defaultCombo: "Accel+Alt+D" },
   { id: "tabs.pin", section: "Tabs", title: "Pin / Unpin Tab", defaultCombo: "Accel+Alt+P" },
-  { id: "tabs.mute", section: "Tabs", title: "Mute / Unmute Tab", defaultCombo: "Accel+M" },
+  { id: "tabs.mute", section: "Tabs", title: "Mute / Unmute Tab", defaultCombo: "Alt+Shift+M" },
   // Phase 2: Spaces & Tab Sleep ergonomics
   { id: "tabs.keepAwake", section: "Tabs", title: "Keep Site Awake (Exempt from Tab Sleep)", defaultCombo: "Alt+K" },
   { id: "spaces.next", section: "Spaces", title: "Next Space", defaultCombo: "Accel+Alt+Right" },
@@ -33,26 +33,26 @@ export const BREEZE_SHORTCUTS = Object.freeze([
   { id: "spaces.nextAlt", section: "Spaces", title: "Next Space (Alt+S)", defaultCombo: "Alt+S" },
   { id: "spaces.previousAlt", section: "Spaces", title: "Previous Space (Alt+A)", defaultCombo: "Alt+A" },
   // Phase 3: Privacy Shield, Dusk, Element Curtain & Native Settings
-  { id: "view.dusk", section: "Tools", title: "Toggle Dusk Darkening on Current Site", defaultCombo: "Accel+Shift+D" },
-  { id: "view.hide", section: "Tools", title: "Hide an Element on Page (Curtain)", defaultCombo: "Accel+Shift+H" },
-  { id: "view.unveil", section: "Tools", title: "Manage Hidden Elements (Unveil)", defaultCombo: "Accel+Shift+U" },
+  { id: "view.dusk", section: "Tools", title: "Toggle Dusk Darkening on Current Site", defaultCombo: "Alt+Shift+D" },
+  { id: "view.hide", section: "Tools", title: "Hide an Element on Page (Curtain)", defaultCombo: "Alt+Shift+H" },
+  { id: "view.unveil", section: "Tools", title: "Manage Hidden Elements (Unveil)", defaultCombo: "Alt+Shift+U" },
   { id: "privacy.toggleShield", section: "Tools", title: "Pause / Resume Breeze Shield on Site", defaultCombo: "Alt+Shift+S" },
   { id: "app.passwords", section: "General", title: "Open Passwords Manager", defaultCombo: "Accel+Alt+L" },
-  { id: "tabs.search", section: "General", title: "Search Open Tabs / Command Bar", defaultCombo: "Accel+K" },
+  { id: "tabs.search", section: "General", title: "Unified Command & Tab Search", defaultCombo: "Accel+K" },
   { id: "app.settings", section: "General", title: "Open Breeze Settings", defaultCombo: "Accel+," },
   // Phase 7: Floating URL Bar, Compact Toolbar, Sidebar Width & Direct Space Jumps
   { id: "view.floatingUrlBar", section: "View", title: "Toggle Floating Address Bar", defaultCombo: "Alt+E" },
   { id: "view.compactToolbar", section: "View", title: "Toggle Compact Auto-Hide Toolbar", defaultCombo: "Accel+Alt+T" },
   { id: "view.sidebarWidth", section: "View", title: "Cycle Sidebar Width (S / M / L)", defaultCombo: null },
-  { id: "spaces.jump1", section: "Spaces", title: "Switch to Space 1", defaultCombo: "Alt+1" },
-  { id: "spaces.jump2", section: "Spaces", title: "Switch to Space 2", defaultCombo: "Alt+2" },
-  { id: "spaces.jump3", section: "Spaces", title: "Switch to Space 3", defaultCombo: "Alt+3" },
-  { id: "spaces.jump4", section: "Spaces", title: "Switch to Space 4", defaultCombo: "Alt+4" },
-  { id: "spaces.jump5", section: "Spaces", title: "Switch to Space 5", defaultCombo: "Alt+5" },
-  { id: "spaces.jump6", section: "Spaces", title: "Switch to Space 6", defaultCombo: "Alt+6" },
-  { id: "spaces.jump7", section: "Spaces", title: "Switch to Space 7", defaultCombo: "Alt+7" },
-  { id: "spaces.jump8", section: "Spaces", title: "Switch to Space 8", defaultCombo: "Alt+8" },
-  { id: "spaces.jump9", section: "Spaces", title: "Switch to Space 9", defaultCombo: "Alt+9" },
+  { id: "spaces.jump1", section: "Spaces", title: "Switch to Space 1", defaultCombo: "Accel+Alt+1" },
+  { id: "spaces.jump2", section: "Spaces", title: "Switch to Space 2", defaultCombo: "Accel+Alt+2" },
+  { id: "spaces.jump3", section: "Spaces", title: "Switch to Space 3", defaultCombo: "Accel+Alt+3" },
+  { id: "spaces.jump4", section: "Spaces", title: "Switch to Space 4", defaultCombo: "Accel+Alt+4" },
+  { id: "spaces.jump5", section: "Spaces", title: "Switch to Space 5", defaultCombo: "Accel+Alt+5" },
+  { id: "spaces.jump6", section: "Spaces", title: "Switch to Space 6", defaultCombo: "Accel+Alt+6" },
+  { id: "spaces.jump7", section: "Spaces", title: "Switch to Space 7", defaultCombo: "Accel+Alt+7" },
+  { id: "spaces.jump8", section: "Spaces", title: "Switch to Space 8", defaultCombo: "Accel+Alt+8" },
+  { id: "spaces.jump9", section: "Spaces", title: "Switch to Space 9", defaultCombo: "Accel+Alt+9" },
 ]);
 
 // Backwards-compatible alias for Phase 1 tests
@@ -279,7 +279,8 @@ export function detectShortcutConflicts(overrides = {}, opts = {}) {
 export function matchesKeyEvent(event, parsed) {
   if (!event || !parsed) return false;
   const evKey = normalizeKeyToken(event.key);
-  const evCode = normalizeCodeToken(event.code);
+  const isPrintableLetter = typeof event.key === "string" && event.key.length === 1 && /[a-z]/i.test(event.key);
+  const evCode = isPrintableLetter ? "" : normalizeCodeToken(event.code);
   const keyMatched = evKey === parsed.key || (evCode && evCode === parsed.key);
   if (!keyMatched) return false;
 
@@ -309,12 +310,19 @@ export function loadShortcutOverrides(prefsBranch = Services.prefs) {
 function isEditableEventTarget(event) {
   const target = event?.composedPath?.()[0] ?? event?.target;
   if (!target || typeof target !== "object") return false;
-  const tag = String(target.tagName || "").toUpperCase();
+  const tag = String(target.tagName || target.localName || "").toUpperCase();
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
     return true;
   }
   if (target.id === "urlbar-input") return true;
   return Boolean(target.isContentEditable);
+}
+
+function isRemoteContentBrowserTarget(event) {
+  const target = event?.composedPath?.()[0] ?? event?.target;
+  if (!target || typeof target !== "object") return false;
+  const tag = String(target.tagName || target.localName || "").toUpperCase();
+  return tag === "BROWSER";
 }
 
 function shouldSkipEditableCombo(parsed) {
@@ -406,6 +414,7 @@ export function attachShortcutsController(win, handlers) {
     }
 
     const editable = isEditableEventTarget(event);
+    const inWebContent = isRemoteContentBrowserTarget(event);
     const spacesEnabled =
       typeof Services !== "undefined"
         ? Services.prefs.getBoolPref("breeze.spaces.enabled", true)
@@ -414,13 +423,19 @@ export function attachShortcutsController(win, handlers) {
     for (const [id, parsed] of activeMap.entries()) {
       if (!matchesKeyEvent(event, parsed)) continue;
       if (editable && shouldSkipEditableCombo(parsed)) continue;
+      // Don't hijack single-modifier Alt+<letter> (e.g. Alt+A/S/E/R/K) when focused in web page content
+      if (inWebContent && parsed.alt && !parsed.ctrl && !parsed.shift && !parsed.meta) {
+        continue;
+      }
       if (!spacesEnabled && id.startsWith("spaces.")) continue;
 
       const fn = handlers[id];
       if (typeof fn === "function") {
-        event.preventDefault();
-        event.stopPropagation();
-        fn(win);
+        const result = fn(win);
+        if (result !== false && result !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
         return;
       }
     }

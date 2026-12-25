@@ -156,7 +156,7 @@ add_task(async function test_phase7_cross_platform_accel_shortcuts() {
   Assert.ok(byId.has("view.sidebarWidth"), "view.sidebarWidth command exists");
   Assert.equal(byId.get("view.sidebarWidth")?.defaultCombo, null);
   for (let i = 1; i <= 9; i++) {
-    Assert.equal(byId.get(`spaces.jump${i}`)?.defaultCombo, `Alt+${i}`);
+    Assert.equal(byId.get(`spaces.jump${i}`)?.defaultCombo, `Accel+Alt+${i}`);
   }
 
   const macEffective = resolveEffectiveShortcuts({}, { isMac: true });

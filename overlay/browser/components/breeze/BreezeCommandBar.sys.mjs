@@ -20,6 +20,7 @@ import { isBangsEnabled, parseBangQuery, searchBangs } from "./BreezeBangs.sys.m
 const MODULE_BASE = new URL("./", import.meta.url).href;
 
 const lazy = {};
+const urlbarLazy = {};
 if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
   ChromeUtils.defineESModuleGetters(lazy, {
     loadSpaces: `${MODULE_BASE}BreezeSpaces.sys.mjs`,
@@ -30,6 +31,8 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     DEFAULT_SPACE_ID: `${MODULE_BASE}BreezeSpaces.sys.mjs`,
     sweepWindowTabs: `${MODULE_BASE}BreezeTabSleep.sys.mjs`,
     toggleKeepAwakeForTab: `${MODULE_BASE}BreezeTabSleep.sys.mjs`,
+    loadArchivedTabs: `${MODULE_BASE}BreezeTabArchive.sys.mjs`,
+    restoreArchivedTab: `${MODULE_BASE}BreezeTabArchive.sys.mjs`,
     toggleShieldForTab: `${MODULE_BASE}BreezeShield.sys.mjs`,
     toggleSidebarFold: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     toggleSidebarVsTopStrip: `${MODULE_BASE}BreezeLayout.sys.mjs`,
@@ -38,6 +41,9 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     cycleSidebarWidthPreset: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     splitCurrentTab: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     toggleReaderMode: `${MODULE_BASE}BreezeLayout.sys.mjs`,
+    openFloatingUrlBar: `${MODULE_BASE}BreezeLayout.sys.mjs`,
+    closeFloatingUrlBar: `${MODULE_BASE}BreezeLayout.sys.mjs`,
+    isFloatingUrlBarOpen: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     Sanitizer: "resource:///modules/Sanitizer.sys.mjs",
     startElementPicker: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
     toggleUnveilPanel: `${MODULE_BASE}BreezeCurtainParent.sys.mjs`,
@@ -45,12 +51,27 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     openBreezePreferences: `${MODULE_BASE}BreezeInit.sys.mjs`,
     normalizeHttpHost: `${MODULE_BASE}BreezeHostUtils.sys.mjs`,
   });
+  try {
+    ChromeUtils.defineESModuleGetters(urlbarLazy, {
+      UrlbarProvider: "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs",
+      UrlbarProvidersManager: "moz-src:///browser/components/urlbar/UrlbarProvidersManager.sys.mjs",
+      UrlbarResult: "chrome://browser/content/urlbar/UrlbarResult.mjs",
+      UrlbarShared: "chrome://browser/content/urlbar/UrlbarShared.mjs",
+    });
+  } catch {
+    // Minimal unit/Node harness without UrlbarProvidersManager
+  }
 }
 
 const commandBarControllers = new WeakMap();
+let registeredUrlbarProvider = null;
 
 function openBangUrl(targetWin, url, { inNewTab = false } = {}) {
   const where = inNewTab ? "tab" : "current";
+  if (typeof targetWin?.openWebLinkIn === "function") {
+    targetWin.openWebLinkIn(url, where);
+    return true;
+  }
   if (typeof targetWin?.openTrustedLinkIn === "function") {
     targetWin.openTrustedLinkIn(url, where);
     return true;
@@ -209,6 +230,13 @@ export function buildCommandEntries(win) {
       badge: sleeping ? "Sleeping" : spacesEnabled && space ? space.name : "Tab",
       accent: spacesEnabled && space ? lazy.getSpaceAccentHex?.(space) || "" : "",
       run: (targetWin) => {
+        // Select target tab BEFORE switchSpace so departing tab from old Space is hidden cleanly (no Space tab-bleed)
+        if (targetWin?.gBrowser) {
+          if (tab.hidden && typeof targetWin.gBrowser.showTab === "function") {
+            targetWin.gBrowser.showTab(tab);
+          }
+          targetWin.gBrowser.selectedTab = tab;
+        }
         if (spacesEnabled && sid) {
           try {
             lazy.switchSpace?.(targetWin, sid, { preserveSelectedTab: true });
@@ -216,10 +244,7 @@ export function buildCommandEntries(win) {
             // ignore
           }
         }
-        if (targetWin?.gBrowser) {
-          targetWin.gBrowser.selectedTab = tab;
-          tab.linkedBrowser?.focus?.();
-        }
+        tab.linkedBrowser?.focus?.();
       },
     });
   }
@@ -238,6 +263,25 @@ export function buildCommandEntries(win) {
         run: (targetWin) => lazy.switchSpace?.(targetWin, space.id),
       });
     }
+  }
+
+  // 2b. Archived (auto-closed) Tabs — searchable & 1-click restorable from unified modal
+  try {
+    const archived = lazy.loadArchivedTabs?.() || [];
+    for (const item of archived.slice(0, 10)) {
+      entries.push({
+        id: `archive:${item.url}`,
+        section: "Archived",
+        title: `Restore: ${item.title || item.host}`,
+        subtitle: item.url,
+        keywords: `archive closed restore ${item.title} ${item.host} ${item.url}`,
+        badge: "Archived",
+        accent: "",
+        run: (targetWin) => lazy.restoreArchivedTab?.(targetWin, item.url),
+      });
+    }
+  } catch {
+    // ignore if archive module unavailable in minimal unit mocks
   }
 
   // 3. Built-in Breeze Actions
@@ -455,6 +499,11 @@ export function openCommandBar(win) {
   const doc = win?.document;
   if (!doc?.documentElement) return false;
 
+  try {
+    lazy.closeFloatingUrlBar?.(win);
+  } catch {
+    // ignore
+  }
   closeCommandBar(win);
 
   const ac = new AbortController();
@@ -623,17 +672,31 @@ export function openCommandBar(win) {
       if (ev.key === "ArrowDown" && filtered.length > 0) {
         ev.preventDefault();
         ev.stopImmediatePropagation();
+        const prevRow = list.querySelector('[aria-selected="true"]');
+        prevRow?.setAttribute?.("aria-selected", "false");
         selectedIdx = (selectedIdx + 1) % filtered.length;
-        renderRows();
-        list.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+        const nextRow = list.querySelector(`.breeze-cmd-row[data-index="${selectedIdx}"]`);
+        if (nextRow) {
+          nextRow.setAttribute("aria-selected", "true");
+          nextRow.scrollIntoView?.({ block: "nearest" });
+        } else {
+          renderRows();
+        }
         return;
       }
       if (ev.key === "ArrowUp" && filtered.length > 0) {
         ev.preventDefault();
         ev.stopImmediatePropagation();
+        const prevRow = list.querySelector('[aria-selected="true"]');
+        prevRow?.setAttribute?.("aria-selected", "false");
         selectedIdx = (selectedIdx - 1 + filtered.length) % filtered.length;
-        renderRows();
-        list.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+        const nextRow = list.querySelector(`.breeze-cmd-row[data-index="${selectedIdx}"]`);
+        if (nextRow) {
+          nextRow.setAttribute("aria-selected", "true");
+          nextRow.scrollIntoView?.({ block: "nearest" });
+        } else {
+          renderRows();
+        }
         return;
       }
       if (ev.key === "Enter" && filtered.length > 0) {
@@ -660,4 +723,226 @@ export function toggleCommandBar(win) {
     return false;
   }
   return openCommandBar(win);
+}
+
+/**
+ * Registers the native Firefox 162 UrlbarProvider so URLs, search, !bangs,
+ * open tabs, Spaces, Archived Tabs, and Breeze commands all live in ONE
+ * unified floating modal (`#urlbar`).
+ *
+ * - Typing `>` enters full Command / Space / Tab / Archive mode.
+ * - Normal typing (`>= 2` chars, not URL/bang) quietly surfaces up to 2
+ *   strong matching Breeze Spaces or Actions alongside native Firefox results.
+ */
+export function registerBreezeUrlbarProvider() {
+  if (registeredUrlbarProvider) return true;
+  let BaseProvider;
+  let Manager;
+  let ResultClass;
+  let Shared;
+  try {
+    BaseProvider = urlbarLazy.UrlbarProvider;
+    Manager = urlbarLazy.UrlbarProvidersManager;
+    ResultClass = urlbarLazy.UrlbarResult;
+    Shared = urlbarLazy.UrlbarShared;
+  } catch {
+    return false;
+  }
+  if (!BaseProvider || !Manager || !ResultClass || !Shared) {
+    return false;
+  }
+
+  const pendingRuns = new Map();
+
+  class BreezeUnifiedUrlbarProvider extends BaseProvider {
+    get name() {
+      return "BreezeUnifiedCommands";
+    }
+
+    get type() {
+      return Shared.PROVIDER_TYPE.PROFILE;
+    }
+
+    async isActive(queryContext) {
+      const raw = String(queryContext?.searchString || "");
+      const trimmed = raw.trim();
+      if (!trimmed) return false;
+      if (trimmed.startsWith(">")) return true;
+      if (trimmed.length < 2) return false;
+      if (
+        trimmed.startsWith("!") ||
+        /^(?:https?:\/\/|about:|file:|moz-extension:|www\.)/i.test(trimmed)
+      ) {
+        return false;
+      }
+      return true;
+    }
+
+    async startQuery(queryContext, addCallback, controller) {
+      const raw = String(queryContext?.searchString || "").trim();
+      const win =
+        controller?.browserWindow ||
+        (typeof Services !== "undefined"
+          ? Services.wm?.getMostRecentWindow?.("navigator:browser")
+          : null);
+      if (!win) return;
+
+      const isCommandMode = raw.startsWith(">");
+      const subQuery = isCommandMode ? raw.slice(1).trim() : raw;
+      const allEntries = buildCommandEntries(win);
+
+      let matches;
+      if (isCommandMode) {
+        matches = filterCommandEntries(subQuery, allEntries, 8);
+      } else {
+        const spaceAndActionEntries = allEntries.filter(
+          (e) => e.section === "Spaces" || e.section === "Actions"
+        );
+        const low = subQuery.toLowerCase();
+        matches = filterCommandEntries(subQuery, spaceAndActionEntries, 6)
+          .filter((e) => {
+            const titleLow = String(e.title || "").toLowerCase();
+            const kwLow = String(e.keywords || "").toLowerCase();
+            return (
+              titleLow.includes(low) ||
+              kwLow.split(/\s+/).some((w) => w.startsWith(low))
+            );
+          })
+          .slice(0, 2);
+      }
+
+      if (!matches.length) return;
+      pendingRuns.clear();
+
+      matches.forEach((entry, idx) => {
+        const runKey = `${entry.id}:${idx}`;
+        pendingRuns.set(runKey, entry);
+        const result = new ResultClass({
+          type: Shared.RESULT_TYPE.DYNAMIC,
+          source: Shared.RESULT_SOURCE.ACTIONS,
+          suggestedIndex: isCommandMode ? idx : 1 + idx,
+          payload: {
+            dynamicType: "breezeCommand",
+            runKey,
+            title: entry.title || "",
+            subtitle: entry.subtitle || "",
+            badge: entry.badge || entry.section || "",
+            accent: entry.accent || "",
+          },
+        });
+        addCallback(this, result);
+      });
+    }
+
+    getViewTemplate() {
+      return {
+        children: [
+          {
+            tag: "span",
+            classList: ["breeze-urlbar-cmd-row"],
+            children: [
+              {
+                name: "pip",
+                tag: "span",
+                classList: ["breeze-urlbar-cmd-pip"],
+              },
+              {
+                tag: "span",
+                classList: ["breeze-urlbar-cmd-copy"],
+                children: [
+                  { name: "title", tag: "span", classList: ["breeze-urlbar-cmd-title"] },
+                  { name: "subtitle", tag: "span", classList: ["breeze-urlbar-cmd-sub"] },
+                ],
+              },
+              {
+                name: "badge",
+                tag: "span",
+                classList: ["breeze-urlbar-cmd-badge"],
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    getViewUpdate(result) {
+      const p = result?.payload || {};
+      return {
+        pip: {
+          style: {
+            display: p.accent ? "inline-block" : "none",
+            backgroundColor: p.accent || "transparent",
+          },
+        },
+        title: { textContent: p.title || "" },
+        subtitle: { textContent: p.subtitle || "" },
+        badge: {
+          textContent: p.badge || "",
+          style: { display: p.badge ? "inline-flex" : "none" },
+        },
+      };
+    }
+
+    onEngagement(_queryContext, controller, details) {
+      const runKey = details?.result?.payload?.runKey;
+      const entry = runKey ? pendingRuns.get(runKey) : null;
+      const win =
+        controller?.browserWindow ||
+        (typeof Services !== "undefined"
+          ? Services.wm?.getMostRecentWindow?.("navigator:browser")
+          : null);
+      if (entry && win) {
+        try {
+          lazy.closeFloatingUrlBar?.(win);
+        } catch {
+          // ignore
+        }
+        try {
+          entry.run?.(win);
+        } catch {
+          // keep chrome responsive
+        }
+      }
+    }
+  }
+
+  try {
+    const provider = new BreezeUnifiedUrlbarProvider();
+    Manager.registerProvider(provider);
+    registeredUrlbarProvider = provider;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function unregisterBreezeUrlbarProvider() {
+  if (!registeredUrlbarProvider) return;
+  try {
+    urlbarLazy.UrlbarProvidersManager?.unregisterProvider?.(registeredUrlbarProvider);
+  } catch {
+    // ignore
+  }
+  registeredUrlbarProvider = null;
+}
+
+/**
+ * Opens the single unified floating modal in Command (`> `) mode when native
+ * `#urlbar` + `BreezeUnifiedCommands` provider is active, falling back cleanly
+ * to the standalone Command Bar in minimal unit harnesses.
+ */
+export function toggleUnifiedCommandModal(win) {
+  if (!win) return false;
+  if (registeredUrlbarProvider && win.gURLBar && typeof lazy.openFloatingUrlBar === "function") {
+    const curVal = String(win.gURLBar.value || "").trim();
+    if (lazy.isFloatingUrlBarOpen?.(win) && curVal.startsWith(">")) {
+      lazy.closeFloatingUrlBar?.(win);
+      return false;
+    }
+    return lazy.openFloatingUrlBar(win, {
+      initialValue: "> ",
+      skipSelect: true,
+    });
+  }
+  return toggleCommandBar(win);
 }

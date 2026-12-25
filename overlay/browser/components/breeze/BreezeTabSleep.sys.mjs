@@ -234,7 +234,7 @@ function snapshotTabState(win, tab, policy, nowMs, spaceTabCounts = null) {
     tab?.hasAttribute?.("sharing") || tab?.getAttribute?.("sharing")
   );
   const pictureInPicture = Boolean(tab?.hasAttribute?.("pictureinpicture"));
-  const audible = Boolean(tab?.soundPlaying && !tab?.muted);
+  const audible = Boolean(tab?.soundPlaying || tab?.muted);
   const busy = Boolean(tab?.hasAttribute?.("busy"));
   const inGroup = Boolean(tab?.group);
   const hasBeforeUnload = Boolean(browser?.hasBeforeUnload);
@@ -333,6 +333,17 @@ export function sleepTabNow(win, tab) {
   if (!win?.gBrowser || !tab || tab === win.gBrowser.selectedTab) return false;
   if (!tab.linkedPanel || tab.hasAttribute("pending")) return false;
   try {
+    // Flush session state cleanly before discarding (prevents form/scroll loss on wake)
+    if (typeof win.gBrowser.prepareDiscardBrowser === "function") {
+      try {
+        const prep = win.gBrowser.prepareDiscardBrowser(tab);
+        if (prep && typeof prep.catch === "function") {
+          prep.catch(() => {});
+        }
+      } catch {
+        // ignore if unsupported in mock env
+      }
+    }
     const discarded = win.gBrowser.discardBrowser(tab, {
       forceDiscard: false,
       renderDiscarded: true,
@@ -348,8 +359,30 @@ export function sleepTabNow(win, tab) {
   }
 }
 
+function isWindowPrivateSafe(win) {
+  if (!win) return false;
+  try {
+    if (
+      typeof ChromeUtils !== "undefined" &&
+      typeof ChromeUtils.importESModule === "function"
+    ) {
+      const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
+        "resource://gre/modules/PrivateBrowsingUtils.sys.mjs"
+      );
+      return Boolean(PrivateBrowsingUtils?.isWindowPrivate?.(win));
+    }
+  } catch {
+    // ignore in minimal mock env
+  }
+  return Boolean(win.document?.documentElement?.getAttribute?.("privatebrowsingmode") === "temporary");
+}
+
 export function toggleKeepAwakeForTab(win, tab = win?.gBrowser?.selectedTab) {
   if (!tab || typeof Services === "undefined") return { keptAwake: false, host: "" };
+  // Never persist hostnames from Private Browsing windows to plaintext prefs.js
+  if (isWindowPrivateSafe(win)) {
+    return { keptAwake: false, host: "", privateBlocked: true };
+  }
   const url = tab?.linkedBrowser?.currentURI?.spec || "";
   const host = normalizeHost(url);
   if (!host || isInternalUrl(url)) return { keptAwake: false, host: "" };
@@ -364,19 +397,17 @@ export function toggleKeepAwakeForTab(win, tab = win?.gBrowser?.selectedTab) {
     nextSet.delete(host);
     keptAwake = false;
   } else {
-    // Check if an existing wildcard (e.g. *.slack.com) already covers this host
+    // If covered by a wildcard rule (e.g. *.slack.com), preserve the wildcard rule rather than nuking it
     const matchingWildcards = currentList.filter((pattern) => {
       if (!pattern.startsWith("*.")) return false;
       const suffix = normalizeHost(pattern.slice(2));
       return suffix && (host === suffix || host.endsWith("." + suffix));
     });
     if (matchingWildcards.length > 0) {
-      for (const w of matchingWildcards) nextSet.delete(w);
-      keptAwake = false;
-    } else {
-      nextSet.add(host);
-      keptAwake = true;
+      return { keptAwake: true, host, coveredByWildcard: matchingWildcards[0] };
     }
+    nextSet.add(host);
+    keptAwake = true;
   }
 
   const nextArr = Array.from(nextSet);
@@ -391,6 +422,7 @@ export function toggleKeepAwakeForTab(win, tab = win?.gBrowser?.selectedTab) {
  */
 export function sweepWindowTabs(win, { nowMs = Date.now(), policy = readSleepPolicy() } = {}) {
   const result = { checked: 0, discarded: 0, expired: 0, archived: 0, skipped: {} };
+  if (isWindowPrivateSafe(win)) return result;
   const tabs = win?.gBrowser?.tabs;
   if (!tabs) return result;
 

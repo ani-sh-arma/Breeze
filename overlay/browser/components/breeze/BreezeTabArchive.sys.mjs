@@ -22,6 +22,7 @@ const MAX_SPACE_ID_LEN = 64;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const CONTROL_CHAR_GLOBAL_RE = /[\u0000-\u001f\u007f]+/g;
 
+const MODULE_BASE = new URL("./", import.meta.url).href;
 const lazy = {};
 if (
   typeof ChromeUtils !== "undefined" &&
@@ -29,6 +30,9 @@ if (
 ) {
   ChromeUtils.defineESModuleGetters(lazy, {
     PrivateBrowsingUtils: "resource://gre/modules/PrivateBrowsingUtils.sys.mjs",
+    loadSpaces: `${MODULE_BASE}BreezeSpaces.sys.mjs`,
+    setTabSpaceId: `${MODULE_BASE}BreezeSpaces.sys.mjs`,
+    switchSpace: `${MODULE_BASE}BreezeSpaces.sys.mjs`,
   });
 }
 
@@ -259,6 +263,24 @@ export function restoreArchivedTab(
 
   const entry = list[idx];
   const openOpts = { triggeringPrincipal, inBackground: false };
+
+  // Preserve Space container isolation (userContextId) when restoring an archived tab
+  let resolvedSpaceId = "";
+  if (entry.spaceId) {
+    try {
+      const spaces = lazy.loadSpaces?.() || [];
+      const matched = spaces.find((s) => s.id === entry.spaceId);
+      if (matched) {
+        resolvedSpaceId = matched.id;
+        if (!matched.sharesSignIns && typeof matched.userContextId === "number" && matched.userContextId > 0) {
+          openOpts.userContextId = matched.userContextId;
+        }
+      }
+    } catch {
+      resolvedSpaceId = entry.spaceId;
+    }
+  }
+
   let tab = null;
   if (typeof win.gBrowser.addWebTab === "function") {
     tab = win.gBrowser.addWebTab(entry.url, openOpts);
@@ -275,10 +297,26 @@ export function restoreArchivedTab(
   list.splice(idx, 1);
   saveArchivedTabs(list, prefsBranch);
 
-  if (entry.spaceId && typeof tab.setAttribute === "function") {
-    tab.setAttribute("breeze-space-id", entry.spaceId);
+  const finalSpaceId = resolvedSpaceId || entry.spaceId;
+  if (finalSpaceId) {
+    if (typeof lazy.setTabSpaceId === "function") {
+      try {
+        lazy.setTabSpaceId(win, tab, finalSpaceId);
+      } catch {
+        tab.setAttribute?.("breeze-space-id", finalSpaceId);
+      }
+    } else if (typeof tab.setAttribute === "function") {
+      tab.setAttribute("breeze-space-id", finalSpaceId);
+    }
   }
   win.gBrowser.selectedTab = tab;
+  if (resolvedSpaceId && typeof lazy.switchSpace === "function") {
+    try {
+      lazy.switchSpace(win, resolvedSpaceId, { preserveSelectedTab: true });
+    } catch {
+      // ignore
+    }
+  }
   return { restored: true, entry, tab };
 }
 

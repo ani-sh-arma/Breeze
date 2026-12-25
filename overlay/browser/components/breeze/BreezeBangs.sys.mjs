@@ -211,14 +211,18 @@ export function searchBangs(rawPrefix, limit = 8) {
 }
 
 function navigateToBangUrl(win, url) {
-  if (typeof win?.openTrustedLinkIn === "function") {
-    win.openTrustedLinkIn(url, "current");
+  if (typeof win?.openWebLinkIn === "function") {
+    win.openWebLinkIn(url, "current");
     return true;
   }
   if (typeof win?.gBrowser?.loadURI === "function" && typeof Services !== "undefined") {
     win.gBrowser.loadURI(Services.io.newURI(url), {
       triggeringPrincipal: Services.scriptSecurityManager.createNullPrincipal({}),
     });
+    return true;
+  }
+  if (typeof win?.openTrustedLinkIn === "function") {
+    win.openTrustedLinkIn(url, "current");
     return true;
   }
   return false;
@@ -299,6 +303,11 @@ export function attachBangsUrlBarController(win) {
         ev.isComposing ||
         !isBangsEnabled()
       ) {
+        return;
+      }
+      // Respect explicit arrow-key selection of a non-heuristic autocomplete suggestion
+      const selectedRowIdx = win.gURLBar?.view?.selectedRowIndex;
+      if (typeof selectedRowIdx === "number" && selectedRowIdx > 0) {
         return;
       }
       const res = parseBangQuery(inputField.value);

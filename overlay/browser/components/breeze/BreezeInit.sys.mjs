@@ -76,6 +76,8 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
     registerDuskActor: `${MODULE_BASE}BreezeDuskParent.sys.mjs`,
     toggleDuskForTab: `${MODULE_BASE}BreezeDuskParent.sys.mjs`,
     toggleCommandBar: `${MODULE_BASE}BreezeCommandBar.sys.mjs`,
+    toggleUnifiedCommandModal: `${MODULE_BASE}BreezeCommandBar.sys.mjs`,
+    registerBreezeUrlbarProvider: `${MODULE_BASE}BreezeCommandBar.sys.mjs`,
     closeCommandBar: `${MODULE_BASE}BreezeCommandBar.sys.mjs`,
   });
 }
@@ -289,7 +291,7 @@ function buildCommandHandlers() {
     "view.unveil": (win) => lazy.toggleUnveilPanel(win),
     "privacy.toggleShield": (win) => lazy.toggleShieldForTab(win),
     "app.passwords": (win) => openAboutLogins(win),
-    "tabs.search": (win) => lazy.toggleCommandBar(win),
+    "tabs.search": (win) => lazy.toggleUnifiedCommandModal(win),
     "app.settings": (win) => openBreezePreferences(win),
   };
 }
@@ -374,6 +376,7 @@ export function initBreezeWindow(win) {
     safeCall("registerCurtainActor", () => lazy.registerCurtainActor(MODULE_BASE));
     safeCall("registerDuskActor", () => lazy.registerDuskActor(MODULE_BASE));
     safeCall("registerLinkPeekActor", () => lazy.registerLinkPeekActor(MODULE_BASE));
+    safeCall("registerBreezeUrlbarProvider", () => lazy.registerBreezeUrlbarProvider());
     safeCall("attachSidebarUrlBarController", () => lazy.attachSidebarUrlBarController(win));
     safeCall("attachBangsUrlBarController", () => lazy.attachBangsUrlBarController(win));
     safeCall("attachSpacesController", () => lazy.attachSpacesController(win));

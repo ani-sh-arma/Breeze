@@ -177,6 +177,9 @@ function createMockWindow() {
         loadURICalls.push({ spec: uri.spec, options });
       },
     },
+    openWebLinkIn(url, where) {
+      openedLinks.push({ url, where });
+    },
     openTrustedLinkIn(url, where) {
       openedLinks.push({ url, where });
     },
@@ -348,6 +351,14 @@ add_task(function test_urlbar_controller_lifecycle_and_enter() {
     Assert.equal(composingEnter.defaultPrevented, false);
     Assert.equal(win._openedLinks.length, 0);
 
+    // Highlighted non-heuristic autocomplete suggestion passes Enter through untouched
+    win.gURLBar.view.selectedRowIndex = 2;
+    const suggestionEnter = createMockEvent("keydown", { key: "Enter" });
+    win._inputField.dispatchEvent(suggestionEnter);
+    Assert.equal(suggestionEnter.defaultPrevented, false);
+    Assert.equal(win._openedLinks.length, 0);
+    win.gURLBar.view.selectedRowIndex = 0;
+
     // Plain Enter intercepts and navigates
     const enter = createMockEvent("keydown", { key: "Enter" });
     win._inputField.dispatchEvent(enter);
@@ -389,8 +400,9 @@ add_task(function test_urlbar_controller_lifecycle_and_enter() {
     Assert.equal(afterDetachEnter.defaultPrevented, false, "Detached controller ignores Enter");
     Assert.equal(detachBangsUrlBarController(win), false, "Second detach is a no-op");
 
-    // Fallback to gBrowser.loadURI with Null Principal when openTrustedLinkIn is absent
+    // Fallback to gBrowser.loadURI with Null Principal when openWebLinkIn/openTrustedLinkIn are absent
     const fallbackWin = createMockWindow();
+    delete fallbackWin.openWebLinkIn;
     delete fallbackWin.openTrustedLinkIn;
     Assert.equal(attachBangsUrlBarController(fallbackWin), true);
     fallbackWin._inputField.value = "!w firefox";
