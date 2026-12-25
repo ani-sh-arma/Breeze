@@ -321,9 +321,18 @@ add_task(async function test_format_sidebar_url_label() {
   const httpUrl = formatSidebarUrlLabel("http://example.org/path");
   equal(httpUrl.label, "example.org");
   equal(httpUrl.host, "example.org");
+  equal(httpUrl.pathHint, "/path");
   equal(httpUrl.isSecure, false);
+  equal(httpUrl.isInsecure, true);
   equal(httpUrl.isPlaceholder, false);
   equal(httpUrl.fullUrl, "http://example.org/path");
+
+  // Non-default port preserved (critical for local web dev!)
+  const localDev = formatSidebarUrlLabel("http://localhost:3000/dashboard");
+  equal(localDev.label, "localhost:3000");
+  equal(localDev.host, "localhost:3000");
+  equal(localDev.pathHint, "/dashboard");
+  equal(localDev.isInsecure, false);
 
   const malformed = formatSidebarUrlLabel("://not-a-valid-url");
   equal(malformed.label, "://not-a-valid-url");
@@ -398,6 +407,13 @@ add_task(async function test_attach_update_click_and_detach() {
   equal(pinBtn.getAttribute("aria-pressed"), "true");
   Services.prefs.setBoolPref("breeze.ui.compactToolbar", true);
   equal(pinBtn.getAttribute("aria-pressed"), "false");
+
+  // Zen extensions & page action controls mounted cleanly
+  ok(Boolean(win.document.getElementById("breeze-sb-extensions")), "Extensions button mounted");
+  ok(Boolean(win.document.getElementById("breeze-sb-bookmark")), "Bookmark star mounted");
+  ok(Boolean(win.document.getElementById("breeze-sb-reader")), "Reader mode button mounted");
+  ok(Boolean(win.document.getElementById("breeze-sb-zoom")), "Zoom pill mounted");
+  ok(Boolean(win.document.getElementById("breeze-sb-ext-strip")), "Extensions strip mounted");
 
   // Clicking nav buttons dispatches BrowserCommands once (no double call)
   clickEl(backBtn);

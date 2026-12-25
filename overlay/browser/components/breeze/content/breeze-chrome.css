@@ -954,7 +954,7 @@
   top: 0;
   bottom: 0;
   inset-inline-start: 0;
-  width: 10px;
+  width: 4px;
   z-index: 9050;
   background: transparent;
   pointer-events: auto;
@@ -966,11 +966,23 @@
 }
 
 :root[breeze-theme]:not([breeze-floating-sidebar="true"]) #breeze-sidebar-hover-edge,
-:root[breeze-theme][breeze-sidebar-revealed="true"] #breeze-sidebar-hover-edge {
+:root[breeze-theme][breeze-sidebar-revealed="true"] #breeze-sidebar-hover-edge,
+:root[breeze-theme][inFullscreen] #breeze-sidebar-hover-edge,
+:root[breeze-theme][inDOMFullscreen] #breeze-sidebar-hover-edge,
+:root[breeze-theme][breeze-popup-window="true"] #breeze-sidebar-hover-edge {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+/* Fullscreen safety: never leak floating sidebar or chrome cards over fullscreen video/F11 */
+:root[breeze-theme][inDOMFullscreen] #breeze-sidebar-urlbar,
+:root[breeze-theme][inDOMFullscreen] #breeze-site-card,
+:root[breeze-theme][inDOMFullscreen] #breeze-update-banner,
+:root[breeze-theme][inFullscreen][breeze-floating-sidebar="true"] #sidebar-container {
   display: none !important;
 }
 
-/* Sidebar URL Bar (Zen-style navigation row + URL pill inside #sidebar-container) */
+/* Sidebar URL Bar (Zen-style navigation row + URL pill + extensions strip inside #sidebar-container) */
 :root[breeze-theme] #breeze-sidebar-urlbar {
   display: flex;
   flex-direction: column;
@@ -983,7 +995,8 @@
 }
 
 :root[breeze-theme]:not([breeze-sidebar-urlbar="true"]) #breeze-sidebar-urlbar,
-:root[breeze-theme][breeze-tabs-layout="top"] #breeze-sidebar-urlbar {
+:root[breeze-theme][breeze-tabs-layout="top"] #breeze-sidebar-urlbar,
+:root[breeze-theme][breeze-popup-window="true"] #breeze-sidebar-urlbar {
   display: none !important;
 }
 
@@ -991,13 +1004,44 @@
   display: none;
 }
 
-:root[breeze-theme][customtitlebar][breeze-sidebar-urlbar="true"] .breeze-sb-window-row {
+:root[breeze-theme][customtitlebar][breeze-sidebar-urlbar="true"]:not([breeze-popup-window="true"]) .breeze-sb-window-row {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
   padding: 2px 2px 4px;
   -moz-window-dragging: drag;
+}
+
+:root[breeze-theme] .breeze-sb-window-drag {
+  flex: 1 1 auto;
+  min-height: 18px;
+  -moz-window-dragging: drag;
+}
+
+/* Respect Linux GTK/GNOME reversed CSD button placement (left-aligned Close/Max/Min) */
+@media (-moz-gtk-csd-reversed-placement) {
+  :root[breeze-theme][customtitlebar][breeze-sidebar-urlbar="true"] .breeze-sb-window-row {
+    flex-direction: row-reverse;
+  }
+}
+
+@media not (-moz-gtk-csd-minimize-button) {
+  :root[breeze-theme] #breeze-sb-win-min {
+    display: none;
+  }
+}
+
+@media not (-moz-gtk-csd-maximize-button) {
+  :root[breeze-theme] #breeze-sb-win-max {
+    display: none;
+  }
+}
+
+@media not (-moz-gtk-csd-close-button) {
+  :root[breeze-theme] #breeze-sb-win-close {
+    display: none;
+  }
 }
 
 :root[breeze-theme] .breeze-sb-win-btn {
@@ -1035,13 +1079,14 @@
 }
 
 :root[breeze-theme] #breeze-sb-private-badge {
+  align-self: flex-start;
   font-size: 10px;
   font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--breeze-radius-xs);
+  padding: 1px 7px;
+  border-radius: 999px;
   background-color: var(--breeze-accent-soft);
   color: var(--breeze-accent);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
   line-height: 1.4;
   white-space: nowrap;
   flex-shrink: 0;
@@ -1050,30 +1095,33 @@
 :root[breeze-theme] .breeze-sb-nav-row {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   -moz-window-dragging: drag;
 }
 
-/* Compact 190px (S) sidebar width preset: keep all 7 nav/utility buttons within 174px inner width */
+/* Compact 190px (S) sidebar width preset: keep nav/utility buttons comfortably inside 174px */
 :root[breeze-theme][breeze-sidebar-width="s"] .breeze-sb-nav-row {
-  gap: 2px;
+  gap: 1px;
 }
 
 :root[breeze-theme][breeze-sidebar-width="s"] .breeze-sb-nav-btn,
 :root[breeze-theme][breeze-sidebar-width="s"] .breeze-sb-icon-btn,
 :root[breeze-theme][breeze-sidebar-width="s"] #breeze-sb-downloads,
+:root[breeze-theme][breeze-sidebar-width="s"] #breeze-sb-extensions,
 :root[breeze-theme][breeze-sidebar-width="s"] #breeze-sb-menu {
-  width: 22px;
+  width: 20px;
   height: 22px;
 }
 
 :root[breeze-theme] .breeze-sb-nav-btn,
 :root[breeze-theme] .breeze-sb-icon-btn,
 :root[breeze-theme] #breeze-sb-downloads,
+:root[breeze-theme] #breeze-sb-extensions,
 :root[breeze-theme] #breeze-sb-menu {
   appearance: none !important;
-  width: 26px;
-  height: 26px;
+  position: relative;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border-radius: var(--breeze-radius-sm);
   border: 1px solid transparent !important;
@@ -1088,9 +1136,34 @@
   -moz-window-dragging: no-drag;
 }
 
+:root[breeze-theme] #breeze-sb-downloads[data-dl-attention="success"]::after,
+:root[breeze-theme] #breeze-sb-downloads[data-dl-attention="progress"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  inset-inline-end: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background-color: var(--breeze-accent);
+}
+
+:root[breeze-theme] #breeze-sb-downloads[data-dl-attention="warning"]::after,
+:root[breeze-theme] #breeze-sb-downloads[data-dl-attention="severe"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  inset-inline-end: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background-color: var(--breeze-danger);
+}
+
 :root[breeze-theme] .breeze-sb-nav-btn:hover:not(:disabled),
 :root[breeze-theme] .breeze-sb-icon-btn:hover:not(:disabled),
 :root[breeze-theme] #breeze-sb-downloads:hover:not(:disabled),
+:root[breeze-theme] #breeze-sb-extensions:hover:not(:disabled),
 :root[breeze-theme] #breeze-sb-menu:hover:not(:disabled) {
   background-color: var(--breeze-hover) !important;
   color: var(--breeze-ink);
@@ -1099,8 +1172,12 @@
 :root[breeze-theme] .breeze-sb-nav-btn:focus-visible,
 :root[breeze-theme] .breeze-sb-icon-btn:focus-visible,
 :root[breeze-theme] #breeze-sb-downloads:focus-visible,
+:root[breeze-theme] #breeze-sb-extensions:focus-visible,
 :root[breeze-theme] #breeze-sb-menu:focus-visible,
 :root[breeze-theme] .breeze-sb-url-pill:focus-visible,
+:root[breeze-theme] .breeze-sb-page-btn:focus-visible,
+:root[breeze-theme] .breeze-sb-zoom-pill:focus-visible,
+:root[breeze-theme] .breeze-sb-ext-item:focus-visible,
 :root[breeze-theme] .breeze-sb-copy-btn:focus-visible {
   outline: 2px solid var(--breeze-accent);
   outline-offset: 1px;
@@ -1109,6 +1186,7 @@
 :root[breeze-theme] .breeze-sb-nav-btn:disabled,
 :root[breeze-theme] .breeze-sb-icon-btn:disabled,
 :root[breeze-theme] #breeze-sb-downloads:disabled,
+:root[breeze-theme] #breeze-sb-extensions:disabled,
 :root[breeze-theme] #breeze-sb-menu:disabled {
   opacity: 0.35;
   cursor: default;
@@ -1128,15 +1206,17 @@
   color: var(--breeze-unsafe);
 }
 
+/* Restrained pin toggle — subtle tinted state instead of loud solid accent block */
 :root[breeze-theme] #breeze-sb-pin[aria-pressed="true"] {
-  color: var(--breeze-accent) !important;
-  background-color: var(--breeze-accent-soft) !important;
+  color: var(--breeze-ink) !important;
+  background-color: var(--breeze-hover) !important;
+  border-color: var(--breeze-card-border) !important;
 }
 
 :root[breeze-theme] .breeze-sb-url-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 
@@ -1144,11 +1224,11 @@
   appearance: none;
   flex: 1 1 auto;
   min-width: 0;
-  height: 32px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 9px;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   border-radius: var(--breeze-radius-md);
   border: 1px solid var(--breeze-card-border);
   background-color: var(--breeze-url-bg);
@@ -1170,18 +1250,52 @@
   color: var(--breeze-muted);
 }
 
+:root[breeze-theme] .breeze-sb-url-pill[data-insecure="true"] #breeze-sb-url-icon {
+  color: var(--breeze-unsafe);
+}
+
+:root[breeze-theme] .breeze-sb-url-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--breeze-muted);
+  flex-shrink: 0;
+}
+
+:root[breeze-theme] .breeze-sb-url-text {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
 :root[breeze-theme] .breeze-sb-url-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1 1 auto;
+  flex-shrink: 1;
   min-width: 0;
 }
 
+:root[breeze-theme] .breeze-sb-url-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--breeze-muted);
+  font-size: 11px;
+  flex-shrink: 3;
+  min-width: 0;
+}
+
+:root[breeze-theme] .breeze-sb-url-path[data-empty="true"] {
+  display: none;
+}
+
+:root[breeze-theme] .breeze-sb-page-btn,
 :root[breeze-theme] .breeze-sb-copy-btn {
   appearance: none !important;
-  width: 28px;
-  height: 32px;
+  width: 24px;
+  height: 28px;
   padding: 0;
   flex-shrink: 0;
   border-radius: var(--breeze-radius-sm);
@@ -1197,9 +1311,103 @@
   -moz-window-dragging: no-drag;
 }
 
+:root[breeze-theme] .breeze-sb-page-btn[hidden],
+:root[breeze-theme] .breeze-sb-zoom-pill[hidden] {
+  display: none !important;
+}
+
+:root[breeze-theme] .breeze-sb-page-btn:hover,
 :root[breeze-theme] .breeze-sb-copy-btn:hover {
   background-color: var(--breeze-hover) !important;
   color: var(--breeze-ink);
+}
+
+:root[breeze-theme] #breeze-sb-bookmark[data-starred="true"] {
+  color: var(--breeze-accent) !important;
+}
+
+:root[breeze-theme] #breeze-sb-bookmark[data-starred="true"] path {
+  fill: currentColor;
+}
+
+:root[breeze-theme] #breeze-sb-reader[aria-pressed="true"] {
+  color: var(--breeze-accent) !important;
+  background-color: var(--breeze-accent-soft) !important;
+}
+
+:root[breeze-theme] .breeze-sb-zoom-pill {
+  appearance: none !important;
+  height: 22px;
+  padding: 0 5px;
+  flex-shrink: 0;
+  border-radius: var(--breeze-radius-xs);
+  border: 1px solid var(--breeze-card-border) !important;
+  background-color: var(--breeze-card-bg) !important;
+  color: var(--breeze-ink);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  -moz-window-dragging: no-drag;
+}
+
+/* Zen pinned WebExtensions strip (auto-hidden when empty) */
+:root[breeze-theme] .breeze-sb-ext-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+:root[breeze-theme] .breeze-sb-ext-strip[data-empty="true"] {
+  display: none !important;
+}
+
+:root[breeze-theme] .breeze-sb-ext-item {
+  appearance: none !important;
+  position: relative;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--breeze-radius-sm);
+  border: 1px solid transparent !important;
+  background-color: transparent !important;
+  color: var(--breeze-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 110ms ease;
+  -moz-window-dragging: no-drag;
+}
+
+:root[breeze-theme] .breeze-sb-ext-item:hover {
+  background-color: var(--breeze-hover) !important;
+  border-color: var(--breeze-card-border) !important;
+}
+
+:root[breeze-theme] .breeze-sb-ext-icon {
+  width: 16px;
+  height: 16px;
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[breeze-theme] .breeze-sb-ext-badge {
+  position: absolute;
+  bottom: 1px;
+  inset-inline-end: 1px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background-color: var(--breeze-accent);
+  color: var(--breeze-accent-ink, #ffffff);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.25;
 }
 
 :root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) #breeze-sidebar-urlbar {
@@ -1208,11 +1416,21 @@
 }
 
 :root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-url-row,
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-ext-strip,
 :root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-spacer {
   display: none;
 }
 
-:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-window-row,
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-window-row {
+  justify-content: center;
+  padding: 2px 0;
+}
+
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) #breeze-sb-win-min,
+:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) #breeze-sb-win-max {
+  display: none;
+}
+
 :root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-nav-row {
   flex-direction: column;
   align-items: center;
@@ -1224,8 +1442,8 @@
   text-overflow: ellipsis !important;
 }
 
-/* Collapse #navigator-toolbox to 0px when sidebar URL bar owns navigation */
-:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-tabs-layout="vertical"] #navigator-toolbox {
+/* Collapse #navigator-toolbox to 0px when sidebar URL bar owns navigation (never on popups or customize mode) */
+:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-tabs-layout="vertical"]:not([breeze-popup-window="true"]):not([popup-window]):not([customizing]) #navigator-toolbox {
   height: 0 !important;
   min-height: 0 !important;
   max-height: 0 !important;
@@ -1235,15 +1453,16 @@
   overflow: visible !important;
 }
 
-/* Allow Bookmarks Toolbar (#PersonalToolbar) to expand cleanly without overlapping content */
-:root[breeze-theme][breeze-sidebar-urlbar="true"] #navigator-toolbox:has(#PersonalToolbar:not([collapsed])) {
+/* Allow Bookmarks Toolbar (#PersonalToolbar) or Alt Menubar (#toolbar-menubar) to expand cleanly */
+:root[breeze-theme][breeze-sidebar-urlbar="true"]:not([breeze-popup-window="true"]) #navigator-toolbox:has(#PersonalToolbar:not([collapsed])),
+:root[breeze-theme][breeze-sidebar-urlbar="true"]:not([breeze-popup-window="true"]) #navigator-toolbox:has(#toolbar-menubar:not([inactive="true"]):not([autohide="true"])) {
   height: auto !important;
   min-height: 28px !important;
   max-height: none !important;
   border-bottom: 1px solid var(--breeze-hairline) !important;
 }
 
-:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-tabs-layout="vertical"] #nav-bar {
+:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-tabs-layout="vertical"]:not([breeze-popup-window="true"]):not([popup-window]):not([customizing]) #nav-bar {
   height: 0 !important;
   min-height: 0 !important;
   padding: 0 !important;
@@ -1252,6 +1471,26 @@
   overflow: visible !important;
   visibility: hidden !important;
   pointer-events: none !important;
+}
+
+/* Keep site permission doorhanger anchor (#notification-popup-box) visible & clickable! */
+:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-tabs-layout="vertical"]:not([breeze-popup-window="true"]) #notification-popup-box:not([hidden]) {
+  visibility: visible !important;
+  pointer-events: auto !important;
+  position: fixed !important;
+  top: 10px !important;
+  inset-inline-start: calc(var(--breeze-sidebar-width, 240px) + 12px) !important;
+  z-index: 9300 !important;
+  background-color: var(--breeze-card-bg) !important;
+  border: 1px solid var(--breeze-card-border) !important;
+  border-radius: var(--breeze-radius-sm) !important;
+  padding: 3px 6px !important;
+  box-shadow: var(--breeze-float-shadow) !important;
+}
+
+:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-floating-sidebar="true"]:not([breeze-sidebar-revealed="true"]) #notification-popup-box:not([hidden]),
+:root[breeze-theme][breeze-sidebar-urlbar="true"][breeze-sidebar-side="end"] #notification-popup-box:not([hidden]) {
+  inset-inline-start: 12px !important;
 }
 
 /* Safety net: keep #urlbar visible & interactive if focused/open before floating attr is applied */

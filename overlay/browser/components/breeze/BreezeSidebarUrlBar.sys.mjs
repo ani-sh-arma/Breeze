@@ -45,6 +45,10 @@ const ICON_PATHS = Object.freeze({
     "M12.6 8a4.6 4.6 0 1 1-1.35-3.25",
     "M12.6 3.2v2.4h-2.4",
   ],
+  stop: [
+    "M4.5 4.5l7 7",
+    "M11.5 4.5l-7 7",
+  ],
   shield: ["M8 2.2L13 4.2v3.7c0 3.1-2.1 5.1-5 6.1-2.9-1-5-3-5-6.1V4.2L8 2.2z"],
   pin: [
     "M5.5 2.5h5",
@@ -55,9 +59,26 @@ const ICON_PATHS = Object.freeze({
     "M5.5 5.5h7v7h-7z",
     "M3.5 10.5v-7h7",
   ],
+  bookmark: [
+    "M8 2.4l1.75 3.55 3.92.57-2.84 2.76.67 3.9L8 11.34 4.5 13.18l.67-3.9L2.33 6.52l3.92-.57L8 2.4z",
+  ],
+  reader: [
+    "M3.2 4.2h9.6",
+    "M3.2 7.2h9.6",
+    "M3.2 10.2h6.8",
+    "M3.2 13h5.2",
+  ],
+  extensions: [
+    "M6.5 2.8a1.5 1.5 0 0 1 3 0v.9h2.2a1 1 0 0 1 1 1v2.2h.9a1.5 1.5 0 0 1 0 3h-.9v2.2a1 1 0 0 1-1 1H9.5v-.9a1.5 1.5 0 0 0-3 0v.9H4.3a1 1 0 0 1-1-1V9.9h.9a1.5 1.5 0 0 0 0-3h-.9V4.7a1 1 0 0 1 1-1h2.2v-.9z",
+  ],
   lock: [
     "M4.5 7.5h7v5.5h-7z",
     "M5.8 7.5V5.6a2.2 2.2 0 1 1 4.4 0v1.9",
+  ],
+  warning: [
+    "M8 2.5L13.8 12.8H2.2L8 2.5z",
+    "M8 6.4v3.2",
+    "M8 11.2h.01",
   ],
   search: [
     "M7 11.2a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4z",
@@ -93,6 +114,7 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
   ChromeUtils.defineESModuleGetters(lazy, {
     openFloatingUrlBar: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     toggleSidebarPin: `${MODULE_BASE}BreezeLayout.sys.mjs`,
+    toggleReaderMode: `${MODULE_BASE}BreezeLayout.sys.mjs`,
     getShieldStatusForUrl: `${MODULE_BASE}BreezeShield.sys.mjs`,
     toggleSiteCard: `${MODULE_BASE}BreezeSiteCard.sys.mjs`,
     showToast: `${MODULE_BASE}BreezeToast.sys.mjs`,
@@ -169,8 +191,10 @@ export function formatSidebarUrlLabel(rawSpec, title = "") {
   if (PLACEHOLDER_SPECS.has(lowerBase)) {
     return {
       label: PLACEHOLDER_LABEL,
+      pathHint: "",
       isPlaceholder: true,
       isSecure: false,
+      isInsecure: false,
       host: "",
       fullUrl: "",
     };
@@ -179,8 +203,10 @@ export function formatSidebarUrlLabel(rawSpec, title = "") {
   if (SETTINGS_SPECS.has(lowerBase)) {
     return {
       label: "Breeze Settings",
+      pathHint: "",
       isPlaceholder: false,
       isSecure: true,
+      isInsecure: false,
       host: "about:breeze",
       fullUrl: spec,
     };
@@ -189,8 +215,10 @@ export function formatSidebarUrlLabel(rawSpec, title = "") {
   if (WELCOME_SPECS.has(lowerBase)) {
     return {
       label: "Welcome to Breeze",
+      pathHint: "",
       isPlaceholder: false,
       isSecure: true,
+      isInsecure: false,
       host: "about:breeze-welcome",
       fullUrl: spec,
     };
@@ -202,8 +230,10 @@ export function formatSidebarUrlLabel(rawSpec, title = "") {
   } catch {
     return {
       label: trimmedTitle || spec,
+      pathHint: "",
       isPlaceholder: false,
       isSecure: false,
+      isInsecure: false,
       host: "",
       fullUrl: spec,
     };
@@ -215,11 +245,18 @@ export function formatSidebarUrlLabel(rawSpec, title = "") {
       hostname.startsWith("www.") && hostname.split(".").length > 2
         ? hostname.slice(4)
         : hostname;
+    const hostWithPort = parsed.port ? `${bareHost}:${parsed.port}` : bareHost;
+    const rawPath = parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "";
+    const pathHint = rawPath.length > 28 ? `${rawPath.slice(0, 27)}…` : rawPath;
+    const isLocalHost =
+      hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
     return {
-      label: bareHost || parsed.host,
+      label: hostWithPort || parsed.host,
+      pathHint,
       isPlaceholder: false,
       isSecure: parsed.protocol === "https:",
-      host: bareHost,
+      isInsecure: parsed.protocol === "http:" && !isLocalHost,
+      host: hostWithPort || bareHost,
       fullUrl: parsed.href,
     };
   }
@@ -232,8 +269,10 @@ export function formatSidebarUrlLabel(rawSpec, title = "") {
     const scheme = parsed.protocol.replace(/:$/, "");
     return {
       label: trimmedTitle || spec,
+      pathHint: "",
       isPlaceholder: false,
       isSecure: false,
+      isInsecure: false,
       host: parsed.hostname || scheme,
       fullUrl: spec,
     };
@@ -241,8 +280,10 @@ export function formatSidebarUrlLabel(rawSpec, title = "") {
 
   return {
     label: trimmedTitle || parsed.protocol || spec,
+    pathHint: "",
     isPlaceholder: false,
     isSecure: false,
+    isInsecure: false,
     host: parsed.hostname || "",
     fullUrl: parsed.href,
   };
@@ -278,6 +319,127 @@ function isWindowPrivateSafe(win) {
   }
 }
 
+function syncPinnedExtensionsStrip(win) {
+  const doc = win?.document;
+  const strip = doc?.getElementById?.("breeze-sb-ext-strip");
+  if (!strip) return;
+
+  const navTarget = doc.getElementById?.("nav-bar-customization-target");
+  const extNodes =
+    typeof navTarget?.querySelectorAll === "function"
+      ? Array.from(navTarget.querySelectorAll(".webextension-browser-action"))
+      : [];
+
+  if (extNodes.length === 0) {
+    replaceChildrenSafe(strip);
+    strip.setAttribute("data-empty", "true");
+    return;
+  }
+
+  strip.setAttribute("data-empty", "false");
+  const fragNodes = [];
+  for (const origBtn of extNodes) {
+    if (origBtn.hidden || origBtn.getAttribute?.("hidden") === "true") continue;
+    const extId = origBtn.getAttribute?.("data-extensionid") || origBtn.id || "";
+    const label = origBtn.getAttribute?.("label") || origBtn.getAttribute?.("tooltiptext") || "Extension";
+    const badge = origBtn.getAttribute?.("badge") || "";
+
+    const mirror = createHtmlEl(doc, "button");
+    mirror.type = "button";
+    mirror.className = "breeze-sb-ext-item";
+    mirror.setAttribute("data-extension-id", extId);
+    mirror.setAttribute("title", label);
+    mirror.setAttribute("aria-label", label);
+
+    const iconUrl =
+      origBtn.style?.getPropertyValue?.("--webextension-menupanel-image") ||
+      origBtn.style?.getPropertyValue?.("--webextension-toolbar-image") ||
+      origBtn.getAttribute?.("image") ||
+      "";
+    const iconBox = createHtmlEl(doc, "span");
+    iconBox.className = "breeze-sb-ext-icon";
+    if (iconUrl) {
+      iconBox.style.backgroundImage = iconUrl.startsWith("url(") ? iconUrl : `url("${iconUrl}")`;
+    } else {
+      iconBox.appendChild(buildSvgIcon(doc, "extensions", "breeze-sb-icon-svg", 13));
+    }
+    mirror.appendChild(iconBox);
+
+    if (badge) {
+      const badgeEl = createHtmlEl(doc, "span");
+      badgeEl.className = "breeze-sb-ext-badge";
+      badgeEl.textContent = badge.slice(0, 4);
+      mirror.appendChild(badgeEl);
+    }
+
+    const ctrlSignal = sidebarUrlBarControllers.get(win)?.ac?.signal;
+    mirror.addEventListener(
+      "click",
+      (ev) => {
+        ev.preventDefault?.();
+        ev.stopPropagation?.();
+        try {
+          if (typeof origBtn.click === "function") {
+            origBtn.click();
+          } else {
+            origBtn.dispatchEvent?.(new win.Event("command", { bubbles: true }));
+          }
+        } catch {
+          // Fallback to unified extensions panel
+          openUnifiedExtensionsAnchored(win, mirror, ev);
+        }
+      },
+      ctrlSignal ? { signal: ctrlSignal } : { once: false }
+    );
+
+    fragNodes.push(mirror);
+  }
+
+  if (fragNodes.length === 0) {
+    replaceChildrenSafe(strip);
+    strip.setAttribute("data-empty", "true");
+    return;
+  }
+  replaceChildrenSafe(strip, ...fragNodes);
+}
+
+function openUnifiedExtensionsAnchored(win, anchorBtn, ev) {
+  const doc = win?.document;
+  const ue = win?.gUnifiedExtensions;
+  if (ue && typeof ue.togglePanel === "function") {
+    try {
+      const panel = ue.panel;
+      const pmv = pbuLazy.PanelMultiView || win.PanelMultiView;
+      if (panel && pmv && typeof pmv.openPopup === "function" && anchorBtn) {
+        if (panel.state === "open") {
+          pmv.hidePopup?.(panel);
+          return;
+        }
+        if (!ue._listView && typeof pmv.getViewNode === "function") {
+          ue._listView = pmv.getViewNode(doc, "unified-extensions-view");
+          ue._listView?.addEventListener?.("ViewShowing", ue);
+          ue._listView?.addEventListener?.("ViewHiding", ue);
+        }
+        panel.hidden = false;
+        pmv.openPopup(panel, anchorBtn, {
+          position: "bottomleft topleft",
+          triggerEvent: ev,
+        });
+        return;
+      }
+      ue.togglePanel(ev);
+      return;
+    } catch {
+      // fall through to about:addons
+    }
+  }
+  if (typeof win?.BrowserAddonUI?.openAddonsMgr === "function") {
+    win.BrowserAddonUI.openAddonsMgr("addons://list/extension");
+  } else if (typeof win?.openTrustedLinkIn === "function") {
+    win.openTrustedLinkIn("about:addons", "tab");
+  }
+}
+
 /**
  * Synchronizes `#breeze-sidebar-urlbar` UI elements with the active tab and prefs.
  */
@@ -295,16 +457,30 @@ export function updateSidebarUrlBar(win) {
     labelEl.textContent = info.label;
   }
 
+  const pathEl = doc.getElementById("breeze-sidebar-url-path");
+  if (pathEl) {
+    pathEl.textContent = info.pathHint || "";
+    pathEl.setAttribute("data-empty", info.pathHint ? "false" : "true");
+  }
+
   const triggerBtn = doc.getElementById("breeze-sidebar-url-trigger");
   if (triggerBtn) {
     triggerBtn.setAttribute("data-placeholder", info.isPlaceholder ? "true" : "false");
     triggerBtn.setAttribute("data-secure", info.isSecure ? "true" : "false");
-    triggerBtn.setAttribute("title", info.fullUrl || info.label);
+    triggerBtn.setAttribute("data-insecure", info.isInsecure ? "true" : "false");
+    const tooltipPrefix = info.isInsecure ? "Not secure — " : "";
+    triggerBtn.setAttribute("title", `${tooltipPrefix}${info.fullUrl || info.label}`);
   }
 
   const iconSlot = doc.getElementById("breeze-sb-url-icon");
   if (iconSlot) {
-    const nextIcon = info.isPlaceholder ? "search" : info.isSecure ? "lock" : "globe";
+    const nextIcon = info.isPlaceholder
+      ? "search"
+      : info.isSecure
+        ? "lock"
+        : info.isInsecure
+          ? "warning"
+          : "globe";
     if (iconSlot.getAttribute("data-icon") !== nextIcon) {
       iconSlot.setAttribute("data-icon", nextIcon);
       replaceChildrenSafe(iconSlot, buildSvgIcon(doc, nextIcon, "breeze-sb-url-svg", 12));
@@ -320,6 +496,77 @@ export function updateSidebarUrlBar(win) {
   if (forwardBtn) {
     forwardBtn.disabled = !win.gBrowser?.canGoForward;
   }
+
+  const reloadBtn = doc.getElementById("breeze-sb-reload");
+  if (reloadBtn) {
+    const isLoading = Boolean(
+      browser?.webProgress?.isLoadingDocument ||
+        win.gBrowser?.selectedTab?.hasAttribute?.("busy")
+    );
+    const nextState = isLoading ? "stop" : "reload";
+    if (reloadBtn.getAttribute("data-reload-state") !== nextState) {
+      reloadBtn.setAttribute("data-reload-state", nextState);
+      reloadBtn.setAttribute("aria-label", isLoading ? "Stop loading" : "Reload");
+      reloadBtn.setAttribute(
+        "title",
+        isLoading ? "Stop loading (Esc)" : "Reload (Shift+Click to bypass cache)"
+      );
+      replaceChildrenSafe(reloadBtn, buildSvgIcon(doc, nextState, "breeze-sb-icon-svg", 13));
+    }
+  }
+
+  // Sync Bookmark star state
+  const bookmarkBtn = doc.getElementById("breeze-sb-bookmark");
+  if (bookmarkBtn) {
+    const nativeStar = win.BookmarkingUI?.star || doc.getElementById?.("star-button");
+    const isStarred = Boolean(nativeStar?.hasAttribute?.("starred"));
+    const isBookmarkable = !info.isPlaceholder && Boolean(info.fullUrl);
+    bookmarkBtn.hidden = !isBookmarkable;
+    bookmarkBtn.setAttribute("data-starred", isStarred ? "true" : "false");
+    bookmarkBtn.setAttribute("aria-pressed", isStarred ? "true" : "false");
+    bookmarkBtn.setAttribute(
+      "title",
+      isStarred ? "Edit bookmark (Ctrl+D)" : "Bookmark this page (Ctrl+D)"
+    );
+  }
+
+  // Sync Reader Mode indicator
+  const readerBtn = doc.getElementById("breeze-sb-reader");
+  if (readerBtn) {
+    const inReader = rawSpec.startsWith("about:reader");
+    const canRead = Boolean(browser?.isArticle || inReader);
+    readerBtn.hidden = !canRead;
+    readerBtn.setAttribute("aria-pressed", inReader ? "true" : "false");
+    readerBtn.setAttribute(
+      "title",
+      inReader ? "Exit Reader View (F9)" : "Toggle Reader View (F9)"
+    );
+  }
+
+  // Sync Zoom indicator pill (only shown when zoom != 100%)
+  const zoomBtn = doc.getElementById("breeze-sb-zoom");
+  if (zoomBtn) {
+    const rawZoom = typeof win.ZoomManager?.zoom === "number" ? win.ZoomManager.zoom : 1;
+    const pct = Math.round(rawZoom * 100);
+    if (Number.isFinite(pct) && pct !== 100) {
+      zoomBtn.hidden = false;
+      zoomBtn.textContent = `${pct}%`;
+      zoomBtn.setAttribute("title", `Zoom ${pct}% — click to reset`);
+    } else {
+      zoomBtn.hidden = true;
+    }
+  }
+
+  // Sync Downloads active/attention badge
+  const downloadsBtn = doc.getElementById("breeze-sb-downloads");
+  if (downloadsBtn) {
+    const nativeDl = doc.getElementById?.("downloads-button");
+    const attention = nativeDl?.getAttribute?.("attention") || "";
+    const progress = nativeDl?.hasAttribute?.("progress") || false;
+    downloadsBtn.setAttribute("data-dl-attention", attention || (progress ? "progress" : ""));
+  }
+
+  syncPinnedExtensionsStrip(win);
 
   const shieldBtn = doc.getElementById("breeze-sb-shield");
   if (shieldBtn) {
@@ -504,6 +751,18 @@ export function attachSidebarUrlBarController(win) {
     { signal: ac.signal }
   );
 
+  backBtn.addEventListener(
+    "contextmenu",
+    (ev) => {
+      const bfMenu = doc.getElementById?.("backForwardMenu");
+      if (bfMenu && typeof bfMenu.openPopup === "function") {
+        ev.preventDefault?.();
+        bfMenu.openPopup(backBtn, "after_start", 0, 0, true, false, ev);
+      }
+    },
+    { signal: ac.signal }
+  );
+
   const forwardBtn = makeNavButton(doc, {
     id: "breeze-sb-forward",
     className: "breeze-sb-nav-btn",
@@ -524,20 +783,42 @@ export function attachSidebarUrlBarController(win) {
     },
     { signal: ac.signal }
   );
+  forwardBtn.addEventListener(
+    "contextmenu",
+    (ev) => {
+      const bfMenu = doc.getElementById?.("backForwardMenu");
+      if (bfMenu && typeof bfMenu.openPopup === "function") {
+        ev.preventDefault?.();
+        bfMenu.openPopup(forwardBtn, "after_start", 0, 0, true, false, ev);
+      }
+    },
+    { signal: ac.signal }
+  );
 
   const reloadBtn = makeNavButton(doc, {
     id: "breeze-sb-reload",
     className: "breeze-sb-nav-btn",
     ariaLabel: "Reload",
-    title: "Reload",
+    title: "Reload (Shift+Click to bypass cache)",
     iconName: "reload",
   });
+  reloadBtn.setAttribute("data-reload-state", "reload");
   reloadBtn.addEventListener(
     "click",
     (ev) => {
       ev.preventDefault?.();
       ev.stopPropagation?.();
-      if (typeof win.BrowserCommands?.reload === "function") {
+      if (reloadBtn.getAttribute("data-reload-state") === "stop") {
+        if (typeof win.BrowserCommands?.stop === "function") {
+          win.BrowserCommands.stop();
+        } else {
+          win.gBrowser?.stop?.();
+        }
+        return;
+      }
+      if ((ev.shiftKey || ev.ctrlKey || ev.metaKey) && typeof win.BrowserCommands?.reloadSkipCache === "function") {
+        win.BrowserCommands.reloadSkipCache();
+      } else if (typeof win.BrowserCommands?.reload === "function") {
         win.BrowserCommands.reload();
       } else {
         win.gBrowser?.reload?.();
@@ -666,16 +947,34 @@ export function attachSidebarUrlBarController(win) {
     { signal: ac.signal }
   );
 
+  const extensionsBtn = makeNavButton(doc, {
+    id: "breeze-sb-extensions",
+    className: "breeze-sb-nav-btn breeze-sb-extensions-btn",
+    ariaLabel: "Extensions",
+    title: "Extensions",
+    iconName: "extensions",
+  });
+  extensionsBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      openUnifiedExtensionsAnchored(win, extensionsBtn, ev);
+    },
+    { signal: ac.signal }
+  );
+
   navRow.appendChild(backBtn);
   navRow.appendChild(forwardBtn);
   navRow.appendChild(reloadBtn);
   navRow.appendChild(spacer);
   navRow.appendChild(shieldBtn);
+  navRow.appendChild(extensionsBtn);
   navRow.appendChild(downloadsBtn);
   navRow.appendChild(pinBtn);
   navRow.appendChild(menuBtn);
 
-  // Row 2: URL pill trigger & copy URL button
+  // Row 2: URL pill trigger (with inline path hint, zoom/reader/bookmark actions) & copy URL button
   const urlRow = createHtmlEl(doc, "div");
   urlRow.className = "breeze-sb-url-row";
 
@@ -683,6 +982,7 @@ export function attachSidebarUrlBarController(win) {
   triggerBtn.id = "breeze-sidebar-url-trigger";
   triggerBtn.className = "breeze-sb-url-pill";
   triggerBtn.type = "button";
+  triggerBtn.setAttribute("draggable", "true");
   triggerBtn.setAttribute("aria-label", "Edit address or search");
 
   const urlIcon = createHtmlEl(doc, "span");
@@ -692,12 +992,23 @@ export function attachSidebarUrlBarController(win) {
   urlIcon.setAttribute("data-icon", "search");
   urlIcon.appendChild(buildSvgIcon(doc, "search", "breeze-sb-url-svg", 12));
 
+  const urlTextWrap = createHtmlEl(doc, "span");
+  urlTextWrap.className = "breeze-sb-url-text";
+
   const urlLabel = createHtmlEl(doc, "span");
   urlLabel.id = "breeze-sidebar-url-label";
   urlLabel.className = "breeze-sb-url-label";
 
+  const urlPath = createHtmlEl(doc, "span");
+  urlPath.id = "breeze-sidebar-url-path";
+  urlPath.className = "breeze-sb-url-path";
+  urlPath.setAttribute("data-empty", "true");
+
+  urlTextWrap.appendChild(urlLabel);
+  urlTextWrap.appendChild(urlPath);
+
   triggerBtn.appendChild(urlIcon);
-  triggerBtn.appendChild(urlLabel);
+  triggerBtn.appendChild(urlTextWrap);
   triggerBtn.addEventListener(
     "click",
     (ev) => {
@@ -707,6 +1018,92 @@ export function attachSidebarUrlBarController(win) {
         lazy.openFloatingUrlBar?.(win);
       } catch {
         // ignore if Layout module is unavailable
+      }
+    },
+    { signal: ac.signal }
+  );
+  triggerBtn.addEventListener(
+    "dragstart",
+    (ev) => {
+      const spec =
+        win.gBrowser?.currentURI?.spec ||
+        win.gBrowser?.selectedBrowser?.currentURI?.spec ||
+        "";
+      const title =
+        win.gBrowser?.selectedBrowser?.contentTitle ||
+        win.gBrowser?.selectedTab?.label ||
+        spec;
+      if (!spec || !ev.dataTransfer) {
+        ev.preventDefault?.();
+        return;
+      }
+      try {
+        ev.dataTransfer.setData("text/uri-list", spec);
+        ev.dataTransfer.setData("text/plain", spec);
+        ev.dataTransfer.setData("text/x-moz-url", `${spec}\n${title}`);
+      } catch {
+        // ignore
+      }
+    },
+    { signal: ac.signal }
+  );
+
+  const zoomBtn = createHtmlEl(doc, "button");
+  zoomBtn.id = "breeze-sb-zoom";
+  zoomBtn.type = "button";
+  zoomBtn.className = "breeze-sb-zoom-pill";
+  zoomBtn.hidden = true;
+  zoomBtn.setAttribute("aria-label", "Reset page zoom");
+  zoomBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      win.FullZoom?.reset?.();
+      updateSidebarUrlBar(win);
+    },
+    { signal: ac.signal }
+  );
+
+  const readerBtn = makeNavButton(doc, {
+    id: "breeze-sb-reader",
+    className: "breeze-sb-page-btn breeze-sb-reader-btn",
+    ariaLabel: "Toggle Reader View",
+    title: "Toggle Reader View (F9)",
+    iconName: "reader",
+  });
+  readerBtn.hidden = true;
+  readerBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      try {
+        lazy.toggleReaderMode?.(win);
+      } catch {
+        // ignore
+      }
+    },
+    { signal: ac.signal }
+  );
+
+  const bookmarkBtn = makeNavButton(doc, {
+    id: "breeze-sb-bookmark",
+    className: "breeze-sb-page-btn breeze-sb-bookmark-btn",
+    ariaLabel: "Bookmark this page",
+    title: "Bookmark this page (Ctrl+D)",
+    iconName: "bookmark",
+  });
+  bookmarkBtn.hidden = true;
+  bookmarkBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      if (typeof win.BookmarkingUI?.onStarCommand === "function") {
+        win.BookmarkingUI.onStarCommand(ev);
+      } else if (typeof win.PlacesCommandHook?.bookmarkPage === "function") {
+        win.PlacesCommandHook.bookmarkPage();
       }
     },
     { signal: ac.signal }
@@ -748,10 +1145,22 @@ export function attachSidebarUrlBarController(win) {
   );
 
   urlRow.appendChild(triggerBtn);
+  urlRow.appendChild(zoomBtn);
+  urlRow.appendChild(readerBtn);
+  urlRow.appendChild(bookmarkBtn);
   urlRow.appendChild(copyBtn);
+
+  // Row 3 (auto-hidden when empty): Zen pinned WebExtensions strip
+  const extStrip = createHtmlEl(doc, "div");
+  extStrip.id = "breeze-sb-ext-strip";
+  extStrip.className = "breeze-sb-ext-strip";
+  extStrip.setAttribute("data-empty", "true");
+  extStrip.setAttribute("role", "toolbar");
+  extStrip.setAttribute("aria-label", "Pinned extensions");
 
   wrap.appendChild(navRow);
   wrap.appendChild(urlRow);
+  wrap.appendChild(extStrip);
 
   if (typeof sidebarContainer.prepend === "function") {
     sidebarContainer.prepend(wrap);
@@ -766,6 +1175,50 @@ export function attachSidebarUrlBarController(win) {
     tabContainer.addEventListener("TabSelect", () => updateSidebarUrlBar(win), {
       signal: ac.signal,
     });
+    tabContainer.addEventListener("TabAttrModified", (ev) => {
+      if (ev?.target === win.gBrowser?.selectedTab) {
+        updateSidebarUrlBar(win);
+      }
+    }, { signal: ac.signal });
+  }
+
+  win.addEventListener?.("FullZoomChange", () => updateSidebarUrlBar(win), {
+    signal: ac.signal,
+  });
+  win.addEventListener?.("TextZoomChange", () => updateSidebarUrlBar(win), {
+    signal: ac.signal,
+  });
+
+  // Observe native #nav-bar-customization-target, #star-button, #downloads-button for live sync
+  let domObserver = null;
+  if (typeof win.MutationObserver === "function") {
+    try {
+      domObserver = new win.MutationObserver(() => {
+        updateSidebarUrlBar(win);
+      });
+      const navTarget = doc.getElementById?.("nav-bar-customization-target");
+      if (navTarget) {
+        domObserver.observe(navTarget, {
+          childList: true,
+          subtree: false,
+          attributes: true,
+          attributeFilter: ["hidden", "badge", "label"],
+        });
+      }
+      const starBtn = doc.getElementById?.("star-button");
+      if (starBtn) {
+        domObserver.observe(starBtn, { attributes: true, attributeFilter: ["starred"] });
+      }
+      const dlBtn = doc.getElementById?.("downloads-button");
+      if (dlBtn) {
+        domObserver.observe(dlBtn, {
+          attributes: true,
+          attributeFilter: ["attention", "progress"],
+        });
+      }
+    } catch {
+      domObserver = null;
+    }
   }
 
   const stateMask =
@@ -809,6 +1262,13 @@ export function attachSidebarUrlBarController(win) {
     if (!state) return;
     sidebarUrlBarControllers.delete(win);
     state.ac.abort();
+    if (state.domObserver) {
+      try {
+        state.domObserver.disconnect();
+      } catch {
+        // ignore
+      }
+    }
     if (win.gBrowser && typeof win.gBrowser.removeProgressListener === "function") {
       try {
         win.gBrowser.removeProgressListener(state.progressListener);
@@ -836,7 +1296,7 @@ export function attachSidebarUrlBarController(win) {
     doc.getElementById?.("breeze-sidebar-urlbar")?.remove?.();
   };
 
-  sidebarUrlBarControllers.set(win, { ac, progressListener, prefObserver, cleanup });
+  sidebarUrlBarControllers.set(win, { ac, progressListener, prefObserver, domObserver, cleanup });
   win.addEventListener("unload", cleanup, { once: true, signal: ac.signal });
 
   updateSidebarUrlBar(win);
