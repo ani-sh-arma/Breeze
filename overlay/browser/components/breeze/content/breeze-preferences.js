@@ -725,15 +725,37 @@ function buildGeneralSection() {
     "submit",
     (ev) => {
       ev.preventDefault();
-      const val = homeInput.value.trim();
-      if (!val) {
+      const raw = homeInput.value.trim();
+      if (!raw) {
         homeErr.textContent = "Homepage cannot be empty.";
         homeErr.hidden = false;
         return;
       }
+      const allowedAbout = new Set(["about:home", "about:newtab", "about:blank", "about:breeze"]);
+      let validated = "";
+      if (allowedAbout.has(raw.toLowerCase())) {
+        validated = raw.toLowerCase();
+      } else {
+        const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw) ? raw : `https://${raw}`;
+        try {
+          const parsed = new URL(candidate);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            throw new Error("unsupported");
+          }
+          if (!parsed.hostname || /\s/.test(raw)) {
+            throw new Error("invalid host");
+          }
+          validated = parsed.href;
+        } catch {
+          homeErr.textContent = "Enter a valid http(s) URL or about:home / about:newtab / about:blank.";
+          homeErr.hidden = false;
+          return;
+        }
+      }
       homeErr.hidden = true;
       homeErr.textContent = "";
-      Services.prefs.setStringPref("browser.startup.homepage", val);
+      homeInput.value = validated;
+      Services.prefs.setStringPref("browser.startup.homepage", validated);
       flashSaved("Homepage saved");
     },
     { signal: renderSignal }
@@ -761,7 +783,7 @@ function buildGeneralSection() {
     buildToggleRow(
       "Confirm before closing multiple tabs",
       "Warn before closing a window with more than one open tab.",
-      getSafeBoolPref("browser.tabs.warnOnClose", true),
+      getSafeBoolPref("browser.tabs.warnOnClose", false),
       (checked) => Services.prefs.setBoolPref("browser.tabs.warnOnClose", checked),
       "pref-warn-on-close"
     )
@@ -771,8 +793,7 @@ function buildGeneralSection() {
     buildToggleRow(
       "Confirm before quitting",
       "Warn when exiting Breeze with Ctrl+Q or the Quit menu.",
-      getSafeBoolPref("browser.sessionstore.warnOnQuit", false) ||
-        getSafeBoolPref("browser.warnOnQuitShortcut", true),
+      getSafeBoolPref("browser.sessionstore.warnOnQuit", false),
       (checked) => {
         try {
           Services.prefs.setBoolPref("browser.sessionstore.warnOnQuit", checked);
@@ -1258,14 +1279,23 @@ function buildGeneralSection() {
   updatesCard.appendChild(reopenWelcomeRow);
   wrap.appendChild(updatesCard);
 
-  // Subtle power-user link
+  // Power-user & full native Firefox Settings links
   const advancedRow = el("div", { class: "advanced-link-row" });
+  const fxPrefsBtn = el(
+    "button",
+    { type: "button", class: "btn-link-subtle", id: "open-about-preferences-btn" },
+    "All Browser Settings (about:preferences)"
+  );
+  fxPrefsBtn.addEventListener("click", () => openInternalPage("about:preferences"), {
+    signal: renderSignal,
+  });
   const configBtn = el(
     "button",
     { type: "button", class: "btn-link-subtle", id: "open-about-config-btn" },
     "Advanced Configuration (about:config)"
   );
   configBtn.addEventListener("click", () => openInternalPage("about:config"), { signal: renderSignal });
+  advancedRow.appendChild(fxPrefsBtn);
   advancedRow.appendChild(configBtn);
   wrap.appendChild(advancedRow);
 
@@ -1643,7 +1673,12 @@ function buildSleepSection() {
       restoreBtn.addEventListener(
         "click",
         () => {
-          const res = ArchiveMod.restoreArchivedTab(getTopChromeWin(), idx);
+          const liveIdx = ArchiveMod.loadArchivedTabs().findIndex((x) => x.url === entry.url);
+          if (liveIdx < 0) {
+            renderActiveSection();
+            return;
+          }
+          const res = ArchiveMod.restoreArchivedTab(getTopChromeWin(), liveIdx);
           if (res.restored) {
             flashSaved("Tab restored");
             renderActiveSection();
@@ -1659,8 +1694,11 @@ function buildSleepSection() {
       rmBtn.addEventListener(
         "click",
         () => {
-          ArchiveMod.removeArchivedTab(idx);
-          flashSaved("Removed from archive");
+          const liveIdx = ArchiveMod.loadArchivedTabs().findIndex((x) => x.url === entry.url);
+          if (liveIdx >= 0) {
+            ArchiveMod.removeArchivedTab(liveIdx);
+            flashSaved("Removed from archive");
+          }
           renderActiveSection();
         },
         { signal: sectionAc.signal }
@@ -2417,6 +2455,13 @@ function initSettingsPage() {
   renderNav();
   renderActiveSection();
 
+  const railFxPrefsBtn = document.getElementById("open-firefox-prefs-rail-btn");
+  if (railFxPrefsBtn) {
+    railFxPrefsBtn.addEventListener("click", () => openInternalPage("about:preferences"), {
+      signal: pageAc.signal,
+    });
+  }
+
   window.addEventListener(
     "hashchange",
     () => {
@@ -2431,18 +2476,32 @@ function initSettingsPage() {
     { signal: pageAc.signal }
   );
 
+  // Only re-render structural list sections on external pref updates — never destroy
+  // DOM/focus/scroll while the user is actively interacting with inputs or toggles.
+  const STRUCTURAL_PREFS = new Set([
+    "breeze.spaces.list",
+    "breeze.sleep.keepAwakeHosts",
+    "breeze.sleep.archivedTabs",
+    "breeze.curtain.rules",
+    "breeze.dusk.overrides",
+    "breeze.shortcuts.overrides",
+  ]);
   let rendering = false;
   const prefObserver = {
     observe(_s, _t, data) {
       syncSettingsTheme();
       if (rendering || capturingCommandId) return;
-      if (data && data.startsWith("breeze.")) {
-        rendering = true;
-        try {
-          renderActiveSection();
-        } finally {
-          rendering = false;
-        }
+      if (!data || !STRUCTURAL_PREFS.has(data)) return;
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName?.toLowerCase?.() || "";
+      if (tag === "input" || tag === "textarea" || tag === "select") {
+        return;
+      }
+      rendering = true;
+      try {
+        renderActiveSection();
+      } finally {
+        rendering = false;
       }
     },
   };

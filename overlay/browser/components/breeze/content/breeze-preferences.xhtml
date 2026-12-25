@@ -18,13 +18,24 @@
     <div id="breeze-settings-shell" class="settings-shell">
       <aside class="settings-rail" aria-label="Settings Categories">
         <div class="rail-brand">
-          <div class="rail-brand-mark" aria-hidden="true">B</div>
+          <img
+            class="rail-brand-logo"
+            src="chrome://branding/content/about-logo.svg"
+            width="28"
+            height="28"
+            alt=""
+          />
           <div class="rail-brand-copy">
             <h1 class="rail-brand-title">Breeze</h1>
-            <span class="rail-brand-sub">Native Gecko Settings</span>
+            <span class="rail-brand-sub">Browser Settings</span>
           </div>
         </div>
         <nav id="settings-nav" class="rail-nav"></nav>
+        <div class="rail-footer">
+          <button type="button" id="open-firefox-prefs-rail-btn" class="rail-footer-btn">
+            All Browser Settings
+          </button>
+        </div>
       </aside>
 
       <main id="settings-main" class="settings-main" tabindex="-1">
