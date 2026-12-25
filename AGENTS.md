@@ -3,6 +3,8 @@
 This file defines non-negotiable engineering rules, architecture boundaries, build constraints, and verification workflows for all AI agents working on **Breeze**.
 
 > **Full Roadmap & Testing Blueprint:** See [`docs/GECKO_MIGRATION_PLAN.md`](./docs/GECKO_MIGRATION_PLAN.md).
+> **Session Handoff:** See [`docs/handoff.md`](./docs/handoff.md) (update at every phase boundary so new threads start clean).
+> **Automated Guards:** Workspace hooks in [`.agents/hooks.json`](./.agents/hooks.json) enforce Section 2 & Section 4 guardrails on `run_command`, `write_file`, and `edit_file` and run `npm run audit:static` automatically after edits.
 
 ---
 
@@ -75,25 +77,21 @@ During migration, the repository contains both the **legacy Electron reference i
 
 ---
 
-## 4. Local Build & Hardware Constraints (Critical!)
-
-This development host is **Ubuntu 26.04 LTS, x86_64, 8 CPU cores, 14 GiB usable RAM (+ 4 GiB swap), ~168 GB free NVMe**.
+## 4. Local Build, Hardware & Worktree Constraints (Critical!)
 
 1. **ALWAYS use Firefox Artifact Builds locally:**
    - `configs/mozconfig.artifact` enables `ac_add_options --enable-artifact-builds`.
    - Fetch & initial sync: `npm run gecko:fetch && npm run gecko:build` (~2–5 min).
    - Incremental JS/CSS/XHTML/test rebuilds: **`npm run gecko:build:faster` (2–10 seconds!)**.
-2. **NEVER trigger an unconfigured full C++/Rust Gecko compile locally** without explicit user approval and memory limits (`ac_add_options --disable-debug`, `mk_add_options MOZ_MAKE_FLAGS="-j4"`). Full LTO+PGO release builds belong in **GitHub Actions CI**.
-3. **Never commit `engine/` or `obj-*` build trees** into Breeze's Git repository.
+2. **NEVER trigger an unconfigured full C++/Rust Gecko compile locally** on this 14 GiB RAM host without explicit user approval and bounded concurrency (`mk_add_options MOZ_MAKE_FLAGS="-j4"`, **no local LTO/PGO** — full LTO+PGO release builds belong in **GitHub Actions CI**).
+3. **Never isolate Gecko build/test work (`Layer >= 1`) in a git worktree:** `engine/` is multi-GB and gitignored, so worktrees cannot run Gecko builds or Layer 1–5 tests. Run Layer ≥1 sequentially in the main checkout; only Layer-0 static/docs work fits in a worktree.
+4. **Never commit `engine/` or `obj-*` build trees** into Breeze's Git repository.
 
 ---
 
-## 5. Mandatory Agent Self-Verification & Incremental Commit Workflow
+## 5. Mandatory Agent Self-Verification
 
-**No task is complete until verified.** Run the fastest applicable layers on every edit, and run the full 6-layer gate before finalizing a feature or PR:
-
-### Incremental Git Commits
-- **Commit as soon as a feature or specific functionality is done being implemented and verified.** Keep commits small, focused, and atomic (one logical feature, fix, or module per commit) using clear conventional commit messages (`feat:`, `fix:`, `test:`, `ci:`, `docs:`, `chore:`). Never pile multiple phases or unrelated changes into one giant commit, and never stage generated artifacts (`build/`, `engine/`, `obj-*`).
+**No task is complete until verified.** Run the fastest applicable layers on every edit, and run the full 6-layer gate before finalizing a feature or PR (commit atomically per global `AGENTS.md` once verified):
 
 ### Inner Loop (Every Edit — 2–15 seconds)
 1. **Layer 0 — Static & Anti-Zen Audit (< 2s):** `npm run audit:static`
