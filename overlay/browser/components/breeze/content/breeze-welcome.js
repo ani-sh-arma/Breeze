@@ -263,7 +263,15 @@ function buildWelcomePage() {
   // Header
   const header = el("header", { class: "welcome-header" });
   const brand = el("div", { class: "welcome-brand" });
-  brand.appendChild(el("div", { class: "welcome-mark", "aria-hidden": "true" }, "B"));
+  brand.appendChild(
+    el("img", {
+      class: "welcome-mark",
+      src: "chrome://branding/content/about-logo.svg",
+      width: "36",
+      height: "36",
+      alt: "",
+    })
+  );
   const brandCopy = el("div");
   brandCopy.appendChild(el("h1", { class: "welcome-title" }, "Welcome to Breeze"));
   brandCopy.appendChild(

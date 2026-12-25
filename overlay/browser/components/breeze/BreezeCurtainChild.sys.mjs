@@ -14,6 +14,7 @@
  */
 
 const CURTAIN_BOX_ID = "breeze-curtain-picker-box";
+const CURTAIN_HUD_ID = "breeze-curtain-picker-hud";
 
 const ActorChildBase =
   typeof JSWindowActorChild !== "undefined" ? JSWindowActorChild : class {};
@@ -21,6 +22,7 @@ const ActorChildBase =
 export class BreezeCurtainChild extends ActorChildBase {
   #pickerAc = null;
   #pickerBox = null;
+  #pickerHud = null;
   #currentTarget = null;
   #activeSheetUri = null;
 
@@ -181,7 +183,13 @@ export class BreezeCurtainChild extends ActorChildBase {
 
     const onMove = (ev) => {
       const el = doc.elementFromPoint(ev.clientX, ev.clientY);
-      if (!el || el === box || el === doc.documentElement || el === doc.body) {
+      if (
+        !el ||
+        el === box ||
+        el === this.#pickerHud ||
+        el === doc.documentElement ||
+        el === doc.body
+      ) {
         this.#currentTarget = null;
         updateBox(null);
         return;
@@ -189,6 +197,17 @@ export class BreezeCurtainChild extends ActorChildBase {
       this.#currentTarget = el;
       updateBox(el);
     };
+
+    const hud = doc.createElement("div");
+    hud.id = CURTAIN_HUD_ID;
+    hud.textContent = "Breeze Curtain — Click an element to hide · Esc to cancel";
+    hud.style.cssText =
+      "position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483647;" +
+      "pointer-events:none;background:#161b22;color:#e6edf3;border:1px solid #30363d;" +
+      "border-radius:8px;padding:6px 14px;font:500 12px/1.4 system-ui,sans-serif;" +
+      "box-shadow:0 8px 24px rgba(0,0,0,0.45);";
+    doc.documentElement.appendChild(hud);
+    this.#pickerHud = hud;
 
     const blockPointer = (ev) => {
       ev.preventDefault();
@@ -261,6 +280,14 @@ export class BreezeCurtainChild extends ActorChildBase {
         // ignore
       }
       this.#pickerBox = null;
+    }
+    if (this.#pickerHud) {
+      try {
+        this.#pickerHud.remove();
+      } catch {
+        // ignore
+      }
+      this.#pickerHud = null;
     }
     this.#currentTarget = null;
   }

@@ -101,14 +101,16 @@ export function isDuskWantedForUrl(rawUrl, config, chromeIsDark = true) {
 export function buildDuskCss(mode = "colours") {
   if (mode === "filter") {
     return (
-      "html { filter: invert(0.92) hue-rotate(180deg) !important; background-color: #ffffff !important; }\n" +
+      "html { min-height: 100vh !important; filter: invert(0.92) hue-rotate(180deg) !important; background-color: #ffffff !important; }\n" +
+      "body { min-height: 100vh !important; }\n" +
       "html:has(:fullscreen) { filter: none !important; }\n" +
       "img, video, picture, canvas, iframe { filter: invert(1) hue-rotate(180deg) !important; }\n" +
       "picture img, picture video, :fullscreen { filter: none !important; }"
     );
   }
   return (
-    "html { filter: invert(0.88) hue-rotate(180deg) contrast(0.92) brightness(0.96) !important; background-color: #fafafa !important; }\n" +
+    "html { min-height: 100vh !important; filter: invert(0.88) hue-rotate(180deg) contrast(0.92) brightness(0.96) !important; background-color: #fafafa !important; }\n" +
+    "body { min-height: 100vh !important; }\n" +
     "html:has(:fullscreen) { filter: none !important; }\n" +
     "img, video, picture, canvas, iframe { filter: invert(1) hue-rotate(180deg) !important; }\n" +
     "picture img, picture video, :fullscreen { filter: none !important; }"

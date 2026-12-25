@@ -36,7 +36,6 @@ pref("browser.tabs.fadeOutExplicitlyUnloadedTabs", true);
 // ============================================================================
 
 // Keep native Linux hardware video decode (VA-API + DMA-BUF + Vulkan Video) and Linux EME/Widevine DRM.
-pref("media.ffmpeg.vaapi.enabled", true);
 pref("media.hardware-video-decoding.enabled", true);
 pref("media.eme.enabled", true);
 pref("media.gmp-widevinecdm.enabled", true);
@@ -45,7 +44,6 @@ pref("widget.gtk.rounded-bottom-corners.enabled", false); // Avoid Linux WebRend
 
 // Fast, restrained sidebar behavior (no slow continuous animations).
 pref("sidebar.animation.enabled", false);
-pref("sidebar.animation.duration-ms", 0);
 pref("sidebar.animation.expand-on-hover.duration-ms", 80);
 // Leave ui.prefersReducedMotion unset so Gecko inherits OS GNOME/KDE reduced-motion settings unless user enables breeze.ui.reduceAnimations.
 
@@ -58,6 +56,7 @@ pref("sidebar.revamp", true);
 pref("sidebar.verticalTabs", true);
 pref("sidebar.position_start", true);
 pref("sidebar.visibility", "always-show");
+pref("sidebar.main.tools", "bookmarks,history,passwords"); // Strip AI chat & Mozilla Synced Tabs bloat
 pref("browser.tabs.splitView.enabled", true);
 pref("browser.tabs.groups.enabled", true);
 pref("browser.tabs.groups.hoverPreview.enabled", false); // Minimalist; avoids preview repaint cost
@@ -75,47 +74,79 @@ pref("browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features", false
 pref("browser.startup.homepage_override.mstone", "ignore");
 pref("browser.shell.checkDefaultBrowser", false);
 
-// Clean New Tab & URL Bar (zero sponsored tiles, zero Pocket, zero clutter)
+// Clean New Tab & URL Bar (zero sponsored tiles, zero default Mozilla shortcuts, zero Firefox Suggest clutter)
 pref("browser.toolbars.bookmarks.visibility", "never"); // Keep about:newtab clean; user can toggle via Ctrl+Shift+B
 pref("browser.newtabpage.activity-stream.feeds.topsites", false);
 pref("browser.newtabpage.activity-stream.feeds.section.topstories", false);
+pref("browser.newtabpage.activity-stream.default.sites", "");
 pref("browser.newtabpage.activity-stream.showSponsored", false);
 pref("browser.newtabpage.activity-stream.showSponsoredTopSites", false);
 pref("browser.newtabpage.activity-stream.showSponsoredCheckboxes", false);
 pref("browser.newtabpage.activity-stream.showWeather", false);
+pref("browser.newtabpage.activity-stream.discoverystream.promoCard.visible", false);
+pref("browser.newtabpage.activity-stream.sections.cards.enabled", false);
+pref("browser.newtabpage.activity-stream.sections.personalization.inferred.user.enabled", false);
+pref("browser.topsites.contile.enabled", false);
+pref("browser.topsites.useRemoteSetting", false);
+pref("browser.urlbar.suggest.topsites", false);
 pref("browser.urlbar.suggest.quicksuggest.sponsored", false);
 pref("browser.urlbar.suggest.quicksuggest.nonsponsored", false);
+pref("browser.urlbar.quicksuggest.online.enabled", false);
+pref("browser.urlbar.groupLabels.enabled", false);
 pref("browser.urlbar.suggest.trending", false);
 pref("browser.urlbar.suggest.weather", false);
+pref("browser.urlbar.suggest.recentsearches", false);
+pref("browser.urlbar.suggest.clipboard", false);
+pref("browser.urlbar.suggest.addons", false);
+pref("browser.urlbar.suggest.mdn", false);
+pref("browser.urlbar.suggest.yelp", false);
+pref("browser.urlbar.suggest.amp", false);
+pref("browser.urlbar.suggest.wikipedia", false);
+pref("browser.urlbar.suggest.sports", false);
+pref("browser.urlbar.suggest.importantDates", false);
 
 // ============================================================================
-// 4. STRIP MOZILLA AI/ML, TELEMETRY, STUDIES & BACKGROUND BLOAT
+// 4. STRIP MOZILLA AI/ML, TELEMETRY, STUDIES, FXA & BACKGROUND BLOAT
 // ============================================================================
 
-// Disable local AI/ML runtime, AI chat sidebar, and AI Smart Tab Groups
+// Disable local AI/ML runtime, AI chat sidebar/menus/shortcuts, and AI Smart Tab Groups
 pref("browser.ml.enable", false);
 pref("browser.ml.chat.enabled", false);
 pref("browser.ml.chat.sidebar", false);
+pref("browser.ml.chat.menu", false);
+pref("browser.ml.chat.page", false);
+pref("browser.ml.chat.page.footerBadge", false);
+pref("browser.ml.chat.page.menuBadge", false);
+pref("browser.ml.chat.shortcuts", false);
+pref("browser.ml.chat.shortcuts.custom", false);
 pref("browser.ml.linkPreview.enabled", false);
 pref("browser.tabs.groups.smart.enabled", false);
 pref("browser.tabs.groups.smart.userEnabled", false);
 pref("browser.tabs.groups.smart.optin", false);
 
-// Disable Telemetry, Studies/Normandy, Pocket, Shopping/Review Checker, VPN promos
+// Disable Telemetry, Studies/Normandy, Nimbus rollouts, Mozilla Accounts & native background updater
 pref("toolkit.telemetry.enabled", false);
 pref("toolkit.telemetry.unified", false);
 pref("toolkit.telemetry.archive.enabled", false);
 pref("toolkit.telemetry.server", "data:,");
+pref("toolkit.telemetry.shutdownPingSender.enabled", false);
+pref("toolkit.telemetry.firstShutdownPing.enabled", false);
+pref("toolkit.telemetry.newProfilePing.enabled", false);
+pref("toolkit.telemetry.bhrPing.enabled", false);
 pref("datareporting.healthreport.uploadEnabled", false);
 pref("datareporting.policy.dataSubmissionEnabled", false);
 pref("app.normandy.enabled", false);
 pref("app.shield.optoutstudies.enabled", false);
+pref("nimbus.rollouts.enabled", false);
+pref("nimbus.telemetry.targetingContextEnabled", false);
+pref("browser.messaging-system.askForFeedback", false);
 pref("extensions.pocket.enabled", false);
-pref("browser.shopping.experience2023.enabled", false);
 pref("browser.vpn_promo.enabled", false);
 pref("browser.discovery.enabled", false);
-pref("browser.ping-centre.telemetry", false);
 pref("browser.newtabpage.activity-stream.telemetry", false);
+pref("browser.newtabpage.activity-stream.telemetry.privatePing.enabled", false);
+pref("identity.fxaccounts.enabled", false);
+pref("app.update.auto", false);
 
 // ============================================================================
 // 5. PRIVACY & SECURITY INVARIANTS (NEVER WEAKEN GECKO SANDBOX OR FISSION)
@@ -182,6 +213,7 @@ pref("breeze.ui.linkPeek", true); // Shift+Click opens solid-surface Link Peek p
 pref("breeze.ui.altClickSplit", true); // Alt+Click opens link directly in native Split View
 pref("breeze.bangs.enabled", true); // Top 50 DuckDuckGo-style !bangs in URL bar & Command Bar
 pref("breeze.sleep.archivedTabs", "[]"); // Recoverable archive for tabLifeHours auto-closed tabs (max 50)
+pref("breeze.app.version", "0.1.0");
 pref("breeze.updates.checkEnabled", true); // Privacy-first 24h GitHub Releases check (skipped in automation/headless)
 pref("breeze.updates.lastCheckSec", 0);
 pref("breeze.updates.dismissedVersion", "");

@@ -528,8 +528,8 @@ export async function runUiUxVerification() {
       const reveal = JSON.parse(revealRaw);
       assert.ok(reveal.edgeFound, '#breeze-sidebar-hover-edge must exist');
       assert.ok(
-        reveal.edgeRect.left <= 1 && reveal.edgeRect.width >= 8,
-        `Expected #breeze-sidebar-hover-edge at left<=1 with width>=8, got ${JSON.stringify(roundRect(reveal.edgeRect))}`
+        reveal.edgeRect.left <= 1 && reveal.edgeRect.width >= 3 && reveal.edgeRect.width <= 6,
+        `Expected #breeze-sidebar-hover-edge at left<=1 with non-blocking width 3..6px, got ${JSON.stringify(roundRect(reveal.edgeRect))}`
       );
       assert.equal(
         reveal.revealedAttr,

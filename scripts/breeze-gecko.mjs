@@ -268,7 +268,7 @@ function ensureArtifactBinaryAliases(surfer) {
   ]) {
     const srcPath = path.join(binDir, srcName);
     const aliasPath = path.join(binDir, aliasName);
-    if (fs.existsSync(srcPath) && !fs.existsSync(aliasPath)) {
+    if (fs.existsSync(srcPath)) {
       fs.rmSync(aliasPath, { force: true });
       fs.symlinkSync(srcName, aliasPath);
     }
@@ -337,9 +337,28 @@ switch (cmd) {
     runMach(['package']);
     break;
   case 'run': {
+    const fresh = process.argv.includes('--fresh') || process.argv.includes('--fresh-profile');
     const devProf = path.join(ROOT, 'build', 'dev-profile');
+    if (fresh) {
+      fs.rmSync(devProf, { recursive: true, force: true });
+      console.log('[breeze-gecko] Cleared build/dev-profile for fresh run');
+    }
     fs.mkdirSync(devProf, { recursive: true });
-    runMach(['run', '--', '--no-remote', '-profile', devProf]);
+    const extraEnv = {};
+    if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY && !process.env.MOZ_ENABLE_WAYLAND) {
+      extraEnv.MOZ_ENABLE_WAYLAND = '1';
+    }
+    const binPath = path.join(ENGINE_DIR, 'obj-breeze-artifact', 'dist', 'bin', 'breeze');
+    if (fs.existsSync(binPath)) {
+      const res = spawnSync(binPath, ['--no-remote', '-profile', devProf], {
+        cwd: ROOT,
+        stdio: 'inherit',
+        env: { ...process.env, ...extraEnv },
+      });
+      process.exit(res.status ?? 0);
+    } else {
+      runMach(['run', '--', '--no-remote', '-profile', devProf], extraEnv);
+    }
     break;
   }
   default:
