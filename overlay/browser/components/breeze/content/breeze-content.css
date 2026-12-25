@@ -50,6 +50,19 @@
     display: none !important;
   }
 
+  .logo-and-wordmark-wrapper {
+    margin-bottom: 22px !important;
+  }
+
+  .logo-and-wordmark-wrapper .logo {
+    width: 56px !important;
+    height: 56px !important;
+    background-size: 56px !important;
+    border-radius: 14px !important;
+    box-shadow: none !important;
+    filter: none !important;
+  }
+
   .search-wrapper {
     display: flex !important;
     flex-direction: column !important;

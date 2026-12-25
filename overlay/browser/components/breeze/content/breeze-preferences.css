@@ -520,7 +520,7 @@ button:focus-visible,
 .btn-primary {
   background-color: var(--breeze-accent);
   border: 1px solid var(--breeze-accent);
-  color: #ffffff;
+  color: var(--breeze-accent-ink, #ffffff);
 }
 
 .btn-subtle {

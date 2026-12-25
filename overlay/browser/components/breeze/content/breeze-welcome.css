@@ -32,6 +32,20 @@
 
 :root[breeze-look="light"] {
   color-scheme: light;
+  --breeze-ground: #ffffff;
+  --breeze-frame: #f6f8fa;
+  --breeze-sidebar-bg: #f6f8fa;
+  --breeze-card-bg: #ffffff;
+  --breeze-card-border: #d0d7de;
+  --breeze-tile: #f6f8fa;
+  --breeze-ink: #1f2328;
+  --breeze-muted: #59636e;
+  --breeze-hairline: #d8dee4;
+  --breeze-hover: rgba(31, 35, 40, 0.05);
+  --breeze-accent: #0969da;
+  --breeze-accent-ink: #ffffff;
+  --breeze-accent-soft: rgba(9, 105, 218, 0.14);
+  --breeze-tab-active-bg: #ffffff;
 }
 
 * {
@@ -418,7 +432,7 @@ body {
 .btn-primary {
   background-color: var(--breeze-accent);
   border: 1px solid var(--breeze-accent);
-  color: #ffffff;
+  color: var(--breeze-accent-ink, #ffffff);
 }
 
 .btn-subtle {
