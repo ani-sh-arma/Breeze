@@ -73,6 +73,68 @@ function clearSidebarHideTimer(win) {
   }
 }
 
+function clearSidebarRevealTimer(win) {
+  const ctrl = win && layoutControllers.get(win);
+  if (ctrl?.revealTimer != null) {
+    try {
+      ctrl.cancelRevealTimer?.(ctrl.revealTimer);
+    } catch {
+      // ignore
+    }
+    ctrl.revealTimer = null;
+    ctrl.cancelRevealTimer = null;
+  }
+}
+
+function isFullscreenWindow(win) {
+  const root = win?.document?.documentElement;
+  return Boolean(
+    win?.fullScreen ||
+      root?.hasAttribute?.("inFullscreen") ||
+      root?.hasAttribute?.("inDOMFullscreen")
+  );
+}
+
+function isPopupElementOpen(el) {
+  if (!el) return false;
+  if (el.state === "open" || el.state === "showing") return true;
+  if (el.getAttribute?.("panelopen") === "true" || el.hasAttribute?.("panelopen")) {
+    return true;
+  }
+  if (el.getAttribute?.("state") === "open") return true;
+  return false;
+}
+
+function hasAnyOpenPopup(doc, selector = "menupopup, panel") {
+  if (!doc) return false;
+  if (typeof doc.querySelectorAll === "function") {
+    try {
+      for (const el of doc.querySelectorAll(selector)) {
+        if (isPopupElementOpen(el)) return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
+function setSidebarLauncherExpanded(win, expanded) {
+  const ctrl = win?.SidebarController;
+  if (!ctrl) return;
+  try {
+    if (typeof ctrl.updateUIState === "function") {
+      ctrl.updateUIState({ launcherExpanded: Boolean(expanded) });
+      return;
+    }
+    if (ctrl._state && ctrl._state.launcherExpanded !== Boolean(expanded)) {
+      ctrl._state.launcherExpanded = Boolean(expanded);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function hasBlockingFloatingOverlay(doc, state) {
   if (!doc) return false;
   if (state?.dragging) {
@@ -87,15 +149,9 @@ function hasBlockingFloatingOverlay(doc, state) {
         return true;
       }
     }
-    const sidebarBox = doc.getElementById("sidebar-box");
-    if (sidebarBox && !sidebarBox.hidden) {
-      return true;
-    }
   }
-  if (typeof doc.querySelector === "function") {
-    if (doc.querySelector("menupopup[state='open'], panel[state='open']")) {
-      return true;
-    }
+  if (hasAnyOpenPopup(doc, "menupopup, panel")) {
+    return true;
   }
   return false;
 }
@@ -131,7 +187,8 @@ function clearFloatingTimer(state, timerKey, cancelKey) {
   }
 }
 
-export const SIDEBAR_HOVER_EDGE_PX = 10;
+export const SIDEBAR_HOVER_EDGE_PX = 4;
+export const SIDEBAR_REVEAL_DELAY_MS = 85;
 export const SIDEBAR_HIDE_DELAY_MS = 180;
 
 export const SIDEBAR_WIDTH_PRESETS = Object.freeze({
@@ -200,13 +257,14 @@ export function syncLayoutAttributes(win, prefsBranch = Services.prefs) {
   root.setAttribute("breeze-floating-sidebar", floatingSidebar ? "true" : "false");
 
   if (!floatingSidebar) {
+    clearSidebarRevealTimer(win);
     clearSidebarHideTimer(win);
     root.removeAttribute("breeze-sidebar-revealed");
   } else {
     try {
       const state = win?.SidebarController?._state;
       if (state && state.launcherVisible && state.launcherExpanded === false) {
-        state.launcherExpanded = true;
+        setSidebarLauncherExpanded(win, true);
       }
     } catch {
       // ignore
@@ -234,13 +292,14 @@ export function isFloatingSidebarRevealed(win) {
 export function revealFloatingSidebar(win) {
   const doc = win?.document;
   const root = doc?.documentElement;
-  if (!win || !root) return false;
+  if (!win || !root || isFullscreenWindow(win)) return false;
+  clearSidebarRevealTimer(win);
   clearSidebarHideTimer(win);
   root.setAttribute("breeze-sidebar-revealed", "true");
   try {
     const ctrlState = win?.SidebarController?._state;
     if (ctrlState && ctrlState.launcherExpanded === false) {
-      ctrlState.launcherExpanded = true;
+      setSidebarLauncherExpanded(win, true);
     }
     const sidebarMain = doc.querySelector?.("sidebar-main");
     if (sidebarMain && "expanded" in sidebarMain && !sidebarMain.expanded) {
@@ -252,6 +311,36 @@ export function revealFloatingSidebar(win) {
   return true;
 }
 
+export function scheduleRevealFloatingSidebar(win, { immediate = false } = {}) {
+  const doc = win?.document;
+  const root = doc?.documentElement;
+  if (!win || !root || isFullscreenWindow(win)) return false;
+  if (isFloatingSidebarRevealed(win)) {
+    clearSidebarHideTimer(win);
+    return true;
+  }
+  if (immediate || SIDEBAR_REVEAL_DELAY_MS <= 0) {
+    return revealFloatingSidebar(win);
+  }
+  const ctrl = layoutControllers.get(win);
+  if (ctrl?.revealTimer != null) return true;
+  const { schedule, cancel } = getTimerFns(win);
+  const timerId = schedule(() => {
+    if (ctrl) {
+      ctrl.revealTimer = null;
+      ctrl.cancelRevealTimer = null;
+    }
+    if (win?.document?.documentElement?.getAttribute?.("breeze-floating-sidebar") === "true") {
+      revealFloatingSidebar(win);
+    }
+  }, SIDEBAR_REVEAL_DELAY_MS);
+  if (ctrl) {
+    ctrl.revealTimer = timerId;
+    ctrl.cancelRevealTimer = cancel;
+  }
+  return true;
+}
+
 /**
  * Hide the floating sidebar either immediately or after SIDEBAR_HIDE_DELAY_MS.
  */
@@ -259,6 +348,7 @@ export function hideFloatingSidebar(win, { immediate = false } = {}) {
   const doc = win?.document;
   const root = doc?.documentElement;
   if (!win || !root) return false;
+  clearSidebarRevealTimer(win);
   const ctrl = layoutControllers.get(win);
   if (!immediate && hasBlockingFloatingOverlay(doc, ctrl)) {
     return false;
@@ -387,7 +477,7 @@ export function toggleSidebarFold(win, prefsBranch = Services.prefs) {
     const ctrl = win?.SidebarController;
     if (ctrl?._state) {
       const nextExpanded = !ctrl._state.launcherExpanded;
-      ctrl._state.launcherExpanded = nextExpanded;
+      setSidebarLauncherExpanded(win, nextExpanded);
       railActive = !nextExpanded;
       try {
         ctrl.updateToolbarButton?.();
@@ -695,11 +785,13 @@ export function openFloatingUrlBar(win, options = {}) {
     { signal: ac.signal }
   );
 
-  const isUrlbarPopupOpen = () =>
-    Boolean(
-      win.gURLBar?.view?.isResultMenuOpen?.() ||
-        doc.querySelector?.('.searchmode-switcher-panel[state="open"]')
+  const isUrlbarPopupOpen = () => {
+    if (win.gURLBar?.view?.isResultMenuOpen?.()) return true;
+    return hasAnyOpenPopup(
+      doc,
+      ".searchmode-switcher-panel, #identity-popup, #protections-popup, #permission-popup, #trustpanel-popup, #editBookmarkPanel, menupopup"
     );
+  };
 
   win.addEventListener(
     "keydown",
@@ -820,6 +912,8 @@ export function attachLayoutController(win) {
     cleanup: null,
     edge: null,
     dragging: false,
+    revealTimer: null,
+    cancelRevealTimer: null,
     hideTimer: null,
     cancelHideTimer: null,
     urlbarObj: null,
@@ -854,47 +948,69 @@ export function attachLayoutController(win) {
       root.appendChild?.(edge);
 
       const onEdgeEnter = () => {
-        if (root.getAttribute("breeze-floating-sidebar") === "true") {
+        if (root.getAttribute("breeze-floating-sidebar") === "true" && !isFullscreenWindow(win)) {
+          scheduleRevealFloatingSidebar(win);
+        }
+      };
+      const onEdgeLeave = () => {
+        if (!isFloatingSidebarRevealed(win)) {
+          clearSidebarRevealTimer(win);
+        }
+      };
+      const onEdgeDrag = () => {
+        if (root.getAttribute("breeze-floating-sidebar") === "true" && !isFullscreenWindow(win)) {
           revealFloatingSidebar(win);
         }
       };
       edge.addEventListener?.("pointerenter", onEdgeEnter, { signal: ac.signal });
       edge.addEventListener?.("mouseenter", onEdgeEnter, { signal: ac.signal });
-      edge.addEventListener?.("mousemove", onEdgeEnter, { signal: ac.signal });
-      edge.addEventListener?.("dragenter", onEdgeEnter, { signal: ac.signal });
-      edge.addEventListener?.("dragover", onEdgeEnter, { signal: ac.signal });
+      edge.addEventListener?.("pointerleave", onEdgeLeave, { signal: ac.signal });
+      edge.addEventListener?.("mouseleave", onEdgeLeave, { signal: ac.signal });
+      edge.addEventListener?.("dragenter", onEdgeDrag, { signal: ac.signal });
+      edge.addEventListener?.("dragover", onEdgeDrag, { signal: ac.signal });
     }
     controller.edge = edge;
 
     const handlePointerMove = (ev) => {
       if (root.getAttribute("breeze-floating-sidebar") !== "true") return;
+      if (isFullscreenWindow(win)) return;
       const x = ev?.clientX;
       if (typeof x !== "number" || !Number.isFinite(x)) return;
 
       const side = root.getAttribute("breeze-sidebar-side") === "end" ? "end" : "start";
       const winWidth = win.innerWidth || root.clientWidth || 1280;
+      const sbEl = doc.getElementById?.("sidebar-container");
+      const measuredWidth = sbEl?.getBoundingClientRect?.().width;
       const sbWidth =
-        SIDEBAR_WIDTH_PRESETS[
-          normalizeSidebarWidthPreset(root.getAttribute("breeze-sidebar-width") || "m")
-        ];
+        typeof measuredWidth === "number" && measuredWidth > 100
+          ? measuredWidth
+          : SIDEBAR_WIDTH_PRESETS[
+              normalizeSidebarWidthPreset(root.getAttribute("breeze-sidebar-width") || "m")
+            ];
 
       if (side === "start") {
         if (x <= SIDEBAR_HOVER_EDGE_PX) {
-          revealFloatingSidebar(win);
-        } else if (isFloatingSidebarRevealed(win)) {
-          if (x <= sbWidth + SIDEBAR_HIDE_HYSTERESIS_PX) {
+          scheduleRevealFloatingSidebar(win);
+        } else {
+          clearSidebarRevealTimer(win);
+          if (isFloatingSidebarRevealed(win)) {
+            if (x <= sbWidth + SIDEBAR_HIDE_HYSTERESIS_PX) {
+              clearSidebarHideTimer(win);
+            } else {
+              hideFloatingSidebar(win);
+            }
+          }
+        }
+      } else if (x >= winWidth - SIDEBAR_HOVER_EDGE_PX) {
+        scheduleRevealFloatingSidebar(win);
+      } else {
+        clearSidebarRevealTimer(win);
+        if (isFloatingSidebarRevealed(win)) {
+          if (x >= winWidth - sbWidth - SIDEBAR_HIDE_HYSTERESIS_PX) {
             clearSidebarHideTimer(win);
           } else {
             hideFloatingSidebar(win);
           }
-        }
-      } else if (x >= winWidth - SIDEBAR_HOVER_EDGE_PX) {
-        revealFloatingSidebar(win);
-      } else if (isFloatingSidebarRevealed(win)) {
-        if (x >= winWidth - sbWidth - SIDEBAR_HIDE_HYSTERESIS_PX) {
-          clearSidebarHideTimer(win);
-        } else {
-          hideFloatingSidebar(win);
         }
       }
     };
@@ -911,6 +1027,40 @@ export function attachLayoutController(win) {
 
     win.addEventListener("pointermove", onPointerMove, { capture: true, signal: ac.signal });
     win.addEventListener("mousemove", onMouseMove, { capture: true, signal: ac.signal });
+
+    const onFullscreenChange = () => {
+      if (isFullscreenWindow(win)) {
+        hideFloatingSidebar(win, { immediate: true });
+        closeFloatingUrlBar(win);
+      }
+    };
+    win.addEventListener("fullscreen", onFullscreenChange, { signal: ac.signal });
+    win.addEventListener("MozDOMFullscreen:Entered", onFullscreenChange, { signal: ac.signal });
+
+    const onWindowBlurOrLeave = () => {
+      clearSidebarRevealTimer(win);
+      if (root.getAttribute("breeze-floating-sidebar") === "true" && isFloatingSidebarRevealed(win)) {
+        hideFloatingSidebar(win);
+      }
+    };
+    win.addEventListener("blur", onWindowBlurOrLeave, { signal: ac.signal });
+    root.addEventListener?.("mouseleave", onWindowBlurOrLeave, { signal: ac.signal });
+    doc.addEventListener?.(
+      "popuphidden",
+      () => {
+        if (
+          root.getAttribute("breeze-floating-sidebar") === "true" &&
+          isFloatingSidebarRevealed(win) &&
+          !hasBlockingFloatingOverlay(doc, controller)
+        ) {
+          const sbEl = doc.getElementById?.("sidebar-container");
+          if (!sbEl?.matches?.(":hover")) {
+            hideFloatingSidebar(win);
+          }
+        }
+      },
+      { signal: ac.signal }
+    );
 
     const onDragStart = () => {
       controller.dragging = true;
@@ -1039,6 +1189,7 @@ export function attachLayoutController(win) {
   const cleanup = () => {
     if (!layoutControllers.has(win)) return;
     controller.dragging = false;
+    clearSidebarRevealTimer(win);
     clearSidebarHideTimer(win);
     ac.abort();
     closeFloatingUrlBar(win);

@@ -309,3 +309,20 @@ add_task(async function test_breeze_init_immediate_when_delayed_startup_finished
     win.dispatchUnload();
   }
 });
+
+add_task(async function test_breeze_init_skips_chrome_controllers_on_popup_windows() {
+  const win = makeMockWindow({ gBrowserInit: { isPopupWindow: true, delayedStartupFinished: true } });
+  const root = win.document.documentElement;
+  root.setAttribute("popup-window", "true");
+
+  initBreezeWindow(win);
+  await flushIdleDispatch();
+
+  Assert.equal(root.getAttribute("breeze-popup-window"), "true");
+  Assert.ok(root.hasAttribute("breeze-theme"), "Popup still receives theme tokens");
+  Assert.ok(!root.hasAttribute("breeze-tabs-layout"), "Popup skips BreezeLayout overrides");
+  Assert.equal(win.document.getElementById("breeze-space-dock"), null, "Popup skips Spaces dock");
+  Assert.equal(win.document.getElementById("breeze-keyset"), null, "Popup skips BreezeShortcuts");
+
+  win.dispatchUnload();
+});

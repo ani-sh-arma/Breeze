@@ -114,15 +114,30 @@ function copyTextToClipboard(win, text, label = "Link copied") {
   try {
     const cb = Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper);
     cb.copyString(text);
-    const anchor = win?.gURLBar?.textbox || win?.gURLBar;
-    if (anchor && typeof win?.ConfirmationHint?.show === "function") {
-      win.ConfirmationHint.show(anchor, "confirmation-hint-copy-url");
-    } else {
-      notifyToast(win, label, "success");
-    }
+    notifyToast(win, label, "success");
   } catch (err) {
     BreezeLogger.error("copyTextToClipboard failed:", err);
   }
+}
+
+export function isPopupOrChromelessWindow(win) {
+  if (!win) return false;
+  if (win.gBrowserInit?.isPopupWindow) return true;
+  if (win.toolbar && win.toolbar.visible === false) return true;
+  const root = win.document?.documentElement;
+  if (!root) return false;
+  if (
+    root.hasAttribute?.("popup-window") ||
+    root.hasAttribute?.("taskbartab") ||
+    root.hasAttribute?.("web-extension-popup-window")
+  ) {
+    return true;
+  }
+  const chromeHidden = root.getAttribute?.("chromehidden") || "";
+  if (chromeHidden && /\btoolbar\b/.test(chromeHidden)) {
+    return true;
+  }
+  return false;
 }
 
 export function openBreezePreferences(win, section = "") {
@@ -290,6 +305,22 @@ function safeCall(label, fn) {
 export function initBreezeWindow(win) {
   if (!win || initializedWindows.has(win)) return;
   initializedWindows.add(win);
+
+  const isPopup = isPopupOrChromelessWindow(win);
+  if (isPopup) {
+    win.document?.documentElement?.setAttribute?.("breeze-popup-window", "true");
+    win.addEventListener(
+      "unload",
+      () => {
+        safeCall("detachThemeController", () => detachThemeController(win));
+        initializedWindows.delete(win);
+      },
+      { once: true }
+    );
+    ensureContentStylesheetRegistered();
+    safeCall("attachThemeController", () => attachThemeController(win));
+    return;
+  }
 
   let unloaded = false;
   let deferredAttached = false;

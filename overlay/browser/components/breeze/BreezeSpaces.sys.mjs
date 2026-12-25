@@ -706,6 +706,80 @@ function buildSvgIcon(doc, iconName) {
   return svg;
 }
 
+function readSessionTabValue(win, tab, key) {
+  const ss = win?.SessionStore;
+  if (!ss || !tab) return "";
+  try {
+    if (typeof ss.getCustomTabValue === "function") {
+      return ss.getCustomTabValue(tab, key) || "";
+    }
+    if (typeof ss.getTabValue === "function") {
+      return ss.getTabValue(tab, key) || "";
+    }
+  } catch {
+    // ignore
+  }
+  return "";
+}
+
+function writeSessionTabValue(win, tab, key, value) {
+  const ss = win?.SessionStore;
+  if (!ss || !tab) return;
+  try {
+    if (typeof ss.setCustomTabValue === "function") {
+      ss.setCustomTabValue(tab, key, value);
+    } else if (typeof ss.setTabValue === "function") {
+      ss.setTabValue(tab, key, value);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function deleteSessionTabValue(win, tab, key) {
+  const ss = win?.SessionStore;
+  if (!ss || !tab) return;
+  try {
+    if (typeof ss.deleteCustomTabValue === "function") {
+      ss.deleteCustomTabValue(tab, key);
+    } else if (typeof ss.deleteTabValue === "function") {
+      ss.deleteTabValue(tab, key);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function readSessionWindowValue(win, key) {
+  const ss = win?.SessionStore;
+  if (!ss) return "";
+  try {
+    if (typeof ss.getCustomWindowValue === "function") {
+      return ss.getCustomWindowValue(win, key) || "";
+    }
+    if (typeof ss.getWindowValue === "function") {
+      return ss.getWindowValue(win, key) || "";
+    }
+  } catch {
+    // ignore
+  }
+  return "";
+}
+
+function writeSessionWindowValue(win, key, value) {
+  const ss = win?.SessionStore;
+  if (!ss) return;
+  try {
+    if (typeof ss.setCustomWindowValue === "function") {
+      ss.setCustomWindowValue(win, key, value);
+    } else if (typeof ss.setWindowValue === "function") {
+      ss.setWindowValue(win, key, value);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function getTabSpaceId(win, tab, fallbackSpaceId = DEFAULT_SPACE_ID) {
   if (!tab) return fallbackSpaceId;
   const attr = tab.getAttribute?.(TAB_SPACE_VALUE_KEY);
@@ -715,16 +789,10 @@ export function getTabSpaceId(win, tab, fallbackSpaceId = DEFAULT_SPACE_ID) {
     tab.setAttribute?.(TAB_SPACE_VALUE_KEY, extVal);
     return extVal;
   }
-  if (typeof win?.SessionStore?.getTabValue === "function") {
-    try {
-      const val = win.SessionStore.getTabValue(tab, TAB_SPACE_VALUE_KEY);
-      if (val) {
-        tab.setAttribute?.(TAB_SPACE_VALUE_KEY, val);
-        return val;
-      }
-    } catch {
-      // ignore
-    }
+  const val = readSessionTabValue(win, tab, TAB_SPACE_VALUE_KEY);
+  if (val) {
+    tab.setAttribute?.(TAB_SPACE_VALUE_KEY, val);
+    return val;
   }
   return fallbackSpaceId;
 }
@@ -732,12 +800,8 @@ export function getTabSpaceId(win, tab, fallbackSpaceId = DEFAULT_SPACE_ID) {
 export function setTabSpaceId(win, tab, spaceId) {
   if (!tab || !spaceId) return;
   tab.setAttribute?.(TAB_SPACE_VALUE_KEY, spaceId);
-  if (!isPrivateWin(win) && typeof win?.SessionStore?.setTabValue === "function") {
-    try {
-      win.SessionStore.setTabValue(tab, TAB_SPACE_VALUE_KEY, spaceId);
-    } catch {
-      // ignore
-    }
+  if (!isPrivateWin(win)) {
+    writeSessionTabValue(win, tab, TAB_SPACE_VALUE_KEY, spaceId);
   }
 }
 
@@ -1001,12 +1065,8 @@ export function switchSpace(win, targetSpaceId, { preserveSelectedTab = false, f
     }
 
     state.activeSpaceId = targetSpace.id;
-    if (typeof win.SessionStore?.setWindowValue === "function") {
-      try {
-        win.SessionStore.setWindowValue(win, WIN_SPACE_VALUE_KEY, targetSpace.id);
-      } catch {
-        // ignore
-      }
+    if (!state.isPrivate) {
+      writeSessionWindowValue(win, WIN_SPACE_VALUE_KEY, targetSpace.id);
     }
 
     const targetTabs = [];
@@ -1146,12 +1206,8 @@ export function returnPinnedTabHome(
   }
   let homeUrl =
     tab.getAttribute?.(PIN_HOME_URL_KEY) || tab.__SS_extdata?.[PIN_HOME_URL_KEY] || "";
-  if (!homeUrl && typeof win?.SessionStore?.getTabValue === "function") {
-    try {
-      homeUrl = win.SessionStore.getTabValue(tab, PIN_HOME_URL_KEY) || "";
-    } catch {
-      homeUrl = "";
-    }
+  if (!homeUrl) {
+    homeUrl = readSessionTabValue(win, tab, PIN_HOME_URL_KEY);
   }
   if (!isHttpOrHttpsUrl(homeUrl)) {
     return false;
@@ -1296,14 +1352,10 @@ export function attachSpacesController(win) {
   }
 
   let initialSpaceId = spaces[0].id;
-  if (!priv && typeof win.SessionStore?.getWindowValue === "function") {
-    try {
-      const savedWinSpace = win.SessionStore.getWindowValue(win, WIN_SPACE_VALUE_KEY);
-      if (savedWinSpace && spaces.some((s) => s.id === savedWinSpace)) {
-        initialSpaceId = savedWinSpace;
-      }
-    } catch {
-      // ignore
+  if (!priv) {
+    const savedWinSpace = readSessionWindowValue(win, WIN_SPACE_VALUE_KEY);
+    if (savedWinSpace && spaces.some((s) => s.id === savedWinSpace)) {
+      initialSpaceId = savedWinSpace;
     }
   }
 
@@ -1584,12 +1636,8 @@ export function attachSpacesController(win) {
         const url = tab.linkedBrowser?.currentURI?.spec || "";
         if (isHttpOrHttpsUrl(url)) {
           tab.setAttribute?.(PIN_HOME_URL_KEY, url);
-          if (!state.isPrivate && typeof win.SessionStore?.setTabValue === "function") {
-            try {
-              win.SessionStore.setTabValue(tab, PIN_HOME_URL_KEY, url);
-            } catch {
-              // ignore
-            }
+          if (!state.isPrivate) {
+            writeSessionTabValue(win, tab, PIN_HOME_URL_KEY, url);
           }
         }
       },
@@ -1602,13 +1650,7 @@ export function attachSpacesController(win) {
         const tab = ev?.target;
         if (!tab) return;
         tab.removeAttribute?.(PIN_HOME_URL_KEY);
-        if (typeof win.SessionStore?.deleteTabValue === "function") {
-          try {
-            win.SessionStore.deleteTabValue(tab, PIN_HOME_URL_KEY);
-          } catch {
-            // ignore
-          }
-        }
+        deleteSessionTabValue(win, tab, PIN_HOME_URL_KEY);
       },
       { signal: ac.signal }
     );

@@ -240,16 +240,16 @@ function makeMockWindow() {
       remove() {},
     },
     SessionStore: {
-      getWindowValue: (_w, k) => sessionStoreWinValues.get(k) || "",
-      setWindowValue: (_w, k, v) => sessionStoreWinValues.set(k, String(v)),
-      getTabValue: (tab, k) => sessionStoreTabValues.get(tab)?.get(k) || "",
-      setTabValue(tab, k, v) {
+      getCustomWindowValue: (_w, k) => sessionStoreWinValues.get(k) || "",
+      setCustomWindowValue: (_w, k, v) => sessionStoreWinValues.set(k, String(v)),
+      getCustomTabValue: (tab, k) => sessionStoreTabValues.get(tab)?.get(k) || "",
+      setCustomTabValue(tab, k, v) {
         if (!sessionStoreTabValues.has(tab)) {
           sessionStoreTabValues.set(tab, new Map());
         }
         sessionStoreTabValues.get(tab).set(k, String(v));
       },
-      deleteTabValue(tab, k) {
+      deleteCustomTabValue(tab, k) {
         sessionStoreTabValues.get(tab)?.delete(k);
       },
     },
@@ -515,7 +515,7 @@ add_task(function test_pin_home_url_and_returnPinnedTabHome() {
   tabContainer.dispatchEvent({ type: "TabPinned", target: tab });
   Assert.equal(tab.getAttribute("breeze-pin-home-url"), "https://example.org/home");
   Assert.equal(
-    win.SessionStore.getTabValue(tab, "breeze-pin-home-url"),
+    win.SessionStore.getCustomTabValue(tab, "breeze-pin-home-url"),
     "https://example.org/home"
   );
 
@@ -565,7 +565,7 @@ add_task(function test_pin_home_url_and_returnPinnedTabHome() {
   tab.pinned = false;
   tabContainer.dispatchEvent({ type: "TabUnpinned", target: tab });
   Assert.ok(!tab.hasAttribute("breeze-pin-home-url"));
-  Assert.equal(win.SessionStore.getTabValue(tab, "breeze-pin-home-url"), "");
+  Assert.equal(win.SessionStore.getCustomTabValue(tab, "breeze-pin-home-url"), "");
 
   detachSpacesController(win);
 });

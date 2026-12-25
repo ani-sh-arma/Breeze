@@ -345,9 +345,14 @@ export function shouldCheckForUpdates({
   return true;
 }
 
-/**
- * Privacy-first update check against the GitHub Releases API.
- */
+export const BREEZE_APP_VERSION = "0.1.0";
+export const BREEZE_APP_VERSION_PREF = "breeze.app.version";
+
+export function getBreezeCurrentVersion(prefsBranch) {
+  const prefs = resolvePrefsBranch(prefsBranch);
+  const prefVer = readStringPref(prefs, BREEZE_APP_VERSION_PREF, "").trim();
+  return prefVer || BREEZE_APP_VERSION;
+}
 export async function checkForUpdates({
   fetchImpl = globalThis.fetch,
   currentVersion,
@@ -366,9 +371,7 @@ export async function checkForUpdates({
   const effectiveCurrent =
     currentVersion !== undefined
       ? currentVersion
-      : typeof Services !== "undefined"
-        ? Services.appinfo?.version || ""
-        : "";
+      : getBreezeCurrentVersion(prefs);
 
   if (typeof fetchImpl !== "function") {
     return {

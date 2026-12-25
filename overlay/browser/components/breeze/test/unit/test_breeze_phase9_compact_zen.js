@@ -5,6 +5,7 @@
 
 const {
   SIDEBAR_HOVER_EDGE_PX,
+  SIDEBAR_REVEAL_DELAY_MS,
   SIDEBAR_HIDE_DELAY_MS,
   SIDEBAR_WIDTH_PRESETS,
   getLayoutState,
@@ -294,7 +295,8 @@ registerCleanupFunction(() => {
 
 add_task(function test_floating_sidebar_state_and_attributes() {
   resetTestPrefs();
-  Assert.equal(SIDEBAR_HOVER_EDGE_PX, 10);
+  Assert.equal(SIDEBAR_HOVER_EDGE_PX, 4);
+  Assert.ok(SIDEBAR_REVEAL_DELAY_MS > 0, "Hover intent delay enabled");
   Assert.equal(SIDEBAR_HIDE_DELAY_MS, 180);
 
   const sidebarController = {
@@ -367,8 +369,10 @@ add_task(function test_edge_hover_reveal_hide_and_overlay_guards() {
   Assert.ok(edge, "Edge hover trigger injected");
   Assert.equal(edge.getAttribute("aria-hidden"), "true");
 
-  // Exact left edge (clientX: 0) reveals sidebar
+  // Exact left edge (clientX: 0) schedules reveal after hover-intent delay
   win.dispatchEvent({ type: "mousemove", clientX: 0 });
+  Assert.equal(win.timers.pendingCount, 1);
+  win.timers.flushAll();
   Assert.equal(isFloatingSidebarRevealed(win), true);
   Assert.equal(root.getAttribute("breeze-sidebar-revealed"), "true");
   Assert.equal(sidebarController._state.launcherExpanded, true);
@@ -378,8 +382,9 @@ add_task(function test_edge_hover_reveal_hide_and_overlay_guards() {
   Assert.equal(hideFloatingSidebar(win, { immediate: true }), true);
   Assert.equal(isFloatingSidebarRevealed(win), false);
 
-  // Near left edge (clientX: 8 <= 10) reveals sidebar
-  win.dispatchEvent({ type: "mousemove", clientX: 8 });
+  // Near left edge (clientX: 3 <= 4) schedules reveal
+  win.dispatchEvent({ type: "mousemove", clientX: 3 });
+  win.timers.flushAll();
   Assert.equal(isFloatingSidebarRevealed(win), true);
 
   // Moving away to clientX: 500 schedules delayed hide
@@ -409,8 +414,27 @@ add_task(function test_edge_hover_reveal_hide_and_overlay_guards() {
   win.timers.flushAll();
   Assert.equal(isFloatingSidebarRevealed(win), false);
 
-  // Edge element pointerenter reveals sidebar
+  // Edge element pointerenter schedules reveal; dragover reveals immediately
   edge.dispatchEvent({ type: "pointerenter" });
+  win.timers.flushAll();
+  Assert.equal(isFloatingSidebarRevealed(win), true);
+
+  // Fullscreen blocks hover reveal and hides on entering fullscreen
+  hideFloatingSidebar(win, { immediate: true });
+  root.setAttribute("inDOMFullscreen", "true");
+  win.dispatchEvent({ type: "mousemove", clientX: 0 });
+  win.timers.flushAll();
+  Assert.equal(isFloatingSidebarRevealed(win), false, "DOM fullscreen suppresses edge reveal");
+  root.removeAttribute("inDOMFullscreen");
+  revealFloatingSidebar(win);
+  Assert.equal(isFloatingSidebarRevealed(win), true);
+  root.setAttribute("inFullscreen", "true");
+  win.dispatchEvent({ type: "fullscreen" });
+  Assert.equal(isFloatingSidebarRevealed(win), false, "Entering fullscreen immediately hides sidebar");
+  root.removeAttribute("inFullscreen");
+
+  // Re-reveal for overlay guard checks
+  revealFloatingSidebar(win);
   Assert.equal(isFloatingSidebarRevealed(win), true);
 
   // Floating URL bar blocks non-immediate hide
@@ -449,13 +473,15 @@ add_task(function test_right_side_edge_trigger() {
 
   // Exact right edge
   win.dispatchEvent({ type: "mousemove", clientX: win.innerWidth });
+  win.timers.flushAll();
   Assert.equal(isFloatingSidebarRevealed(win), true);
 
   hideFloatingSidebar(win, { immediate: true });
   Assert.equal(isFloatingSidebarRevealed(win), false);
 
-  // 5px inside right edge
-  win.dispatchEvent({ type: "mousemove", clientX: win.innerWidth - 5 });
+  // 3px inside right edge (within 4px hover zone, outside scrollbar clicks)
+  win.dispatchEvent({ type: "mousemove", clientX: win.innerWidth - 3 });
+  win.timers.flushAll();
   Assert.equal(isFloatingSidebarRevealed(win), true);
 
   // Moving inside sidebar keeps timer clear; moving far left hides after delay
