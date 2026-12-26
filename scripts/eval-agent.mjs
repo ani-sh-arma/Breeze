@@ -58,12 +58,70 @@ const SUITE_DEFS = {
     script: 'scripts/eval-human-motion-and-roundtrip.mjs',
     timeoutMs: 300_000,
   },
+  a11y: {
+    id: 'a11y',
+    label: 'A11y, Focus Trap, Keyset & Reduced-Motion Audit',
+    script: 'scripts/eval-a11y-keys.mjs',
+    timeoutMs: 180_000,
+  },
+  stateFuzz: {
+    id: 'stateFuzz',
+    label: 'Pairwise Config Matrix & Shrinking State-Machine Fuzzer',
+    script: 'scripts/eval-state-fuzz.mjs',
+    timeoutMs: 240_000,
+  },
+  dailyDriver: {
+    id: 'dailyDriver',
+    label: 'Daily-Driver E2E (.xpi, Curtain, about:breeze, Dusk, LinkPeek, Multi-Window)',
+    script: 'scripts/eval-daily-driver.mjs',
+    timeoutMs: 300_000,
+  },
+  cssHealth: {
+    id: 'cssHealth',
+    label: 'Live CSSOM Anti-Zen & InspectorUtils Cascade Health',
+    script: 'scripts/eval-css-health.mjs',
+    timeoutMs: 180_000,
+  },
+  compositor: {
+    id: 'compositor',
+    label: 'Compositor Zero-Idle-Repaint, Scroll Frame-Pacing & Soak',
+    script: 'scripts/eval-compositor.mjs',
+    timeoutMs: 240_000,
+  },
+  visual: {
+    id: 'visual',
+    label: 'Visual Baseline SSIM, Structural Layout Diff & Set-of-Marks Capture',
+    script: 'scripts/eval-visual-som.mjs',
+    timeoutMs: 240_000,
+  },
+  mutate: {
+    id: 'mutate',
+    label: 'Chrome Mutation Testing (10-Mutant Kill Score)',
+    script: 'scripts/eval-mutate.mjs',
+    timeoutMs: 120_000,
+  },
 };
 
 const SCOPES = {
   fast: ['layer0', 'contracts', 'xray'],
   motion: ['motion'],
   full: ['layer0', 'contracts', 'xray', 'motion'],
+  fuzz: ['stateFuzz', 'a11y'],
+  daily: ['dailyDriver', 'a11y'],
+  visual: ['visual', 'cssHealth'],
+  deep: [
+    'layer0',
+    'contracts',
+    'xray',
+    'motion',
+    'a11y',
+    'stateFuzz',
+    'dailyDriver',
+    'cssHealth',
+    'compositor',
+    'visual',
+    'mutate',
+  ],
 };
 
 function parseScopeArg(argv) {
@@ -77,7 +135,9 @@ function parseScopeArg(argv) {
     }
   }
   if (!Object.hasOwn(SCOPES, scope)) {
-    throw new Error(`Invalid --scope="${scope}". Expected one of: fast, motion, full.`);
+    throw new Error(
+      `Invalid --scope="${scope}". Expected one of: ${Object.keys(SCOPES).join(', ')}.`
+    );
   }
   return scope;
 }
@@ -387,6 +447,50 @@ function computeScorecard(results) {
       passedChecks: Array.isArray(data.checks) ? data.checks.filter((c) => c.ok).length : 0,
       failedChecks,
       latencyMs,
+      ...(data.error ? { error: data.error } : {}),
+    };
+  }
+
+  // 5. Wave B & Wave C Extended Suites (-15 each on failure)
+  const extendedSuiteIds = [
+    'a11y',
+    'stateFuzz',
+    'dailyDriver',
+    'cssHealth',
+    'compositor',
+    'visual',
+    'mutate',
+  ];
+  for (const extId of extendedSuiteIds) {
+    const ext = byId.get(extId);
+    if (!ext) continue;
+    const data = ext.data || {};
+    const failedChecks = summarizeFailedChecks(data.checks);
+    if (!ext.ok) {
+      const count = failedChecks.length || (data.survived ? Number(data.survived) : 1);
+      hardFailCount += count;
+      score -= 15;
+      deductions.push({
+        category: extId,
+        points: 15,
+        count,
+        reason:
+          data.error ||
+          (failedChecks.length
+            ? `${count} ${extId} check(s) failed: ${failedChecks.map((c) => c.name).join('; ')}`
+            : `${ext.label} failed (exit=${ext.exitCode})`),
+      });
+    }
+    suiteSummaries[extId] = {
+      ok: ext.ok,
+      durationMs: ext.durationMs,
+      summary: data.summary || (extId === 'mutate' ? {
+        totalMutants: data.totalMutants,
+        killed: data.killed,
+        survived: data.survived,
+        mutationScorePct: data.mutationScorePct,
+      } : null),
+      failedChecks,
       ...(data.error ? { error: data.error } : {}),
     };
   }

@@ -35,7 +35,13 @@
     "eval:state-fuzz": "node scripts/eval-state-fuzz.mjs",
     "eval:daily-driver": "node scripts/eval-daily-driver.mjs",
     "eval:a11y": "node scripts/eval-a11y-keys.mjs",
+    "eval:css-health": "node scripts/eval-css-health.mjs",
+    "eval:compositor": "node scripts/eval-compositor.mjs",
+    "eval:visual": "node scripts/eval-visual-som.mjs",
+    "eval:visual:update": "node scripts/eval-visual-som.mjs --update-baselines",
+    "eval:mutate": "node scripts/eval-mutate.mjs",
     "eval:agent": "node scripts/eval-agent.mjs",
+    "eval:agent:deep": "node scripts/eval-agent.mjs --scope=deep",
     "eval:impact": "node scripts/eval-impact-router.mjs",
     "hooks:install": "node scripts/install-git-hooks.mjs"
   },

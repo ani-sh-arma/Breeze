@@ -1,0 +1,100 @@
+{
+  "state": "floating-urlbar-newtab",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "nodes": [
+    {
+      "selector": "#breeze-sidebar-urlbar",
+      "id": "breeze-sidebar-urlbar",
+      "tag": "div",
+      "rect": [
+        2,
+        0,
+        237,
+        77
+      ],
+      "color": "rgb(230, 237, 243)",
+      "bg": "rgb(9, 13, 19)"
+    },
+    {
+      "selector": "#breeze-sidebar-url-label",
+      "id": "breeze-sidebar-url-label",
+      "tag": "span",
+      "rect": [
+        38,
+        46,
+        129.8,
+        14
+      ],
+      "color": "rgb(139, 148, 158)",
+      "bg": "rgba(0, 0, 0, 0)"
+    },
+    {
+      "selector": "#breeze-space-header",
+      "id": "breeze-space-header",
+      "tag": "div",
+      "rect": [
+        2,
+        77,
+        237,
+        34
+      ],
+      "color": "rgb(230, 237, 243)",
+      "bg": "rgb(9, 13, 19)"
+    },
+    {
+      "selector": "#breeze-space-dock",
+      "id": "breeze-space-dock",
+      "tag": "div",
+      "rect": [
+        2,
+        755,
+        237,
+        45
+      ],
+      "color": "rgb(230, 237, 243)",
+      "bg": "rgb(9, 13, 19)"
+    },
+    {
+      "selector": "#breeze-space-dock [data-action=\"open-settings\"]",
+      "id": null,
+      "tag": "button",
+      "rect": [
+        139.5,
+        764,
+        28,
+        28
+      ],
+      "color": "rgb(139, 148, 158)",
+      "bg": "rgba(0, 0, 0, 0)"
+    },
+    {
+      "selector": "#tabbrowser-tabpanels",
+      "id": "tabbrowser-tabpanels",
+      "tag": "tabpanels",
+      "rect": [
+        240,
+        0,
+        1040,
+        800
+      ],
+      "color": "rgb(251, 251, 254)",
+      "bg": "rgb(13, 17, 23)"
+    },
+    {
+      "selector": ".tabbrowser-tab[selected]",
+      "id": null,
+      "tag": "tab",
+      "rect": [
+        2,
+        111,
+        237,
+        35
+      ],
+      "color": "rgb(230, 237, 243)",
+      "bg": "rgba(0, 0, 0, 0)"
+    }
+  ]
+}
