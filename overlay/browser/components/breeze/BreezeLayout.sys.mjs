@@ -167,15 +167,29 @@ function hasAnyOpenPopup(doc, selector = "menupopup, panel") {
 
 function setSidebarLauncherExpanded(win, expanded) {
   const ctrl = win?.SidebarController;
+  const doc = win?.document;
   const val = Boolean(expanded);
   try {
-    if (ctrl?._state && ctrl._state.launcherExpanded !== val) {
-      ctrl._state.launcherExpanded = val;
+    if (ctrl?._state) {
+      if (ctrl._state.launcherExpanded !== val) {
+        ctrl._state.launcherExpanded = val;
+      }
     }
-    const sidebarMain = win?.document?.querySelector?.("sidebar-main");
-    if (sidebarMain && "expanded" in sidebarMain && sidebarMain.expanded !== val) {
-      sidebarMain.expanded = val;
+    const sidebarMain = doc?.querySelector?.("sidebar-main");
+    if (sidebarMain) {
+      if ("expanded" in sidebarMain && sidebarMain.expanded !== val) {
+        sidebarMain.expanded = val;
+      }
+      sidebarMain.toggleAttribute?.("expanded", val);
+      if (val && sidebarMain.buttonsWrapper?.style) {
+        sidebarMain.buttonsWrapper.style.height = "";
+      }
     }
+    const tabContainer = win?.gBrowser?.tabContainer || doc?.getElementById?.("tabbrowser-tabs");
+    tabContainer?.toggleAttribute?.("expanded", val);
+    ctrl?.sidebarContainer?.toggleAttribute?.("sidebar-launcher-expanded", val);
+    doc?.getElementById?.("sidebar-main")?.toggleAttribute?.("sidebar-launcher-expanded", val);
+    doc?.getElementById?.("tabbrowser-tabbox")?.toggleAttribute?.("sidebar-launcher-expanded", val);
   } catch {
     // ignore
   }
@@ -308,10 +322,11 @@ export function syncLayoutAttributes(win, prefsBranch = Services.prefs) {
     root.removeAttribute("breeze-sidebar-revealed");
   } else {
     try {
-      const state = win?.SidebarController?._state;
-      if (state && state.launcherVisible && state.launcherExpanded === false) {
-        setSidebarLauncherExpanded(win, true);
+      const ctrl = win?.SidebarController;
+      if (typeof ctrl?.toggleExpandOnHover === "function") {
+        ctrl.toggleExpandOnHover(false);
       }
+      setSidebarLauncherExpanded(win, true);
     } catch {
       // ignore
     }
@@ -343,17 +358,11 @@ export function revealFloatingSidebar(win) {
   clearSidebarHideTimer(win);
   root.setAttribute("breeze-sidebar-revealed", "true");
   try {
-    const ctrlState = win?.SidebarController?._state;
-    if (ctrlState && ctrlState.launcherExpanded === false) {
-      setSidebarLauncherExpanded(win, true);
-    }
-    const sidebarMain = doc.querySelector?.("sidebar-main");
-    if (sidebarMain && "expanded" in sidebarMain && !sidebarMain.expanded) {
-      sidebarMain.expanded = true;
-    }
+    win?.SidebarController?.toggleExpandOnHover?.(false);
   } catch {
     // ignore
   }
+  setSidebarLauncherExpanded(win, true);
   return true;
 }
 
