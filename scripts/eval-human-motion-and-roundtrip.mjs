@@ -32,18 +32,23 @@ import { launchGeckoBiDi } from './lib/gecko-bidi.mjs';
 const DEFAULT_SPACE_ID = '00000000-0000-0000-0000-000000000001';
 const WIN_SPACE_VALUE_KEY = 'breeze-active-space';
 const TAB_SPACE_VALUE_KEY = 'breeze-space-id';
+const PIN_HOME_URL_KEY = 'breeze-pin-home-url';
+const OPEN_FLOATING_URLBAR_P95_CEILING_MS = 60;
 
 function parseArgs(argv) {
   let jsonOut = null;
+  let strictTransport = process.env.BREEZE_EVAL_STRICT_TRANSPORT === '1';
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg.startsWith('--json-out=')) {
       jsonOut = arg.slice('--json-out='.length).trim() || null;
     } else if (arg === '--json-out' && i + 1 < argv.length) {
       jsonOut = argv[++i].trim() || null;
+    } else if (arg === '--strict-transport') {
+      strictTransport = true;
     }
   }
-  return { jsonOut };
+  return { jsonOut, strictTransport };
 }
 
 function sleep(ms) {
@@ -168,6 +173,24 @@ function startFixtureServer() {
 <body>
   <h2>OAuth Sign-In</h2>
   <p>Popup window isolation fixture.</p>
+</body>
+</html>`);
+      return;
+    }
+
+    if (urlPath === '/personal-home') {
+      res.end(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Personal Pinned Home</title>
+  <style>
+    body { margin: 0; padding: 40px; background: #0d1117; color: #e6edf3; font-family: system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <h1>Personal Pinned Home</h1>
+  <p>Pinned tab URL + Personal Space SessionStore persistence fixture.</p>
 </body>
 </html>`);
       return;
@@ -354,26 +377,34 @@ async function bidiPressKey(gecko, context, keyValue, { alt = false, ctrl = fals
 }
 
 async function dispatchChromePointerMove(gecko, x, y) {
-  await gecko.chromeEval(`(() => {
+  const raw = await gecko.chromeEval(`(() => {
     const x = ${Math.round(x)};
     const y = ${Math.round(y)};
+    const hit = window.document.elementFromPoint(x, y);
+    const target = hit || window;
     if (typeof window.PointerEvent === "function") {
-      window.dispatchEvent(new window.PointerEvent("pointermove", {
+      target.dispatchEvent(new window.PointerEvent("pointermove", {
         bubbles: true,
         cancelable: true,
+        composed: true,
         clientX: x,
         clientY: y,
         pointerType: "mouse",
       }));
     }
-    window.dispatchEvent(new window.MouseEvent("mousemove", {
+    target.dispatchEvent(new window.MouseEvent("mousemove", {
       bubbles: true,
       cancelable: true,
+      composed: true,
       clientX: x,
       clientY: y,
     }));
-    return true;
+    return JSON.stringify({
+      targetId: hit?.id || null,
+      targetTag: hit ? hit.tagName.toLowerCase() : "window",
+    });
   })()`);
+  return JSON.parse(raw);
 }
 
 async function detectChromeBiDiPointerSupport(gecko) {
@@ -384,12 +415,14 @@ async function detectChromeBiDiPointerSupport(gecko) {
     return true;
   })()`);
   let count = 0;
+  let error = null;
   try {
     await bidiPointerMove(gecko, gecko.chromeContext, 460, 220, 0);
     await sleep(60);
     count = await gecko.chromeEval('window.__breezeEvalMoveCount || 0');
-  } catch {
+  } catch (err) {
     count = 0;
+    error = err instanceof Error ? err.message : String(err);
   } finally {
     await gecko.chromeEval(`(() => {
       if (window.__breezeEvalMoveListener) {
@@ -400,7 +433,7 @@ async function detectChromeBiDiPointerSupport(gecko) {
       return true;
     })()`).catch(() => {});
   }
-  return count > 0;
+  return { supported: count > 0, eventCount: count, error };
 }
 
 async function waitForChromeUrl(gecko, matchSubstring, timeoutMs = 6000) {
@@ -424,7 +457,7 @@ async function waitForChromeUrl(gecko, matchSubstring, timeoutMs = 6000) {
   return JSON.parse(raw);
 }
 
-export async function runEvalHumanMotionAndRoundtrip() {
+export async function runEvalHumanMotionAndRoundtrip({ strictTransport = false } = {}) {
   const t0 = performance.now();
   const checks = [];
   const latencyMs = {
@@ -482,18 +515,25 @@ export async function runEvalHumanMotionAndRoundtrip() {
     await ensureBreezeReady(gecko, moduleBase, { isBuiltBreeze });
     await gecko.navigate(await getSelectedContentContext(gecko), `${fixture.url}/`);
 
-    const bidiMovesChrome = await detectChromeBiDiPointerSupport(gecko);
+    const pointerProbe = await detectChromeBiDiPointerSupport(gecko);
+    const bidiMovesChrome = pointerProbe.supported;
     const pointerTransport = bidiMovesChrome ? 'bidi-pointer' : 'chrome-event-fallback';
     const moveChromePointer = async (x, y) => {
       if (bidiMovesChrome) {
         await bidiPointerMove(gecko, gecko.chromeContext, x, y, 0);
-      } else {
-        await dispatchChromePointerMove(gecko, x, y);
+        return null;
       }
+      return dispatchChromePointerMove(gecko, x, y);
     };
 
     // Check 1 — 60 Hz Continuous-Motion Floating Sidebar Exit & Hover-Intent Jitter
     await runCheck('Check 1: 60 Hz continuous-motion floating sidebar exit & hover-intent jitter', async () => {
+      if (strictTransport && !bidiMovesChrome) {
+        throw new Error(
+          `--strict-transport failed: WebDriver BiDi pointerMove did not reach chrome window (eventCount=${pointerProbe.eventCount}, error=${pointerProbe.error || 'none'})`
+        );
+      }
+
       await gecko.chromeEval(`(async () => {
         const layoutMod = ChromeUtils.importESModule(${modSpec('BreezeLayout.sys.mjs')});
         const cmdMod = ChromeUtils.importESModule(${modSpec('BreezeCommandBar.sys.mjs')});
@@ -518,6 +558,31 @@ export async function runEvalHumanMotionAndRoundtrip() {
 
       const readRevealed = () =>
         gecko.chromeEval('window.document.documentElement.getAttribute("breeze-sidebar-revealed")');
+
+      // Verify actual hover-edge hit-test at (1, 220) and clear miss at (400, 220)
+      const hoverEdgeProbeRaw = await gecko.chromeEval(`JSON.stringify({
+        edgeExists: Boolean(window.document.getElementById("breeze-sidebar-hover-edge")),
+        hitAtStart: (() => {
+          const el = window.document.elementFromPoint(1, 220);
+          return el ? { id: el.id || null, tag: el.tagName.toLowerCase() } : null;
+        })(),
+        hitOutside: (() => {
+          const el = window.document.elementFromPoint(400, 220);
+          return el ? { id: el.id || null, tag: el.tagName.toLowerCase() } : null;
+        })(),
+      })`);
+      const hoverEdgeProbe = JSON.parse(hoverEdgeProbeRaw);
+      assert.equal(hoverEdgeProbe.edgeExists, true, '#breeze-sidebar-hover-edge must exist in DOM');
+      assert.equal(
+        hoverEdgeProbe.hitAtStart?.id,
+        'breeze-sidebar-hover-edge',
+        `Expected elementFromPoint(1, 220) to hit #breeze-sidebar-hover-edge, got ${JSON.stringify(hoverEdgeProbe.hitAtStart)}`
+      );
+      assert.notEqual(
+        hoverEdgeProbe.hitOutside?.id,
+        'breeze-sidebar-hover-edge',
+        `Expected elementFromPoint(400, 220) NOT to hit #breeze-sidebar-hover-edge, got ${JSON.stringify(hoverEdgeProbe.hitOutside)}`
+      );
 
       // 1a. Jitter false-trigger check: brush x=1, immediately leave to x=400 after 20ms (< 60ms intent delay)
       await moveChromePointer(1, 220);
@@ -567,6 +632,9 @@ export async function runEvalHumanMotionAndRoundtrip() {
 
       return {
         pointerTransport,
+        pointerTransportDegraded: !bidiMovesChrome,
+        pointerProbeError: pointerProbe.error,
+        hoverEdgeProbe,
         jitterRevealed,
         revealedAfterDwell,
         revealedAtEnd,
@@ -589,11 +657,18 @@ export async function runEvalHumanMotionAndRoundtrip() {
         Services.prefs.setBoolPref("sidebar.verticalTabs", true);
         Services.prefs.setBoolPref("sidebar.position_start", true);
         Services.prefs.setStringPref("sidebar.visibility", "expand-on-hover");
+        Services.prefs.setStringPref("full-screen-api.transition-duration.enter", "0 0");
+        Services.prefs.setStringPref("full-screen-api.transition-duration.leave", "0 0");
+        Services.prefs.setIntPref("full-screen-api.warning.timeout", 0);
         layoutMod.syncLayoutAttributes(window);
         layoutMod.hideFloatingSidebar(window, { immediate: true });
+        window.focus();
+        window.gBrowser?.selectedBrowser?.focus?.();
         await new Promise((r) => window.requestAnimationFrame(() => setTimeout(r, 80)));
         return true;
       })()`, { awaitPromise: true });
+
+      await gecko.send('browsingContext.activate', { context: contentCtx }).catch(() => {});
 
       const btnRectRaw = await gecko.contentEval(contentCtx, `(() => {
         const btn = document.getElementById("fs-btn");
@@ -604,8 +679,7 @@ export async function runEvalHumanMotionAndRoundtrip() {
       assert.ok(btnRectRaw, 'Missing #fs-btn in /fullscreen fixture');
       const btnRect = JSON.parse(btnRectRaw);
 
-      let fullscreenTrigger = 'bidi-click';
-      let usedAttrFallback = false;
+      const fullscreenTrigger = 'bidi-click';
 
       try {
         await bidiClickPoint(
@@ -616,7 +690,7 @@ export async function runEvalHumanMotionAndRoundtrip() {
         );
 
         const entered = await gecko.chromeEval(`(async () => {
-          const deadline = Date.now() + 2000;
+          const deadline = Date.now() + 2500;
           const root = window.document.documentElement;
           while (Date.now() < deadline) {
             if (root.hasAttribute("inDOMFullscreen") || root.hasAttribute("inFullscreen") || window.fullScreen) {
@@ -628,13 +702,13 @@ export async function runEvalHumanMotionAndRoundtrip() {
         })()`, { awaitPromise: true });
 
         if (!entered) {
-          fullscreenTrigger = 'attr-fallback';
-          usedAttrFallback = true;
-          await gecko.chromeEval(`(() => {
-            window.document.documentElement.setAttribute("inDOMFullscreen", "true");
-            window.dispatchEvent(new window.Event("MozDOMFullscreen:Entered"));
-            return true;
-          })()`);
+          const fsStatus = await gecko.contentEval(
+            contentCtx,
+            'document.getElementById("fs-status")?.textContent || "missing"'
+          ).catch(() => 'unavailable');
+          assert.fail(
+            `Real BiDi click on #fs-btn did not enter fullscreen within 2500ms (#fs-status=${JSON.stringify(fsStatus)}). Refusing to fake inDOMFullscreen.`
+          );
         }
 
         await sleep(120);
@@ -689,29 +763,21 @@ export async function runEvalHumanMotionAndRoundtrip() {
 
         return { fullscreenTrigger, pointerTransport, ...state };
       } finally {
-        if (usedAttrFallback) {
-          await gecko.chromeEval(`(() => {
-            window.document.documentElement.removeAttribute("inDOMFullscreen");
-            window.dispatchEvent(new window.Event("MozDOMFullscreen:Exited"));
-            return true;
-          })()`).catch(() => {});
-        } else {
-          await gecko.contentEval(contentCtx, `(async () => {
-            if (document.fullscreenElement) {
-              await document.exitFullscreen().catch(() => {});
-            }
-            return true;
-          })()`, { awaitPromise: true }).catch(() => {});
-          await gecko.chromeEval(`(async () => {
-            const deadline = Date.now() + 2000;
-            const root = window.document.documentElement;
-            while (Date.now() < deadline) {
-              if (!root.hasAttribute("inDOMFullscreen") && !root.hasAttribute("inFullscreen")) return true;
-              await new Promise((r) => setTimeout(r, 40));
-            }
-            return false;
-          })()`, { awaitPromise: true }).catch(() => {});
-        }
+        await gecko.contentEval(contentCtx, `(async () => {
+          if (document.fullscreenElement) {
+            await document.exitFullscreen().catch(() => {});
+          }
+          return true;
+        })()`, { awaitPromise: true }).catch(() => {});
+        await gecko.chromeEval(`(async () => {
+          const deadline = Date.now() + 2000;
+          const root = window.document.documentElement;
+          while (Date.now() < deadline) {
+            if (!root.hasAttribute("inDOMFullscreen") && !root.hasAttribute("inFullscreen")) return true;
+            await new Promise((r) => setTimeout(r, 40));
+          }
+          return false;
+        })()`, { awaitPromise: true }).catch(() => {});
       }
     });
 
@@ -808,12 +874,67 @@ export async function runEvalHumanMotionAndRoundtrip() {
           `Expected #ed value to remain "hello", got ${JSON.stringify(contentState.value)}`
         );
 
+        // Positive control: blur <input>, focus non-editable chrome, and verify real BiDi Alt+S DOES switch Spaces
+        await gecko.contentEval(contentCtx, 'document.getElementById("ed")?.blur(); true;');
+        const focusedTargetRaw = await gecko.chromeEval(`(() => {
+          const candidates = [
+            window.document.querySelector("#breeze-space-dock .breeze-space-dot.active"),
+            window.document.getElementById("breeze-sb-pin"),
+            window.document.getElementById("breeze-sidebar-url-trigger"),
+          ].filter(Boolean);
+          const btn = candidates.find((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          });
+          if (btn) {
+            btn.focus();
+            return JSON.stringify({ id: btn.id || null, tag: btn.tagName.toLowerCase(), addedTabIndex: false });
+          }
+          const header = window.document.getElementById("breeze-space-header") || window.document.documentElement;
+          const hadTabIndex = header.hasAttribute("tabindex");
+          if (!hadTabIndex) header.setAttribute("tabindex", "-1");
+          header.focus();
+          return JSON.stringify({ id: header.id || null, tag: header.tagName.toLowerCase(), addedTabIndex: !hadTabIndex });
+        })()`);
+        const focusedTarget = JSON.parse(focusedTargetRaw);
+        try {
+          await sleep(60);
+          await bidiPressKey(gecko, gecko.chromeContext, 's', { alt: true });
+          await sleep(160);
+        } finally {
+          if (focusedTarget.addedTabIndex && focusedTarget.id) {
+            await gecko.chromeEval(
+              `window.document.getElementById(${JSON.stringify(focusedTarget.id)})?.removeAttribute("tabindex"); true;`
+            ).catch(() => {});
+          }
+        }
+
+        const activeAfterPositiveRaw = await gecko.chromeEval(`(() => {
+          const spacesMod = ChromeUtils.importESModule(${modSpec('BreezeSpaces.sys.mjs')});
+          const active = spacesMod.getActiveSpace(window);
+          return JSON.stringify({
+            id: active?.id || null,
+            name: active?.name || null,
+          });
+        })()`);
+        const activeAfterPositive = JSON.parse(activeAfterPositiveRaw);
+        assert.notEqual(
+          activeAfterPositive.id,
+          DEFAULT_SPACE_ID,
+          `Positive control failed: Alt+S on non-editable chrome (${JSON.stringify(focusedTarget)}) must switch away from Personal space`
+        );
+
         return {
           spaceCount: setup.spaceCount,
           activeAfter,
           activeElementId: contentState.activeElementId,
           value: contentState.value,
           keyEventsCaptured: contentState.keyLog.length,
+          positiveControl: {
+            focusedTarget,
+            activeBefore: DEFAULT_SPACE_ID,
+            activeAfter: activeAfterPositive,
+          },
         };
       } finally {
         if (tempSpaceId) {
@@ -988,17 +1109,49 @@ export async function runEvalHumanMotionAndRoundtrip() {
       latencyMs.openFloatingUrlBarP50 = percentile(trials, 50);
       latencyMs.openFloatingUrlBarP95 = percentile(trials, 95);
 
-      // Close, then invoke BreezeCommandBar.toggleUnifiedCommandModal(window) cleanly
-      await gecko.chromeEval(`(async () => {
+      assert.ok(
+        typeof latencyMs.openFloatingUrlBarP95 === 'number' &&
+          latencyMs.openFloatingUrlBarP95 <= OPEN_FLOATING_URLBAR_P95_CEILING_MS,
+        `openFloatingUrlBar P95 latency regression: ${latencyMs.openFloatingUrlBarP95}ms exceeds ceiling ${OPEN_FLOATING_URLBAR_P95_CEILING_MS}ms (trials=${JSON.stringify(trials)})`
+      );
+
+      // Close, focus non-editable chrome, and trigger the unified modal via real BiDi Ctrl+K keystroke
+      const ctrlKFocusRaw = await gecko.chromeEval(`(async () => {
         const layoutMod = ChromeUtils.importESModule(${modSpec('BreezeLayout.sys.mjs')});
         const cmdMod = ChromeUtils.importESModule(${modSpec('BreezeCommandBar.sys.mjs')});
         cmdMod.registerBreezeUrlbarProvider?.();
         layoutMod.closeFloatingUrlBar?.(window);
         cmdMod.closeCommandBar?.(window);
         await new Promise((r) => setTimeout(r, 60));
-        cmdMod.toggleUnifiedCommandModal(window);
-        return true;
+        const rootEl = window.document.documentElement;
+        const candidates = [
+          window.document.getElementById("breeze-sb-pin"),
+          window.document.getElementById("breeze-sidebar-url-trigger"),
+        ].filter(Boolean);
+        const visibleBtn = candidates.find((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= window.innerWidth;
+        });
+        if (visibleBtn) {
+          visibleBtn.focus();
+          return JSON.stringify({ addedRootTabIndex: false });
+        }
+        const hadTabIndex = rootEl.hasAttribute("tabindex");
+        if (!hadTabIndex) rootEl.setAttribute("tabindex", "-1");
+        rootEl.focus();
+        return JSON.stringify({ addedRootTabIndex: !hadTabIndex });
       })()`, { awaitPromise: true });
+      const ctrlKFocus = JSON.parse(ctrlKFocusRaw);
+
+      try {
+        await bidiPressKey(gecko, gecko.chromeContext, 'k', { ctrl: true });
+      } finally {
+        if (ctrlKFocus.addedRootTabIndex) {
+          await gecko.chromeEval(
+            'window.document.documentElement.removeAttribute("tabindex"); true;'
+          ).catch(() => {});
+        }
+      }
 
       const modalRaw = await gecko.chromeEval(`(async () => {
         const deadline = Date.now() + 2500;
@@ -1028,7 +1181,7 @@ export async function runEvalHumanMotionAndRoundtrip() {
       assert.equal(
         modal.floatingAttr,
         'true',
-        `Expected breeze-floating-urlbar="true" for unified modal, got ${JSON.stringify(modal.floatingAttr)}`
+        `Expected real BiDi Ctrl+K to open unified modal (breeze-floating-urlbar="true"), got ${JSON.stringify(modal.floatingAttr)}`
       );
       assert.equal(
         modal.hasStandaloneCommandBar,
@@ -1087,11 +1240,13 @@ export async function runEvalHumanMotionAndRoundtrip() {
       );
 
       return {
+        triggerMode: 'bidi-ctrl-k',
         modal,
         hiddenWhileOpen,
         restoredAfterEsc,
         latencyP50Ms: latencyMs.openFloatingUrlBarP50,
         latencyP95Ms: latencyMs.openFloatingUrlBarP95,
+        latencyP95CeilingMs: OPEN_FLOATING_URLBAR_P95_CEILING_MS,
         latencyTrialsMs: trials,
       };
     });
@@ -1109,6 +1264,7 @@ export async function runEvalHumanMotionAndRoundtrip() {
       'test-profiles',
       `eval-roundtrip-${roundtripId}`
     );
+    const personalHomeUrl = `${fixture.url}/personal-home`;
     const workDocUrl = `${fixture.url}/work-doc`;
     const isBuiltBreeze = mode === 'built-breeze';
     let evalWorkId = null;
@@ -1135,15 +1291,21 @@ export async function runEvalHumanMotionAndRoundtrip() {
         const modSpec1 = (name) => JSON.stringify(`${moduleBase1}${name}`);
         await ensureBreezeReady(gecko1, moduleBase1, { isBuiltBreeze });
 
-        // Pin initial tab in Personal, create "EvalWork" Space, and open /work-doc inside it
+        // Navigate initial Personal tab to /personal-home, pin it via native gBrowser.pinTab(),
+        // then create & switch to "EvalWork" Space (relying solely on normal BreezeSpaces persistence).
+        const initCtx = await getSelectedContentContext(gecko1);
+        await gecko1.navigate(initCtx, personalHomeUrl);
+        const homeRes = await waitForChromeUrl(gecko1, '/personal-home', 6000);
+        assert.equal(homeRes.matched, true, `Expected /personal-home loaded in Process 1, got ${homeRes.spec}`);
+
         const p1SetupRaw = await gecko1.chromeEval(`(async () => {
           const spacesMod = ChromeUtils.importESModule(${modSpec1('BreezeSpaces.sys.mjs')});
           Services.prefs.setBoolPref("breeze.spaces.enabled", true);
           const initialTab = window.gBrowser.selectedTab;
-          spacesMod.setTabSpaceId(window, initialTab, ${JSON.stringify(DEFAULT_SPACE_ID)});
           if (!initialTab.pinned) {
             window.gBrowser.pinTab(initialTab);
           }
+          const initialSpaceId = spacesMod.getTabSpaceId(window, initialTab, null);
 
           const created = spacesMod.createAndSwitchSpace(window, {
             name: "EvalWork",
@@ -1157,6 +1319,7 @@ export async function runEvalHumanMotionAndRoundtrip() {
           return JSON.stringify({
             evalWorkId: created.id,
             personalPinned: Boolean(initialTab.pinned),
+            initialSpaceId,
             activeTabCount: window.gBrowser.tabs.length,
           });
         })()`, { awaitPromise: true });
@@ -1164,24 +1327,32 @@ export async function runEvalHumanMotionAndRoundtrip() {
         evalWorkId = p1Setup.evalWorkId;
         assert.ok(evalWorkId, 'Expected valid EvalWork space ID');
         assert.equal(p1Setup.personalPinned, true, 'Expected Personal tab to be pinned');
+        assert.equal(
+          p1Setup.initialSpaceId,
+          DEFAULT_SPACE_ID,
+          `Expected initial pinned tab to naturally belong to Personal (${DEFAULT_SPACE_ID}), got ${JSON.stringify(p1Setup.initialSpaceId)}`
+        );
 
         const workCtx = await getSelectedContentContext(gecko1, 'about:newtab');
         await gecko1.navigate(workCtx, workDocUrl);
         const navRes = await waitForChromeUrl(gecko1, '/work-doc', 6000);
         assert.equal(navRes.matched, true, `Expected /work-doc loaded in Process 1, got ${navRes.spec}`);
 
-        // Flush SessionStore state & prefs cleanly to disk before closing Process 1
-        await gecko1.chromeEval(`(async () => {
-          const spacesMod = ChromeUtils.importESModule(${modSpec1('BreezeSpaces.sys.mjs')});
+        // Verify normal BreezeSpaces APIs already persisted SessionStore values (do NOT overwrite before quit)
+        // and flush SessionStore state & prefs cleanly to disk.
+        const p1PersistedRaw = await gecko1.chromeEval(`(async () => {
+          const ss = window.SessionStore;
           const workTab = window.gBrowser.selectedTab;
-          spacesMod.setTabSpaceId(window, workTab, ${JSON.stringify(evalWorkId)});
-          window.SessionStore?.setCustomWindowValue?.(
-            window,
-            ${JSON.stringify(WIN_SPACE_VALUE_KEY)},
-            ${JSON.stringify(evalWorkId)}
-          );
-          if (typeof window.SessionStore?.getBrowserState === "function") {
-            window.SessionStore.getBrowserState();
+          const persistedWinSpace =
+            typeof ss?.getCustomWindowValue === "function"
+              ? ss.getCustomWindowValue(window, ${JSON.stringify(WIN_SPACE_VALUE_KEY)})
+              : null;
+          const persistedWorkTabSpace =
+            typeof ss?.getCustomTabValue === "function"
+              ? ss.getCustomTabValue(workTab, ${JSON.stringify(TAB_SPACE_VALUE_KEY)})
+              : null;
+          if (typeof ss?.getBrowserState === "function") {
+            ss.getBrowserState();
           }
           try {
             const { SessionSaver } = ChromeUtils.importESModule(
@@ -1191,8 +1362,19 @@ export async function runEvalHumanMotionAndRoundtrip() {
           } catch {}
           Services.prefs.savePrefFile(null);
           await new Promise((r) => setTimeout(r, 800));
-          return true;
+          return JSON.stringify({ persistedWinSpace, persistedWorkTabSpace });
         })()`, { awaitPromise: true });
+        const p1Persisted = JSON.parse(p1PersistedRaw);
+        assert.equal(
+          p1Persisted.persistedWinSpace,
+          evalWorkId,
+          `Expected createAndSwitchSpace to persist WIN_SPACE_VALUE_KEY === "${evalWorkId}", got ${JSON.stringify(p1Persisted.persistedWinSpace)}`
+        );
+        assert.equal(
+          p1Persisted.persistedWorkTabSpace,
+          evalWorkId,
+          `Expected openTabInSpace to persist TAB_SPACE_VALUE_KEY === "${evalWorkId}", got ${JSON.stringify(p1Persisted.persistedWorkTabSpace)}`
+        );
         // Trigger clean application shutdown so Firefox writes sessionstore.jsonlz4 cleanly
         await gecko1.chromeEval(`(() => {
           try {
@@ -1260,16 +1442,22 @@ export async function runEvalHumanMotionAndRoundtrip() {
 
           const tabs = Array.from(window.gBrowser?.tabs || []).map((tab) => {
             let ssSpaceId = null;
+            let pinHomeUrl = null;
             try {
               ssSpaceId =
                 typeof ss?.getCustomTabValue === "function"
                   ? ss.getCustomTabValue(tab, ${JSON.stringify(TAB_SPACE_VALUE_KEY)})
+                  : null;
+              pinHomeUrl =
+                typeof ss?.getCustomTabValue === "function"
+                  ? ss.getCustomTabValue(tab, ${JSON.stringify(PIN_HOME_URL_KEY)})
                   : null;
             } catch {}
             return {
               url: tab.linkedBrowser?.currentURI?.spec || "",
               pinned: Boolean(tab.pinned),
               ssSpaceId: ssSpaceId || "",
+              pinHomeUrl: pinHomeUrl || "",
               attrSpaceId: tab.getAttribute(${JSON.stringify(TAB_SPACE_VALUE_KEY)}) || "",
             };
           });
@@ -1300,12 +1488,23 @@ export async function runEvalHumanMotionAndRoundtrip() {
           workTab,
           `Expected restored tab with SessionStore.getCustomTabValue("${TAB_SPACE_VALUE_KEY}") === "${evalWorkId}" and url containing "/work-doc", got tabs=${JSON.stringify(p2.tabs)}`
         );
+        const pinnedPersonalTab = p2.tabs.find(
+          (t) =>
+            t.pinned === true &&
+            t.url.includes('/personal-home') &&
+            t.ssSpaceId === DEFAULT_SPACE_ID
+        );
+        assert.ok(
+          pinnedPersonalTab,
+          `Expected restored pinned tab with pinned===true, url containing "/personal-home", and Personal Space assignment (${DEFAULT_SPACE_ID}), got tabs=${JSON.stringify(p2.tabs)}`
+        );
 
         return {
           evalWorkId,
           restoredWinSpace: p2.restoredWinSpace,
           restoredWorkTab: workTab,
-          pinnedTabRestored: p2.tabs.some((t) => t.pinned),
+          restoredPinnedPersonalTab: pinnedPersonalTab,
+          pinnedTabRestored: Boolean(pinnedPersonalTab),
           tabCount: p2.tabs.length,
           spaceNames: p2.spaceNames,
         };
@@ -1334,8 +1533,8 @@ export async function runEvalHumanMotionAndRoundtrip() {
 
 const isCli = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isCli) {
-  const { jsonOut } = parseArgs(process.argv.slice(2));
-  const report = await runEvalHumanMotionAndRoundtrip();
+  const { jsonOut, strictTransport } = parseArgs(process.argv.slice(2));
+  const report = await runEvalHumanMotionAndRoundtrip({ strictTransport });
   const payload = `${JSON.stringify(report, null, 2)}\n`;
   if (jsonOut) {
     fs.mkdirSync(path.dirname(path.resolve(jsonOut)), { recursive: true });

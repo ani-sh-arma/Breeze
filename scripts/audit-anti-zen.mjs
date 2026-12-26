@@ -597,6 +597,126 @@ function extractParenCallArgs(codeOnly, openParenIdx) {
   return splitTopLevel(inner, ',');
 }
 
+function evalNumericExpr(exprStr) {
+  const s = (exprStr || '').trim();
+  if (!s) return null;
+  const tokens = [];
+  let i = 0;
+  while (i < s.length) {
+    if (/\s/.test(s[i])) {
+      i++;
+      continue;
+    }
+    const rest = s.slice(i);
+    const numMatch = rest.match(/^(?:\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?|\.\d+(?:_\d+)*)(?:[eE][+-]?\d+)?/);
+    if (numMatch) {
+      tokens.push({ type: 'num', value: Number(numMatch[0].replace(/_/g, '')) });
+      i += numMatch[0].length;
+      continue;
+    }
+    if ('+-*/()'.includes(s[i])) {
+      tokens.push({ type: s[i] });
+      i++;
+      continue;
+    }
+    return null;
+  }
+  if (tokens.length === 0) return null;
+
+  let pos = 0;
+  const parseExpr = () => {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (pos < tokens.length && (tokens[pos].type === '+' || tokens[pos].type === '-')) {
+      const op = tokens[pos++].type;
+      const right = parseTerm();
+      if (right === null) return null;
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  };
+  const parseTerm = () => {
+    let left = parseFactor();
+    if (left === null) return null;
+    while (pos < tokens.length && (tokens[pos].type === '*' || tokens[pos].type === '/')) {
+      const op = tokens[pos++].type;
+      const right = parseFactor();
+      if (right === null || (op === '/' && right === 0)) return null;
+      left = op === '*' ? left * right : left / right;
+    }
+    return left;
+  };
+  const parseFactor = () => {
+    if (pos >= tokens.length) return null;
+    const tok = tokens[pos];
+    if (tok.type === '+' || tok.type === '-') {
+      pos++;
+      const v = parseFactor();
+      return v === null ? null : tok.type === '-' ? -v : v;
+    }
+    if (tok.type === '(') {
+      pos++;
+      const v = parseExpr();
+      if (v === null || pos >= tokens.length || tokens[pos].type !== ')') return null;
+      pos++;
+      return v;
+    }
+    if (tok.type === 'num') {
+      pos++;
+      return tok.value;
+    }
+    return null;
+  };
+
+  const result = parseExpr();
+  if (result === null || pos !== tokens.length || !Number.isFinite(result)) return null;
+  return result;
+}
+
+function extractBraceBlock(code, openBraceIdx) {
+  let depth = 1;
+  let i = openBraceIdx + 1;
+  while (i < code.length && depth > 0) {
+    if (code[i] === '{') depth++;
+    else if (code[i] === '}') depth--;
+    i++;
+  }
+  return depth === 0 ? code.slice(openBraceIdx + 1, i - 1) : '';
+}
+
+function findClosingParen(code, openParenIdx) {
+  let depth = 1;
+  let i = openParenIdx + 1;
+  while (i < code.length && depth > 0) {
+    if (code[i] === '(') depth++;
+    else if (code[i] === ')') depth--;
+    i++;
+  }
+  return depth === 0 ? i - 1 : -1;
+}
+
+function findNamedFunctionBodies(code, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const bodies = [];
+  const sigRe = new RegExp(
+    `(?:\\bfunction\\s+${escaped}\\s*\\(|\\b(?:const|let|var)\\s+${escaped}\\s*=\\s*(?:async\\s+)?(?:function(?:\\s+${escaped})?\\s*\\(|\\()|(?:^|[;{},\\n])\\s*(?:async\\s+)?${escaped}\\s*\\()`,
+    'gm'
+  );
+  for (const m of code.matchAll(sigRe)) {
+    const parenIdx = code.indexOf('(', m.index);
+    if (parenIdx === -1) continue;
+    const closeParenIdx = findClosingParen(code, parenIdx);
+    if (closeParenIdx === -1) continue;
+    const after = code.slice(closeParenIdx + 1).match(/^\s*(?:=>\s*)?\{/);
+    if (!after) continue;
+    const openBraceIdx = closeParenIdx + 1 + after[0].length - 1;
+    bodies.push(extractBraceBlock(code, openBraceIdx));
+  }
+  return bodies;
+}
+
+const RAF_CALL_RE = /\brequestAnimationFrame\s*(?:\?\.)?\s*\(/;
+
 export function auditChromeJsText(text, relPath) {
   const issues = [];
   const isTestFile = /(?:^|\/)test\//.test(relPath);
@@ -612,22 +732,60 @@ export function auditChromeJsText(text, relPath) {
   }
 
   const unsafePatterns = [
-    { rule: 'security/no-innerhtml', re: /\.\s*(?:innerHTML|outerHTML)\s*=/g, msg: 'innerHTML/outerHTML assignment is banned in privileged chrome' },
-    { rule: 'security/no-insert-adjacent-html', re: /\binsertAdjacentHTML\s*\(/g, msg: 'insertAdjacentHTML is banned in privileged chrome' },
-    { rule: 'security/no-document-write', re: /\bdocument\.write(?:ln)?\s*\(/g, msg: 'document.write is banned in privileged chrome' },
-    { rule: 'security/no-contextual-fragment', re: /\bcreateContextualFragment\s*\(/g, msg: 'createContextualFragment is banned in privileged chrome' },
-    { rule: 'security/no-domparser-html', re: /\bparseFromString\s*\(/g, msg: 'DOMParser.parseFromString is banned in privileged chrome' },
-    { rule: 'security/no-eval', re: /\beval\s*\(/g, msg: 'eval() is banned in privileged chrome' },
-    { rule: 'security/no-eval-in-sandbox', re: /\b(?:Cu|Components\.utils)\.evalInSandbox\s*\(/g, msg: 'evalInSandbox is banned in privileged chrome' },
-    { rule: 'security/no-new-function', re: /\bnew\s+Function\s*\(/g, msg: 'new Function() is banned in privileged chrome' },
+    {
+      rule: 'security/no-innerhtml',
+      re: /(?:\?\.|\.)\s*(?:innerHTML|outerHTML)\s*\+?=(?!=)/g,
+      msg: 'innerHTML/outerHTML assignment is banned in privileged chrome',
+    },
+    {
+      rule: 'security/no-innerhtml',
+      source: commentsStripped,
+      re: /(?:\?\.)?\[\s*(?:"(?:innerHTML|outerHTML)"|'(?:innerHTML|outerHTML)'|`(?:innerHTML|outerHTML)`)\s*\]\s*\+?=(?!=)/g,
+      msg: 'innerHTML/outerHTML bracket assignment is banned in privileged chrome',
+    },
+    {
+      rule: 'security/no-insert-adjacent-html',
+      re: /\binsertAdjacentHTML\s*(?:\?\.)?\s*\(/g,
+      msg: 'insertAdjacentHTML is banned in privileged chrome',
+    },
+    {
+      rule: 'security/no-document-write',
+      re: /\bdocument\s*(?:\?\.|\.)\s*write(?:ln)?\s*(?:\?\.)?\s*\(/g,
+      msg: 'document.write is banned in privileged chrome',
+    },
+    {
+      rule: 'security/no-contextual-fragment',
+      re: /\bcreateContextualFragment\s*(?:\?\.)?\s*\(/g,
+      msg: 'createContextualFragment is banned in privileged chrome',
+    },
+    {
+      rule: 'security/no-domparser-html',
+      re: /\bparseFromString\s*(?:\?\.)?\s*\(/g,
+      msg: 'DOMParser.parseFromString is banned in privileged chrome',
+    },
+    {
+      rule: 'security/no-eval',
+      re: /\beval\s*(?:\?\.)?\s*\(/g,
+      msg: 'eval() is banned in privileged chrome',
+    },
+    {
+      rule: 'security/no-eval-in-sandbox',
+      re: /\b(?:Cu|Components\.utils)\s*(?:\?\.|\.)\s*evalInSandbox\s*(?:\?\.)?\s*\(/g,
+      msg: 'evalInSandbox is banned in privileged chrome',
+    },
+    {
+      rule: 'security/no-new-function',
+      re: /\bnew\s+Function\s*\(/g,
+      msg: 'new Function() is banned in privileged chrome',
+    },
   ];
 
-  for (const { rule, re, msg } of unsafePatterns) {
-    for (const m of codeOnly.matchAll(re)) {
+  for (const { rule, re, msg, source = codeOnly } of unsafePatterns) {
+    for (const m of source.matchAll(re)) {
       issues.push({
         rule,
         file: relPath,
-        line: lineNumberAt(codeOnly, m.index),
+        line: lineNumberAt(source, m.index),
         message: msg,
       });
     }
@@ -637,12 +795,14 @@ export function auditChromeJsText(text, relPath) {
   for (const m of codeOnly.matchAll(/\bsetInterval\s*\(/g)) {
     const args = extractParenCallArgs(codeOnly, m.index + m[0].length - 1);
     const delayStr = (args[1] || '').trim();
-    if (/^\d+$/.test(delayStr) && Number.parseInt(delayStr, 10) < 5000) {
+    const delayMs = evalNumericExpr(delayStr);
+    if (delayMs !== null && delayMs < 5000) {
+      const shown = delayStr === String(delayMs) ? `${delayMs}ms` : `${delayStr} = ${delayMs}ms`;
       issues.push({
         rule: 'anti-zen/no-hot-polling',
         file: relPath,
         line: lineNumberAt(codeOnly, m.index),
-        message: `setInterval(${delayStr}ms) violates >= 5000ms chrome polling floor`,
+        message: `setInterval(${shown}) violates >= 5000ms chrome polling floor`,
       });
     }
   }
@@ -651,19 +811,57 @@ export function auditChromeJsText(text, relPath) {
     const args = extractParenCallArgs(codeOnly, m.index + m[0].length - 1);
     const delayStr = (args[1] || '').trim();
     const typeStr = (args[2] || '').trim();
-    if (/TYPE_REPEATING/.test(typeStr) && /^\d+$/.test(delayStr) && Number.parseInt(delayStr, 10) < 5000) {
+    const delayMs = evalNumericExpr(delayStr);
+    if (/TYPE_REPEATING/.test(typeStr) && delayMs !== null && delayMs < 5000) {
+      const shown = delayStr === String(delayMs) ? `${delayMs}ms` : `${delayStr} = ${delayMs}ms`;
       issues.push({
         rule: 'anti-zen/no-hot-polling',
         file: relPath,
         line: lineNumberAt(codeOnly, m.index),
-        message: `nsITimer.initWithCallback(${delayStr}ms, TYPE_REPEATING) violates >= 5000ms chrome polling floor`,
+        message: `nsITimer.initWithCallback(${shown}, TYPE_REPEATING) violates >= 5000ms chrome polling floor`,
       });
+    }
+  }
+
+  // Continuous requestAnimationFrame loops in chrome *.sys.mjs (one-shot callbacks are permitted)
+  if (!isTestFile && /\.sys\.mjs$/.test(relPath)) {
+    for (const m of codeOnly.matchAll(/\brequestAnimationFrame\s*(?:\?\.)?\s*\(/g)) {
+      const args = extractParenCallArgs(codeOnly, m.index + m[0].length - 1);
+      const cbExpr = (args[0] || '').trim();
+      let isLoop = false;
+
+      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(cbExpr)) {
+        isLoop = findNamedFunctionBodies(codeOnly, cbExpr).some((body) => RAF_CALL_RE.test(body));
+      } else {
+        const thisMethodMatch = cbExpr.match(/^this\.([A-Za-z_$][A-Za-z0-9_$]*)$/) ||
+          cbExpr.match(/^(?:\(\s*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>\s*this\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/);
+        if (thisMethodMatch) {
+          isLoop = findNamedFunctionBodies(codeOnly, thisMethodMatch[1]).some((body) => RAF_CALL_RE.test(body));
+        } else {
+          const namedFnMatch = cbExpr.match(/^function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/);
+          if (namedFnMatch) {
+            const braceIdx = cbExpr.indexOf('{');
+            if (braceIdx !== -1 && RAF_CALL_RE.test(extractBraceBlock(cbExpr, braceIdx))) {
+              isLoop = true;
+            }
+          }
+        }
+      }
+
+      if (isLoop) {
+        issues.push({
+          rule: 'anti-zen/no-raf-loop',
+          file: relPath,
+          line: lineNumberAt(codeOnly, m.index),
+          message: 'Continuous requestAnimationFrame loop is banned in chrome *.sys.mjs (use event-driven updates or one-shot rAF)',
+        });
+      }
     }
   }
 
   // Mandatory AbortController signal or { once: true } for every addEventListener in chrome JS
   if (!isTestFile) {
-    for (const m of codeOnly.matchAll(/\.addEventListener\s*\(/g)) {
+    for (const m of codeOnly.matchAll(/(?:\?\.|\.)\s*addEventListener\s*(?:\?\.)?\s*\(/g)) {
       const args = extractParenCallArgs(codeOnly, m.index + m[0].length - 1);
       const opts = args[2] || '';
       const hasSignal = /\bsignal\s*:/.test(opts) || /\bonce\s*:\s*true\b/.test(opts);
@@ -788,14 +986,25 @@ export function auditPrefsMap(prefsMap, relPath = 'overlay/browser/app/profile/b
     }
   }
 
+  const optionalIfUnset = new Set(ANTI_ZEN_PREF_POLICY.optionalIfUnset || []);
   for (const [key, minVal] of Object.entries(ANTI_ZEN_PREF_POLICY.minInt)) {
     const entry = prefsMap.get(key);
-    if (!entry || typeof entry.value !== 'number' || entry.value < minVal) {
+    if (!entry) {
+      if (optionalIfUnset.has(key)) continue;
       issues.push({
         rule: 'security/pref-floor',
         file: relPath,
-        line: entry?.line ?? 1,
-        message: `Pref "${key}" must be >= ${minVal} (found ${JSON.stringify(entry?.value)})`,
+        line: 1,
+        message: `Pref "${key}" must be >= ${minVal} (found undefined)`,
+      });
+      continue;
+    }
+    if (typeof entry.value !== 'number' || entry.value < minVal) {
+      issues.push({
+        rule: 'security/pref-floor',
+        file: relPath,
+        line: entry.line,
+        message: `Pref "${key}" must be >= ${minVal} (found ${JSON.stringify(entry.value)})`,
       });
     }
   }

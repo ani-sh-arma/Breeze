@@ -5,12 +5,15 @@
  * Verifies Breeze's overlay contracts directly against the fetched upstream
  * Firefox source tree in `engine/`:
  *   1. Upstream Chrome API calls in `overlay/browser/components/breeze/*.sys.mjs`
+ *      and `content/breeze-preferences.js`, `content/breeze-welcome.js`
  *      against their defining modules in `engine/`.
  *   2. Upstream (non-`breeze.*`) pref keys in `overlay/browser/app/profile/breeze-prefs.js`
  *      against `firefox.js`, `all.js`, `StaticPrefList.yaml`, `branding/`, and `newtab/`.
  *   3. Assigned Firefox native CSS custom properties in `BreezeThemes.sys.mjs`
- *      (`buildThemeCssProperties`) and `content/breeze-chrome.css` against
- *      `engine/browser/themes/`, `engine/toolkit/themes/`, and `engine/browser/components/`.
+ *      (`buildThemeCssProperties`) and all 4 CSS files in `content/`
+ *      (`breeze-chrome.css`, `breeze-content.css`, `breeze-preferences.css`,
+ *      `breeze-welcome.css`) against `engine/browser/themes/`,
+ *      `engine/toolkit/themes/`, and `engine/browser/components/`.
  *
  * Usage:
  *   node scripts/eval-ff-contracts.mjs [--json-out=<path>]
@@ -26,7 +29,17 @@ import { PROJECT_ROOT, loadBreezePrefs } from './lib/breeze-prefs-parser.mjs';
 const ENGINE_DIR = path.join(PROJECT_ROOT, 'engine');
 const BREEZE_DIR = path.join(PROJECT_ROOT, 'overlay', 'browser', 'components', 'breeze');
 const BREEZE_THEMES_PATH = path.join(BREEZE_DIR, 'BreezeThemes.sys.mjs');
-const BREEZE_CHROME_CSS_PATH = path.join(BREEZE_DIR, 'content', 'breeze-chrome.css');
+const BREEZE_CONTENT_DIR = path.join(BREEZE_DIR, 'content');
+const BREEZE_EXTRA_JS_FILES = [
+  path.join(BREEZE_CONTENT_DIR, 'breeze-preferences.js'),
+  path.join(BREEZE_CONTENT_DIR, 'breeze-welcome.js'),
+];
+const BREEZE_CSS_FILES = [
+  path.join(BREEZE_CONTENT_DIR, 'breeze-chrome.css'),
+  path.join(BREEZE_CONTENT_DIR, 'breeze-content.css'),
+  path.join(BREEZE_CONTENT_DIR, 'breeze-preferences.css'),
+  path.join(BREEZE_CONTENT_DIR, 'breeze-welcome.css'),
+];
 
 /**
  * Upstream Firefox chrome singletons/objects and their defining source files.
@@ -89,6 +102,60 @@ const API_TARGETS = [
       'engine/browser/components/urlbar/content/UrlbarInput.mjs',
       'engine/browser/components/urlbar/content/UrlbarInputBase.mjs',
     ],
+    aliasMatchers: [],
+  },
+  {
+    name: 'PanelMultiView',
+    files: ['engine/browser/components/customizableui/PanelMultiView.sys.mjs'],
+    aliasMatchers: [
+      { alias: 'pmv', bindRe: /\b(?:const|let|var)\s+pmv\s*=\s*[^;\n]*\bPanelMultiView\b/ },
+    ],
+  },
+  {
+    name: 'PanelUI',
+    files: ['engine/browser/components/customizableui/content/panelUI.js'],
+    aliasMatchers: [
+      { alias: 'panelUI', bindRe: /\b(?:const|let|var)\s+panelUI\s*=\s*[^;\n]*\bPanelUI\b/ },
+    ],
+  },
+  {
+    name: 'BrowserAddonUI',
+    files: ['engine/browser/base/content/browser-addons.js'],
+    aliasMatchers: [],
+  },
+  {
+    name: 'PlacesUtils',
+    files: ['engine/toolkit/components/places/PlacesUtils.sys.mjs'],
+    aliasMatchers: [],
+  },
+  {
+    name: 'ContentBlockingAllowList',
+    files: ['engine/toolkit/components/antitracking/ContentBlockingAllowList.sys.mjs'],
+    aliasMatchers: [
+      {
+        alias: 'cbal',
+        bindRe: /\b(?:const|let|var)\s+cbal\s*=\s*[^;\n]*\b(?:getAllowListService|ContentBlockingAllowList)\b/,
+      },
+    ],
+  },
+  {
+    name: 'SearchService',
+    files: ['engine/toolkit/components/search/SearchService.sys.mjs'],
+    aliasMatchers: [],
+  },
+  {
+    name: 'MigrationUtils',
+    files: ['engine/browser/components/migration/MigrationUtils.sys.mjs'],
+    aliasMatchers: [],
+  },
+  {
+    name: 'Downloads',
+    files: ['engine/toolkit/components/downloads/Downloads.sys.mjs'],
+    aliasMatchers: [],
+  },
+  {
+    name: 'gBrowserInit',
+    files: ['engine/browser/base/content/browser-init.js'],
     aliasMatchers: [],
   },
 ];
@@ -399,8 +466,11 @@ function extractDefinedSymbols(rawSource) {
   }
 
   // 3. Direct object property assignments on well-known global objects (`BookmarkingUI.star =`, etc.)
-  const directAssignRe =
-    /\b(?:SessionStore|gBrowser|SidebarController|BrowserCommands|ContextualIdentityService|gUnifiedExtensions|BookmarkingUI|gURLBar)\.([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*=(?!=)/g;
+  const targetNamesPattern = API_TARGETS.map((t) => escapeRegExp(t.name)).join('|');
+  const directAssignRe = new RegExp(
+    `\\b(?:${targetNamesPattern})\\.([A-Za-z_$][A-Za-z0-9_$]*)[ \\t]*=(?!=)`,
+    'g'
+  );
   while ((m = directAssignRe.exec(code)) !== null) {
     symbols.add(m[1]);
   }
@@ -459,11 +529,13 @@ function runCheck1ApiContracts() {
     });
   }
 
-  const moduleFiles = fs
-    .readdirSync(BREEZE_DIR, { withFileTypes: true })
-    .filter((d) => d.isFile() && d.name.endsWith('.sys.mjs'))
-    .map((d) => path.join(BREEZE_DIR, d.name))
-    .sort();
+  const moduleFiles = [
+    ...fs
+      .readdirSync(BREEZE_DIR, { withFileTypes: true })
+      .filter((d) => d.isFile() && d.name.endsWith('.sys.mjs'))
+      .map((d) => path.join(BREEZE_DIR, d.name)),
+    ...BREEZE_EXTRA_JS_FILES.filter((abs) => fs.existsSync(abs)),
+  ].sort();
 
   const failures = [];
   const guardedFallbacks = [];
@@ -866,9 +938,10 @@ function findMatchingTokensWithNode(tokens, absDirs) {
 
 function runCheck3CssTokenContracts() {
   const start = performance.now();
+  const cssFiles = BREEZE_CSS_FILES.filter((abs) => fs.existsSync(abs));
   const occurrences = [
     ...extractThemeCssVars(BREEZE_THEMES_PATH),
-    ...extractChromeCssVars(BREEZE_CHROME_CSS_PATH),
+    ...cssFiles.flatMap((abs) => extractChromeCssVars(abs)),
   ];
 
   const byToken = new Map();
@@ -897,6 +970,7 @@ function runCheck3CssTokenContracts() {
   return {
     ok: failures.length === 0,
     durationMs: Math.round(performance.now() - start),
+    filesScanned: cssFiles.length + 1,
     uniqueTokensChecked: uniqueTokens.length,
     totalAssignmentsChecked: occurrences.length,
     searchDirs: CSS_TOKEN_SEARCH_DIRS,

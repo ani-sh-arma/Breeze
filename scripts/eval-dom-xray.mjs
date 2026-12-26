@@ -53,6 +53,13 @@ const ERROR_CONSOLE_PATTERNS = [
   { key: 'TypeError', regex: /TypeError:/ },
   { key: 'ReferenceError', regex: /ReferenceError:/ },
   { key: 'SyntaxError', regex: /SyntaxError:/ },
+  { key: 'NS_ERROR', regex: /NS_ERROR_/ },
+  { key: 'SecurityError', regex: /SecurityError/ },
+  { key: 'DOMException', regex: /DOMException/ },
+  { key: 'Uncaught', regex: /\bUncaught\b/ },
+  { key: 'ContentSecurityPolicy', regex: /Content-Security-Policy/i },
+  { key: 'MissingTranslation', regex: /Missing translation/i },
+  { key: 'L10nError', regex: /\bL10n\b.*(?:error|fail|missing)|Fluent.*(?:error|fail|missing)/i },
   { key: 'JSWindowActorParent', regex: /JSWindowActorParent/ },
   { key: 'BreezeInitFailed', regex: /BreezeInit failed/ },
   { key: 'BreezeFailed', regex: /Breeze.*failed/i },
@@ -69,6 +76,10 @@ const DEFAULT_MOZILLA_SHORTCUT_PATTERNS = [
   /\bNDTV\b/i,
   /\bReddit\b/i,
   /\bYouTube\b/i,
+  /\bWikipedia\b/i,
+  /\bAmazon\b/i,
+  /\bFacebook\b/i,
+  /\bBing\b/i,
 ];
 
 const XRAY_STATES = [
@@ -80,6 +91,7 @@ const XRAY_STATES = [
     sidebarVisibility: 'always-show',
     revealSidebar: false,
     positionStart: true,
+    sidebarWidth: 'm',
   },
   {
     name: 'light-docked',
@@ -89,6 +101,27 @@ const XRAY_STATES = [
     sidebarVisibility: 'always-show',
     revealSidebar: false,
     positionStart: true,
+    sidebarWidth: 'm',
+  },
+  {
+    name: 'dark-right-docked',
+    look: 'dark',
+    verticalTabs: true,
+    compactToolbar: false,
+    sidebarVisibility: 'always-show',
+    revealSidebar: false,
+    positionStart: false,
+    sidebarWidth: 'm',
+  },
+  {
+    name: 'dark-narrow-s',
+    look: 'dark',
+    verticalTabs: true,
+    compactToolbar: false,
+    sidebarVisibility: 'always-show',
+    revealSidebar: false,
+    positionStart: true,
+    sidebarWidth: 's',
   },
   {
     name: 'dark-compact-revealed',
@@ -98,6 +131,7 @@ const XRAY_STATES = [
     sidebarVisibility: 'expand-on-hover',
     revealSidebar: true,
     positionStart: true,
+    sidebarWidth: 'm',
   },
   {
     name: 'light-compact-revealed',
@@ -107,6 +141,7 @@ const XRAY_STATES = [
     sidebarVisibility: 'expand-on-hover',
     revealSidebar: true,
     positionStart: true,
+    sidebarWidth: 'm',
   },
   {
     name: 'top-strip-dark',
@@ -116,6 +151,7 @@ const XRAY_STATES = [
     sidebarVisibility: 'always-show',
     revealSidebar: false,
     positionStart: true,
+    sidebarWidth: 'm',
   },
 ];
 
@@ -260,7 +296,7 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
     const LOOK = ${JSON.stringify(look)};
     const IS_VERTICAL = ${JSON.stringify(isVertical)};
     const OVERLAP_THRESHOLD = 1.5;
-    const BASE_CANVAS = LOOK === "light" ? [255, 255, 255] : [13, 17, 23];
+    const FALLBACK_CANVAS = LOOK === "light" ? [255, 255, 255] : [13, 17, 23];
 
     const doc = window.document;
     const round1 = (n) => Math.round(n * 10) / 10;
@@ -400,7 +436,30 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
       return 0.2126 * toLinear(rgb.r) + 0.7152 * toLinear(rgb.g) + 0.0722 * toLinear(rgb.b);
     }
 
-    function computeContrast(el) {
+    function resolveThemeBaseCanvas() {
+      const root = doc.documentElement;
+      const fallback = { r: FALLBACK_CANVAS[0], g: FALLBACK_CANVAS[1], b: FALLBACK_CANVAS[2], a: 1 };
+      const candidates = [
+        { source: "#navigator-toolbox.backgroundColor", raw: doc.getElementById("navigator-toolbox") ? window.getComputedStyle(doc.getElementById("navigator-toolbox")).backgroundColor : "" },
+        { source: ":root.backgroundColor", raw: root ? window.getComputedStyle(root).backgroundColor : "" },
+        { source: ":root.--lwt-accent-color", raw: root ? window.getComputedStyle(root).getPropertyValue("--lwt-accent-color") : "" },
+        { source: ":root.--toolbar-bgcolor", raw: root ? window.getComputedStyle(root).getPropertyValue("--toolbar-bgcolor") : "" },
+        { source: ":root.--sidebar-background-color", raw: root ? window.getComputedStyle(root).getPropertyValue("--sidebar-background-color") : "" },
+      ];
+      for (const c of candidates) {
+        const parsed = parseCssColor(c.raw);
+        if (parsed && parsed.a > 0) {
+          const rgb = parsed.a >= 0.99 ? { ...parsed, a: 1 } : compositeOver(parsed, fallback);
+          return { canvas: rgb, source: c.source };
+        }
+      }
+      return { canvas: fallback, source: "fallback:" + LOOK };
+    }
+
+    const themeCanvasInfo = resolveThemeBaseCanvas();
+    const BASE_CANVAS = themeCanvasInfo.canvas;
+
+    function walkBackground(el) {
       const chain = [];
       let cur = el;
       while (cur && cur.nodeType === 1) {
@@ -409,7 +468,7 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
       }
       chain.reverse(); // root -> leaf
 
-      let bg = { r: BASE_CANVAS[0], g: BASE_CANVAS[1], b: BASE_CANVAS[2], a: 1 };
+      let bg = { r: BASE_CANVAS.r, g: BASE_CANVAS.g, b: BASE_CANVAS.b, a: 1 };
       let opaqueBgIndex = -1;
       for (let i = 0; i < chain.length; i++) {
         const node = chain[i];
@@ -430,7 +489,6 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
         }
       }
 
-      // Apply opacity of el (and translucent ancestors above the opaque background) to fg
       let fgOpacity = 1;
       for (let i = opaqueBgIndex + 1; i < chain.length; i++) {
         const op = Number.parseFloat(window.getComputedStyle(chain[i]).opacity);
@@ -438,10 +496,15 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
           fgOpacity *= Math.max(0, Math.min(1, op));
         }
       }
+      return { bg, fgOpacity };
+    }
 
-      const rawFg = parseCssColor(window.getComputedStyle(el).color) || { r: 255, g: 255, b: 255, a: 1 };
+    function computeContrast(el, rawFgOverride = null, extraAlpha = 1) {
+      const { bg, fgOpacity } = walkBackground(el);
+      const rawFgString = rawFgOverride || window.getComputedStyle(el).color;
+      const rawFg = parseCssColor(rawFgString) || { r: 255, g: 255, b: 255, a: 1 };
       const fg = compositeOver(
-        { r: rawFg.r, g: rawFg.g, b: rawFg.b, a: rawFg.a * fgOpacity },
+        { r: rawFg.r, g: rawFg.g, b: rawFg.b, a: rawFg.a * fgOpacity * extraAlpha },
         bg
       );
 
@@ -453,9 +516,40 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
         ratio: round2(ratio),
         fg: [Math.round(fg.r), Math.round(fg.g), Math.round(fg.b)],
         bg: [Math.round(bg.r), Math.round(bg.g), Math.round(bg.b)],
-        rawFgColor: window.getComputedStyle(el).color,
-        fgOpacity: round2(fgOpacity),
+        rawFgColor: rawFgString,
+        fgOpacity: round2(fgOpacity * extraAlpha),
       };
+    }
+
+    function resolveSvgPaint(svgEl) {
+      const shapes = Array.from(svgEl.querySelectorAll("path, circle, rect, line, polyline, polygon"));
+      const nodesToCheck = shapes.length > 0 ? shapes : [svgEl];
+      const svgColor = window.getComputedStyle(svgEl).color;
+
+      for (const node of nodesToCheck) {
+        const cs = window.getComputedStyle(node);
+        const strokeRaw = (cs.stroke || "").trim();
+        const strokeOp = Number.parseFloat(cs.strokeOpacity);
+        const sAlpha = Number.isFinite(strokeOp) ? Math.max(0, Math.min(1, strokeOp)) : 1;
+        if (strokeRaw && strokeRaw !== "none" && sAlpha > 0) {
+          const resolved = strokeRaw.toLowerCase() === "currentcolor" ? (cs.color || svgColor) : strokeRaw;
+          const parsed = parseCssColor(resolved);
+          if (parsed && parsed.a * sAlpha > 0.01) {
+            return { color: resolved, alpha: sAlpha, channel: "stroke" };
+          }
+        }
+        const fillRaw = (cs.fill || "").trim();
+        const fillOp = Number.parseFloat(cs.fillOpacity);
+        const fAlpha = Number.isFinite(fillOp) ? Math.max(0, Math.min(1, fillOp)) : 1;
+        if (fillRaw && fillRaw !== "none" && fAlpha > 0) {
+          const resolved = fillRaw.toLowerCase() === "currentcolor" ? (cs.color || svgColor) : fillRaw;
+          const parsed = parseCssColor(resolved);
+          if (parsed && parsed.a * fAlpha > 0.01) {
+            return { color: resolved, alpha: fAlpha, channel: "fill" };
+          }
+        }
+      }
+      return { color: svgColor, alpha: 1, channel: "color" };
     }
 
     function checkPairwiseCollisions(scopeLabel, elements, skipNested = true) {
@@ -491,6 +585,19 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
     // -----------------------------------------------------------------------
     const collisions = [];
     const collisionScopes = [];
+    let totalCollisionPairsChecked = 0;
+
+    const recordCollisionScope = (scopeLabel, elements, skipNested = true) => {
+      const res = checkPairwiseCollisions(scopeLabel, elements, skipNested);
+      totalCollisionPairsChecked += res.pairCount;
+      collisionScopes.push({
+        scope: scopeLabel,
+        visibleCount: res.visibleCount,
+        pairCount: res.pairCount,
+        collisionCount: res.collisions.length,
+      });
+      collisions.push(...res.collisions);
+    };
 
     const tabs = Array.from(doc.querySelectorAll(".tabbrowser-tab")).filter((t) => isTrulyVisible(t));
     const tabSubSelectors = [".tab-icon-stack", ".tab-label-container", ".tab-close-button", ".tab-context-line"];
@@ -502,46 +609,84 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
         if (el) parts.push(el);
       }
       const isSelected = tab.selected || tab.hasAttribute("selected");
-      const res = checkPairwiseCollisions(
+      recordCollisionScope(
         "tab[" + idx + (isSelected ? ":selected" : ":inactive") + "]",
         parts,
         true
       );
-      collisionScopes.push({ scope: "tab[" + idx + "]", visibleCount: res.visibleCount, collisionCount: res.collisions.length });
-      collisions.push(...res.collisions);
     }
 
     if (IS_VERTICAL) {
-      const navRow = doc.querySelector("#breeze-sidebar-urlbar .breeze-sb-nav-row");
-      if (navRow && isTrulyVisible(navRow)) {
-        const navBtns = Array.from(navRow.querySelectorAll(":scope > button"));
-        const res = checkPairwiseCollisions("#breeze-sidebar-urlbar .breeze-sb-nav-row", navBtns, true);
-        collisionScopes.push({ scope: "breeze-sb-nav-row", visibleCount: res.visibleCount, collisionCount: res.collisions.length });
-        collisions.push(...res.collisions);
+      const sbUrlbar = doc.getElementById("breeze-sidebar-urlbar");
+      if (sbUrlbar && isTrulyVisible(sbUrlbar)) {
+        const sbRows = Array.from(
+          sbUrlbar.querySelectorAll(":scope > .breeze-sb-nav-row, :scope > .breeze-sb-url-row, :scope > .breeze-sb-ext-strip, :scope > .breeze-sb-private-badge")
+        );
+        if (sbRows.length > 1) {
+          recordCollisionScope("#breeze-sidebar-urlbar:rows", sbRows, true);
+        }
+
+        const navRow = sbUrlbar.querySelector(".breeze-sb-nav-row");
+        if (navRow && isTrulyVisible(navRow)) {
+          const navBtns = Array.from(navRow.querySelectorAll(":scope > button"));
+          recordCollisionScope("#breeze-sidebar-urlbar .breeze-sb-nav-row", navBtns, true);
+        }
+
+        const urlRow = sbUrlbar.querySelector(".breeze-sb-url-row");
+        if (urlRow && isTrulyVisible(urlRow)) {
+          const urlBtns = Array.from(urlRow.querySelectorAll(":scope > button"));
+          recordCollisionScope("#breeze-sidebar-urlbar .breeze-sb-url-row", urlBtns, true);
+        }
+
+        const extStrip = sbUrlbar.querySelector("#breeze-sb-ext-strip");
+        if (extStrip && isTrulyVisible(extStrip)) {
+          const extBtns = Array.from(extStrip.querySelectorAll(":scope > button"));
+          if (extBtns.length > 1) {
+            recordCollisionScope("#breeze-sidebar-urlbar #breeze-sb-ext-strip", extBtns, true);
+          }
+        }
       }
 
-      const urlRow = doc.querySelector("#breeze-sidebar-urlbar .breeze-sb-url-row");
-      if (urlRow && isTrulyVisible(urlRow)) {
-        const urlBtns = Array.from(urlRow.querySelectorAll(":scope > button"));
-        const res = checkPairwiseCollisions("#breeze-sidebar-urlbar .breeze-sb-url-row", urlBtns, true);
-        collisionScopes.push({ scope: "breeze-sb-url-row", visibleCount: res.visibleCount, collisionCount: res.collisions.length });
-        collisions.push(...res.collisions);
+      const spaceHeader = doc.getElementById("breeze-space-header");
+      if (spaceHeader && isTrulyVisible(spaceHeader)) {
+        const headerControls = Array.from(spaceHeader.querySelectorAll(":scope > .breeze-space-header-main, :scope > .breeze-space-tab-count"));
+        if (headerControls.length > 1) {
+          recordCollisionScope("#breeze-space-header", headerControls, true);
+        }
+        const headerMain = spaceHeader.querySelector(".breeze-space-header-main");
+        if (headerMain && isTrulyVisible(headerMain)) {
+          const mainParts = Array.from(headerMain.querySelectorAll(":scope > span"));
+          if (mainParts.length > 1) {
+            recordCollisionScope("#breeze-space-header .breeze-space-header-main", mainParts, true);
+          }
+        }
       }
 
       const spaceDock = doc.getElementById("breeze-space-dock");
       if (spaceDock && isTrulyVisible(spaceDock)) {
         const dockBtns = Array.from(spaceDock.querySelectorAll(".breeze-space-tablist > button, :scope > button"));
-        const res = checkPairwiseCollisions("#breeze-space-dock", dockBtns, true);
-        collisionScopes.push({ scope: "breeze-space-dock", visibleCount: res.visibleCount, collisionCount: res.collisions.length });
-        collisions.push(...res.collisions);
+        recordCollisionScope("#breeze-space-dock", dockBtns, true);
+      }
+    }
+
+    const topBar = doc.getElementById("breeze-top-window-bar");
+    if (topBar && isTrulyVisible(topBar)) {
+      const topBarSections = Array.from(topBar.querySelectorAll(":scope > .breeze-top-bar-drag, :scope > .breeze-top-bar-controls"));
+      if (topBarSections.length > 1) {
+        recordCollisionScope("#breeze-top-window-bar", topBarSections, true);
+      }
+      const topBarBtns = Array.from(topBar.querySelectorAll(".breeze-top-bar-controls > button"));
+      if (topBarBtns.length > 1) {
+        recordCollisionScope("#breeze-top-window-bar .breeze-top-bar-controls", topBarBtns, true);
       }
     }
 
     // -----------------------------------------------------------------------
-    // 2. True Rendered Computed Contrast Audit (WCAG AA)
+    // 2. True Rendered Computed Contrast Audit (WCAG AA + SVG UI Icons >= 3.0)
     // -----------------------------------------------------------------------
     const contrastResults = [];
     const contrastViolations = [];
+    let svgIconsChecked = 0;
 
     const checkContrastTarget = (label, el, minRatio) => {
       if (!el || !isTrulyVisible(el)) return;
@@ -549,8 +694,32 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
       const metrics = computeContrast(el);
       const passed = metrics.ratio >= minRatio;
       const entry = {
+        kind: "text",
         target: label,
         text: text.slice(0, 60),
+        minRatio,
+        ratio: metrics.ratio,
+        fg: metrics.fg,
+        bg: metrics.bg,
+        fgOpacity: metrics.fgOpacity,
+        ok: passed,
+      };
+      contrastResults.push(entry);
+      if (!passed) {
+        contrastViolations.push(entry);
+      }
+    };
+
+    const checkSvgIconContrast = (label, svgEl, minRatio = 3.0) => {
+      if (!svgEl || !isTrulyVisible(svgEl)) return;
+      const paint = resolveSvgPaint(svgEl);
+      const metrics = computeContrast(svgEl, paint.color, paint.alpha);
+      const passed = metrics.ratio >= minRatio;
+      svgIconsChecked++;
+      const entry = {
+        kind: "svg-icon",
+        channel: paint.channel,
+        target: label,
         minRatio,
         ratio: metrics.ratio,
         fg: metrics.fg,
@@ -587,6 +756,59 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
         doc.querySelector("#breeze-space-header .breeze-space-header-title"),
         4.5
       );
+      checkContrastTarget(
+        "#breeze-space-header .breeze-space-tab-count",
+        doc.querySelector("#breeze-space-header .breeze-space-tab-count"),
+        4.5
+      );
+
+      const sbUrlbarForIcons = doc.getElementById("breeze-sidebar-urlbar");
+      if (sbUrlbarForIcons && isTrulyVisible(sbUrlbarForIcons)) {
+        const svgs = Array.from(sbUrlbarForIcons.querySelectorAll("button svg, #breeze-sb-url-icon svg"));
+        for (const svg of svgs) {
+          const owner = svg.closest("button, #breeze-sb-url-icon") || svg;
+          if (!isTrulyVisible(owner)) continue;
+          // Skip disabled buttons whose faded opacity intentionally indicates unavailable history action
+          if (owner.disabled || owner.getAttribute("disabled") === "true" || owner.getAttribute("aria-disabled") === "true") {
+            continue;
+          }
+          checkSvgIconContrast("icon:" + describeEl(owner), svg, 3.0);
+        }
+      }
+
+      const spaceDockForIcons = doc.getElementById("breeze-space-dock");
+      if (spaceDockForIcons && isTrulyVisible(spaceDockForIcons)) {
+        const svgs = Array.from(spaceDockForIcons.querySelectorAll("button svg"));
+        for (const svg of svgs) {
+          const owner = svg.closest("button") || svg;
+          if (!isTrulyVisible(owner)) continue;
+          checkSvgIconContrast("icon:" + describeEl(owner), svg, 3.0);
+        }
+      }
+    } else {
+      // Top-strip mode: audit visible native chrome input/button text so contrast floor is meaningful
+      const urlbarInput = doc.getElementById("urlbar-input");
+      if (urlbarInput && isTrulyVisible(urlbarInput)) {
+        checkContrastTarget("#urlbar-input", urlbarInput, 4.5);
+      }
+      for (const sel of ["#back-button", "#forward-button", "#reload-button", "#PanelUI-menu-button", "#tabs-newtab-button"]) {
+        const el = doc.querySelector(sel);
+        if (!el || !isTrulyVisible(el) || el.disabled || el.getAttribute("disabled") === "true") continue;
+        checkContrastTarget(sel, el, 3.0);
+      }
+    }
+
+    if (topBar && isTrulyVisible(topBar)) {
+      checkContrastTarget(
+        "#breeze-top-bar-title",
+        doc.getElementById("breeze-top-bar-title"),
+        4.5
+      );
+      for (const svg of Array.from(topBar.querySelectorAll("button svg"))) {
+        const owner = svg.closest("button") || svg;
+        if (!isTrulyVisible(owner)) continue;
+        checkSvgIconContrast("icon:" + describeEl(owner), svg, 3.0);
+      }
     }
 
     // -----------------------------------------------------------------------
@@ -595,34 +817,56 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
     const raycastResults = [];
     const raycastViolations = [];
 
+    const targets = [];
     if (IS_VERTICAL) {
       const sbUrlbar = doc.getElementById("breeze-sidebar-urlbar");
       const spaceDock = doc.getElementById("breeze-space-dock");
-      const targets = [
-        ...(sbUrlbar && isTrulyVisible(sbUrlbar) ? Array.from(sbUrlbar.querySelectorAll("button")) : []),
-        ...(spaceDock && isTrulyVisible(spaceDock) ? Array.from(spaceDock.querySelectorAll("button")) : []),
-      ];
+      if (sbUrlbar && isTrulyVisible(sbUrlbar)) {
+        targets.push(...Array.from(sbUrlbar.querySelectorAll("button")));
+      }
+      if (spaceDock && isTrulyVisible(spaceDock)) {
+        targets.push(...Array.from(spaceDock.querySelectorAll("button")));
+      }
+    } else {
+      for (const sel of [
+        "#back-button",
+        "#forward-button",
+        "#reload-button",
+        "#PanelUI-menu-button",
+        "#tabs-newtab-button",
+        "#sidebar-button",
+      ]) {
+        const el = doc.querySelector(sel);
+        if (el && isTrulyVisible(el)) targets.push(el);
+      }
+      for (const tab of tabs) {
+        const closeBtn = tab.querySelector(".tab-close-button");
+        if (closeBtn && isTrulyVisible(closeBtn)) targets.push(closeBtn);
+      }
+    }
+    if (topBar && isTrulyVisible(topBar)) {
+      targets.push(...Array.from(topBar.querySelectorAll("button")));
+    }
 
-      for (const btn of targets) {
-        if (!isTrulyVisible(btn)) continue;
-        const r = rectOf(btn);
-        const cx = r.left + r.width / 2;
-        const cy = r.top + r.height / 2;
-        if (cx < 0 || cy < 0 || cx >= window.innerWidth || cy >= window.innerHeight) {
-          continue;
-        }
-        const hit = doc.elementFromPoint(cx, cy);
-        const hitOk = Boolean(hit && (hit === btn || btn.contains(hit)));
-        const entry = {
-          button: describeEl(btn),
-          point: { x: round1(cx), y: round1(cy) },
-          hit: describeEl(hit),
-          ok: hitOk,
-        };
-        raycastResults.push(entry);
-        if (!hitOk) {
-          raycastViolations.push(entry);
-        }
+    for (const btn of targets) {
+      if (!isTrulyVisible(btn)) continue;
+      const r = rectOf(btn);
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      if (cx < 0 || cy < 0 || cx >= window.innerWidth || cy >= window.innerHeight) {
+        continue;
+      }
+      const hit = doc.elementFromPoint(cx, cy);
+      const hitOk = Boolean(hit && (hit === btn || btn.contains(hit)));
+      const entry = {
+        button: describeEl(btn),
+        point: { x: round1(cx), y: round1(cy) },
+        hit: describeEl(hit),
+        ok: hitOk,
+      };
+      raycastResults.push(entry);
+      if (!hitOk) {
+        raycastViolations.push(entry);
       }
     }
 
@@ -632,13 +876,21 @@ function buildXrayProbeScript({ stateName, look, isVertical }) {
       verticalTabs: IS_VERTICAL,
       visibleTabCount: tabs.length,
       innerSize: { width: window.innerWidth, height: window.innerHeight },
+      collisionPairsChecked: totalCollisionPairsChecked,
+      contrastNodesChecked: contrastResults.length,
+      svgIconsChecked,
+      raycastButtonsChecked: raycastResults.length,
       collisions: {
         scopes: collisionScopes,
+        pairsChecked: totalCollisionPairsChecked,
         count: collisions.length,
         violations: collisions,
       },
       contrast: {
+        baseCanvas: [Math.round(BASE_CANVAS.r), Math.round(BASE_CANVAS.g), Math.round(BASE_CANVAS.b)],
+        baseCanvasSource: themeCanvasInfo.source,
         checkedCount: contrastResults.length,
+        svgIconsChecked,
         violationCount: contrastViolations.length,
         results: contrastResults,
         violations: contrastViolations,
@@ -658,6 +910,8 @@ export async function runDomXrayEval() {
   const freshEyes = {
     tabCount: null,
     welcomeTabCount: null,
+    welcomeSuppressionReasons: [],
+    onboardingStatus: null,
     tabs: [],
     consoleAudit: null,
     sidebarBloatButtons: [],
@@ -712,17 +966,55 @@ export async function runDomXrayEval() {
           label: t.label || "",
           selected: Boolean(t.selected),
         }));
-        return JSON.stringify(tabs);
+        let mozHeadlessExists = false;
+        let mozHeadlessValue = "";
+        try {
+          mozHeadlessExists = Boolean(Services.env?.exists?.("MOZ_HEADLESS"));
+          mozHeadlessValue = Services.env?.get?.("MOZ_HEADLESS") || "";
+        } catch {}
+        let suppressPref = false;
+        let completedPref = false;
+        try {
+          suppressPref = Services.prefs.getBoolPref("breeze.onboarding.suppressAutoOpen", false);
+          completedPref = Services.prefs.getBoolPref("breeze.onboarding.completed", false);
+        } catch {}
+        const isInAutomation = typeof Cu !== "undefined" && Boolean(Cu.isInAutomation);
+        return JSON.stringify({
+          tabs,
+          onboardingStatus: {
+            isInAutomation,
+            mozHeadlessExists,
+            mozHeadlessValue,
+            suppressPref,
+            completedPref,
+          },
+        });
       })()`);
-      const tabs = JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      const tabs = parsed.tabs;
+      const onboardingStatus = parsed.onboardingStatus;
       const welcomeTabs = tabs.filter((t) => {
         const u = String(t.url || '').toLowerCase();
         return u.startsWith('about:breeze-welcome') || u.includes('breeze-welcome');
       });
 
+      const suppressionReasons = [];
+      if (onboardingStatus.isInAutomation) suppressionReasons.push('Cu.isInAutomation');
+      if (onboardingStatus.mozHeadlessExists || onboardingStatus.mozHeadlessValue) {
+        suppressionReasons.push('MOZ_HEADLESS');
+      }
+      if (onboardingStatus.suppressPref) {
+        suppressionReasons.push('breeze.onboarding.suppressAutoOpen');
+      }
+      if (onboardingStatus.completedPref) {
+        suppressionReasons.push('breeze.onboarding.completed');
+      }
+
       freshEyes.tabs = tabs;
       freshEyes.tabCount = tabs.length;
       freshEyes.welcomeTabCount = welcomeTabs.length;
+      freshEyes.onboardingStatus = onboardingStatus;
+      freshEyes.welcomeSuppressionReasons = suppressionReasons;
 
       assert.ok(
         welcomeTabs.length <= 1,
@@ -732,7 +1024,13 @@ export async function runDomXrayEval() {
         tabs.length <= 2,
         `Expected <= 2 initial tabs on fresh boot, found ${tabs.length}: ${JSON.stringify(tabs)}`
       );
-      return { tabCount: tabs.length, welcomeTabCount: welcomeTabs.length, tabs };
+      return {
+        tabCount: tabs.length,
+        welcomeTabCount: welcomeTabs.length,
+        welcomeSuppressionReasons: suppressionReasons,
+        onboardingStatus,
+        tabs,
+      };
     });
 
     // A.2 Zero-Console-Error Budget
@@ -929,6 +1227,7 @@ export async function runDomXrayEval() {
             Services.prefs.setBoolPref("breeze.ui.compactToolbar", ${JSON.stringify(st.compactToolbar)});
             Services.prefs.setStringPref("sidebar.visibility", ${JSON.stringify(st.sidebarVisibility)});
             Services.prefs.setBoolPref("sidebar.position_start", ${JSON.stringify(st.positionStart)});
+            Services.prefs.setStringPref("breeze.ui.sidebarWidth", ${JSON.stringify(st.sidebarWidth || 'm')});
             Services.prefs.setBoolPref("breeze.ui.sidebarUrlBar", true);
             themesMod.applyThemeToWindow(window, { themeId: "github", look: ${JSON.stringify(st.look)} });
             layoutMod.syncLayoutAttributes(window);
@@ -950,6 +1249,18 @@ export async function runDomXrayEval() {
         const result = JSON.parse(raw);
         xrayMatrix.states[st.name] = result;
 
+        assert.ok(
+          result.collisionPairsChecked > 0,
+          `[${st.name}] Element-count floor failed: expected collisionPairsChecked > 0, got ${result.collisionPairsChecked} (possible renamed/hidden selector)`
+        );
+        assert.ok(
+          result.contrastNodesChecked >= 3,
+          `[${st.name}] Element-count floor failed: expected contrastNodesChecked >= 3, got ${result.contrastNodesChecked} (possible renamed/hidden selector)`
+        );
+        assert.ok(
+          result.raycastButtonsChecked >= 3,
+          `[${st.name}] Element-count floor failed: expected raycastButtonsChecked >= 3, got ${result.raycastButtonsChecked} (possible renamed/hidden selector)`
+        );
         assert.equal(
           result.collisions.count,
           0,
@@ -1021,9 +1332,14 @@ export async function runDomXrayEval() {
 
         return {
           visibleTabCount: result.visibleTabCount,
+          collisionPairsChecked: result.collisionPairsChecked,
           collisionCount: result.collisions.count,
+          contrastNodesChecked: result.contrastNodesChecked,
           contrastChecked: result.contrast.checkedCount,
+          svgIconsChecked: result.svgIconsChecked,
           contrastViolations: result.contrast.violationCount,
+          baseCanvasSource: result.contrast.baseCanvasSource,
+          raycastButtonsChecked: result.raycastButtonsChecked,
           raycastProbed: result.raycast.probedCount,
           raycastViolations: result.raycast.violationCount,
         };

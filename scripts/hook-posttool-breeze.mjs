@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Antigravity PostToolUse hook for Breeze.
- * Runs Layer 0 (`npm run audit:static`, <2s) after writes/edits to governed Gecko files
- * (overlay/, patches/, configs/, packaging/, surfer.json).
+ * Runs BOTH Layer 0 (`scripts/audit-anti-zen.mjs`) AND the FF 162 Contract Guard
+ * (`scripts/eval-ff-contracts.mjs`) (< 1s combined) after writes/edits to governed
+ * Gecko files (overlay/, patches/, configs/, packaging/, surfer.json).
  *
  * Contract: outputs strict protojson (`{}` on pass/skip; `{"overwriteResult":"..."}` on audit failure).
  */
@@ -27,6 +28,21 @@ function shouldAudit(rawPath) {
   if (!rawPath) return false;
   const norm = rawPath.replace(/\\/g, '/');
   return /(?:^|\/)(?:overlay|patches|configs|packaging)\/|\/surfer\.json$|^surfer\.json$/.test(norm);
+}
+
+function runCheck(label, relScript, timeoutMs = 6500) {
+  const res = spawnSync(process.execPath, [path.join(PROJECT_ROOT, relScript)], {
+    cwd: PROJECT_ROOT,
+    encoding: 'utf8',
+    timeout: timeoutMs,
+  });
+  if (res.status === 0 && !res.error) return null;
+  const detail = [res.error?.message, res.stdout, res.stderr]
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+    .slice(0, 1600);
+  return { label, relScript, detail: detail || `Exited with status ${res.status}` };
 }
 
 function main() {
@@ -57,22 +73,24 @@ function main() {
     return;
   }
 
-  const res = spawnSync(process.execPath, [path.join(PROJECT_ROOT, 'scripts/audit-anti-zen.mjs')], {
-    cwd: PROJECT_ROOT,
-    encoding: 'utf8',
-    timeout: 12000,
-  });
+  const failures = [
+    runCheck('Layer 0 Anti-Zen & Security audit (`npm run audit:static`)', 'scripts/audit-anti-zen.mjs'),
+    runCheck('FF 162 API/Pref/CSS contract guard (`npm run eval:contracts`)', 'scripts/eval-ff-contracts.mjs'),
+  ].filter(Boolean);
 
-  if (res.status === 0) {
+  if (failures.length === 0) {
     process.stdout.write('{}\n');
     return;
   }
 
-  const output = ((res.stdout || '') + '\n' + (res.stderr || '')).trim().slice(0, 3000);
+  const sections = failures
+    .map((f) => `### ${f.label} FAILED\n${f.detail}`)
+    .join('\n\n');
+
   process.stdout.write(
     JSON.stringify({
       overwriteResult:
-        `Edit applied to ${editedPath}, BUT Breeze PostToolUse Layer 0 audit (\`npm run audit:static\`) FAILED:\n\n${output}\n\nFix these Anti-Zen / security violations before proceeding.`,
+        `Edit applied to ${editedPath}, BUT Breeze PostToolUse check(s) FAILED:\n\n${sections}\n\nFix these violations before proceeding.`,
     }) + '\n'
   );
 }

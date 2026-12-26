@@ -24,6 +24,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeVerificationReceipt, RECEIPT_PATH } from './eval-impact-router.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -437,6 +438,19 @@ function main() {
   const timestamp = new Date().toISOString();
   const scored = computeScorecard(results);
 
+  let receipt = null;
+  if (scored.verdict === 'PASS' && scored.hardFailCount === 0) {
+    receipt = writeVerificationReceipt({
+      scope,
+      passedSuites: selectedIds,
+      readinessScore: scored.readinessScore,
+      timestamp,
+      ok: true,
+      staged: false,
+      mergeExisting: true,
+    });
+  }
+
   const scorecard = {
     timestamp,
     scope,
@@ -449,9 +463,11 @@ function main() {
     suitesRun: selectedIds,
     deductions: scored.deductions,
     suites: scored.suites,
+    ...(receipt ? { receipt: { treeHash: receipt.treeHash, passedSuites: receipt.passedSuites } } : {}),
     artifacts: {
       scorecard: path.relative(PROJECT_ROOT, SCORECARD_PATH),
       history: path.relative(PROJECT_ROOT, HISTORY_PATH),
+      receipt: path.relative(PROJECT_ROOT, RECEIPT_PATH),
     },
   };
 

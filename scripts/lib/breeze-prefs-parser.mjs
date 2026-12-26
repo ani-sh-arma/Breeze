@@ -143,5 +143,8 @@ export const ANTI_ZEN_PREF_POLICY = Object.freeze({
   },
   minInt: {
     'security.tls.version.min': 3,
+    'security.sandbox.content.level': 4,
   },
+  // Checked at runtime in Layer 2/5, and statically if explicitly declared in breeze-prefs.js.
+  optionalIfUnset: Object.freeze(['security.sandbox.content.level']),
 });
