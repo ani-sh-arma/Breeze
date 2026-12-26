@@ -416,9 +416,19 @@ function openUnifiedExtensionsAnchored(win, anchorBtn, ev) {
           return;
         }
         if (!ue._listView && typeof pmv.getViewNode === "function") {
-          ue._listView = pmv.getViewNode(doc, "unified-extensions-view");
-          ue._listView?.addEventListener?.("ViewShowing", ue);
-          ue._listView?.addEventListener?.("ViewHiding", ue);
+          const state = sidebarUrlBarControllers.get(win);
+          const ctrlSignal = state?.ac?.signal;
+          if (!ctrlSignal) {
+            ue.togglePanel(ev);
+            return;
+          }
+          const viewNode = pmv.getViewNode(doc, "unified-extensions-view");
+          if (viewNode) {
+            ue._listView = viewNode;
+            state.initializedUnifiedExtView = viewNode;
+            ue._listView?.addEventListener?.("ViewShowing", ue, { signal: ctrlSignal });
+            ue._listView?.addEventListener?.("ViewHiding", ue, { signal: ctrlSignal });
+          }
         }
         panel.hidden = false;
         pmv.openPopup(panel, anchorBtn, {
@@ -1312,6 +1322,12 @@ export function attachSidebarUrlBarController(win) {
       } catch {
         // ignore
       }
+    }
+    if (
+      state.initializedUnifiedExtView &&
+      win?.gUnifiedExtensions?._listView === state.initializedUnifiedExtView
+    ) {
+      win.gUnifiedExtensions._listView = null;
     }
     doc.getElementById?.("breeze-sidebar-urlbar")?.remove?.();
     doc.getElementById?.("breeze-top-window-bar")?.remove?.();
