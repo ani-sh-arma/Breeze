@@ -149,12 +149,25 @@ export function openOnboarding(win, { preferAbout = true } = {}) {
 
   if (typeof win.switchToTabHavingURI === "function") {
     try {
-      const result = win.switchToTabHavingURI(uri, true);
-      if (result !== false) {
+      if (win.switchToTabHavingURI(uri, false) === true) {
         return true;
       }
     } catch {
-      // Fall through to gBrowser.addTrustedTab
+      // Fall through to gBrowser.tabs scan / open
+    }
+  }
+
+  const tabs = win.gBrowser?.tabs;
+  if (tabs && typeof tabs[Symbol.iterator] === "function") {
+    for (const tab of tabs) {
+      if (tab?.linkedBrowser?.currentURI?.spec === uri) {
+        try {
+          win.gBrowser.selectedTab = tab;
+          return true;
+        } catch {
+          break;
+        }
+      }
     }
   }
 
@@ -164,6 +177,24 @@ export function openOnboarding(win, { preferAbout = true } = {}) {
       if (tab) {
         win.gBrowser.selectedTab = tab;
       }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (typeof win.openTrustedLinkIn === "function") {
+    try {
+      win.openTrustedLinkIn(uri, "tab");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (typeof win.switchToTabHavingURI === "function") {
+    try {
+      win.switchToTabHavingURI(uri, true);
       return true;
     } catch {
       return false;

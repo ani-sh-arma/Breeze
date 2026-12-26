@@ -581,3 +581,141 @@ add_task(function test_floating_urlbar_query_enter_escape_accel_l_and_detach() {
 
   win.dispatchUnload();
 });
+
+add_task(function test_floating_sidebar_continuous_motion_does_not_reset_hide_timer() {
+  resetTestPrefs();
+  Services.prefs.setBoolPref("sidebar.verticalTabs", true);
+  Services.prefs.setBoolPref("sidebar.position_start", true);
+  Services.prefs.setBoolPref("breeze.ui.compactToolbar", true);
+  Services.prefs.setStringPref("breeze.ui.sidebarWidth", "m");
+
+  const win = makeMockWindow({ innerWidth: 1280 });
+  const scheduledIds = [];
+  const clearedIds = [];
+  const origSetTimeout = win.setTimeout;
+  const origClearTimeout = win.clearTimeout;
+  win.setTimeout = (fn, ms) => {
+    const id = origSetTimeout(fn, ms);
+    scheduledIds.push(id);
+    return id;
+  };
+  win.clearTimeout = (id) => {
+    clearedIds.push(id);
+    origClearTimeout(id);
+  };
+
+  attachLayoutController(win);
+  revealFloatingSidebar(win);
+  Assert.equal(isFloatingSidebarRevealed(win), true);
+
+  for (const clientX of [400, 450, 500, 560, 620]) {
+    win.dispatchEvent({ type: "mousemove", clientX });
+  }
+
+  Assert.equal(
+    scheduledIds.length,
+    1,
+    "Continuous mousemove outside sidebar schedules the hide timer only once"
+  );
+  Assert.equal(
+    clearedIds.length,
+    0,
+    "Continuous mousemove outside sidebar does not cancel or replace the hide timer"
+  );
+  Assert.equal(win.timers.pendingCount, 1, "Single pending hide timer remains armed");
+  Assert.equal(
+    isFloatingSidebarRevealed(win),
+    true,
+    "Sidebar stays revealed until hide timer fires"
+  );
+
+  win.timers.flushAll();
+  Assert.equal(isFloatingSidebarRevealed(win), false, "Sidebar hides cleanly after timer fires");
+  Assert.equal(win.timers.pendingCount, 0);
+
+  detachLayoutController(win);
+  win.dispatchUnload();
+});
+
+add_task(function test_floating_urlbar_newtab_search_hide_sheet_lifecycle() {
+  resetTestPrefs();
+  Services.prefs.setBoolPref("sidebar.verticalTabs", true);
+  Services.prefs.setBoolPref("breeze.ui.compactToolbar", true);
+  Services.prefs.setBoolPref("breeze.ui.sidebarUrlBar", true);
+
+  const expectedCss =
+    '@-moz-document url("about:newtab"), url("about:home") { .search-wrapper .search-inner-wrapper { visibility: hidden !important; pointer-events: none !important; } }';
+  let sss = null;
+  let sheetUri = null;
+  try {
+    sss = Cc["@mozilla.org/content/style-sheet-service;1"].getService(
+      Ci.nsIStyleSheetService
+    );
+    sheetUri = Services.io.newURI(
+      `data:text/css;charset=utf-8,${encodeURIComponent(expectedCss)}`
+    );
+  } catch {
+    // Minimal mock environment without nsIStyleSheetService
+  }
+
+  const win1 = makeMockWindow();
+  const win2 = makeMockWindow();
+  attachLayoutController(win1);
+  attachLayoutController(win2);
+
+  if (sss && sheetUri) {
+    Assert.equal(
+      sss.sheetRegistered(sheetUri, sss.USER_SHEET),
+      false,
+      "New tab search hide sheet is not registered initially"
+    );
+  }
+
+  Assert.equal(openFloatingUrlBar(win1), true);
+  Assert.equal(isFloatingUrlBarOpen(win1), true);
+  if (sss && sheetUri) {
+    Assert.equal(
+      sss.sheetRegistered(sheetUri, sss.USER_SHEET),
+      true,
+      "New tab search hide sheet registers when floating URL bar opens"
+    );
+  }
+
+  // Opening on second window keeps sheet registered; closing first window preserves it
+  Assert.equal(openFloatingUrlBar(win2), true);
+  Assert.equal(closeFloatingUrlBar(win1), true);
+  Assert.equal(closeFloatingUrlBar(win1), false, "Double close is a safe no-op");
+  if (sss && sheetUri) {
+    Assert.equal(
+      sss.sheetRegistered(sheetUri, sss.USER_SHEET),
+      true,
+      "Sheet stays registered while second window floating URL bar is open"
+    );
+  }
+
+  // Closing last window unregisters sheet cleanly
+  Assert.equal(closeFloatingUrlBar(win2), true);
+  if (sss && sheetUri) {
+    Assert.equal(
+      sss.sheetRegistered(sheetUri, sss.USER_SHEET),
+      false,
+      "Sheet unregisters when last floating URL bar closes"
+    );
+  }
+
+  // Detaching while open also cleans up state and unregisters sheet
+  Assert.equal(openFloatingUrlBar(win1), true);
+  detachLayoutController(win1);
+  Assert.equal(isFloatingUrlBarOpen(win1), false);
+  if (sss && sheetUri) {
+    Assert.equal(
+      sss.sheetRegistered(sheetUri, sss.USER_SHEET),
+      false,
+      "Sheet unregisters when layout controller detaches"
+    );
+  }
+
+  detachLayoutController(win2);
+  win1.dispatchUnload();
+  win2.dispatchUnload();
+});

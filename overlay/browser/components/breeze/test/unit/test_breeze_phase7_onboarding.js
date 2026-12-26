@@ -211,7 +211,7 @@ add_task(function test_maybe_open_onboarding_session_guard() {
   );
   Assert.equal(openedUris.length, 1);
   Assert.equal(openedUris[0].uri, WELCOME_CHROME_URI);
-  Assert.equal(openedUris[0].openNew, true);
+  Assert.equal(openedUris[0].openNew, false);
 
   Assert.equal(
     maybeOpenOnboarding(mockWin, {
@@ -251,7 +251,41 @@ add_task(function test_maybe_open_onboarding_session_guard() {
   );
   Assert.equal(openedUris.length, 3);
 
-  // Fallback path via gBrowser.addTrustedTab
+  // When switchToTabHavingURI(uri, false) returns false, openOnboarding opens
+  // exactly ONE tab via gBrowser.addTrustedTab and never calls switchToTabHavingURI(uri, true).
+  const switchCalls = [];
+  const addedTabs = [];
+  const singleOpenWin = {
+    switchToTabHavingURI(uri, openNew) {
+      switchCalls.push({ uri, openNew });
+      return false;
+    },
+    gBrowser: {
+      tabs: [{ linkedBrowser: { currentURI: { spec: "about:home" } } }],
+      selectedTab: null,
+      addTrustedTab(uri, opts) {
+        const tab = { uri, opts, linkedBrowser: { currentURI: { spec: uri } } };
+        addedTabs.push(tab);
+        singleOpenWin.gBrowser.tabs.push(tab);
+        return tab;
+      },
+    },
+  };
+  Assert.equal(openOnboarding(singleOpenWin, { preferAbout: false }), true);
+  Assert.equal(switchCalls.length, 1, "Only checks for existing tab via switchToTabHavingURI(uri, false)");
+  Assert.equal(switchCalls[0].openNew, false);
+  Assert.equal(addedTabs.length, 1, "Opens exactly ONE welcome tab");
+  Assert.deepEqual(addedTabs[0].opts, { inBackground: false });
+  Assert.equal(singleOpenWin.gBrowser.selectedTab, addedTabs[0]);
+
+  // Calling again when the welcome tab exists selects it without opening a second tab
+  const prevHomeTab = singleOpenWin.gBrowser.tabs[0];
+  singleOpenWin.gBrowser.selectedTab = prevHomeTab;
+  Assert.equal(openOnboarding(singleOpenWin, { preferAbout: false }), true);
+  Assert.equal(addedTabs.length, 1, "Existing welcome tab is reused, never duplicated");
+  Assert.equal(singleOpenWin.gBrowser.selectedTab, addedTabs[0]);
+
+  // Fallback path via gBrowser.addTrustedTab when switchToTabHavingURI is absent
   const trustedTabs = [];
   const fallbackWin = {
     gBrowser: {
@@ -266,4 +300,32 @@ add_task(function test_maybe_open_onboarding_session_guard() {
   Assert.equal(openOnboarding(fallbackWin, { preferAbout: false }), true);
   Assert.equal(trustedTabs.length, 1);
   Assert.equal(fallbackWin.gBrowser.selectedTab, trustedTabs[0]);
+
+  // Fallback path via openTrustedLinkIn when addTrustedTab is unavailable
+  const trustedLinks = [];
+  const linkFallbackWin = {
+    switchToTabHavingURI() {
+      return false;
+    },
+    openTrustedLinkIn(uri, where) {
+      trustedLinks.push({ uri, where });
+    },
+  };
+  Assert.equal(openOnboarding(linkFallbackWin, { preferAbout: false }), true);
+  Assert.equal(trustedLinks.length, 1);
+  Assert.equal(trustedLinks[0].uri, WELCOME_CHROME_URI);
+  Assert.equal(trustedLinks[0].where, "tab");
+
+  // Fallback path via switchToTabHavingURI(uri, true) returns true even if it returns false
+  const switchOnlyCalls = [];
+  const switchOnlyWin = {
+    switchToTabHavingURI(uri, openNew) {
+      switchOnlyCalls.push({ uri, openNew });
+      return false;
+    },
+  };
+  Assert.equal(openOnboarding(switchOnlyWin, { preferAbout: false }), true);
+  Assert.equal(switchOnlyCalls.length, 2);
+  Assert.equal(switchOnlyCalls[0].openNew, false);
+  Assert.equal(switchOnlyCalls[1].openNew, true);
 });

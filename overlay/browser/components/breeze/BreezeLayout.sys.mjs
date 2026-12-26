@@ -29,6 +29,52 @@ const HOVER_EDGE_ID = "breeze-sidebar-hover-edge";
 const SIDEBAR_HIDE_HYSTERESIS_PX = 20;
 const layoutControllers = new WeakMap();
 const floatingUrlBarStates = new WeakMap();
+const NEWTAB_SEARCH_HIDE_CSS =
+  '@-moz-document url("about:newtab"), url("about:home") { .search-wrapper .search-inner-wrapper { visibility: hidden !important; pointer-events: none !important; } }';
+let floatingUrlBarOpenCount = 0;
+let newtabSearchHideSheetUri = null;
+
+function getStyleSheetService() {
+  if (typeof Cc === "undefined" || typeof Ci === "undefined") return null;
+  try {
+    return Cc["@mozilla.org/content/style-sheet-service;1"].getService(
+      Ci.nsIStyleSheetService
+    );
+  } catch {
+    return null;
+  }
+}
+
+function registerNewtabSearchHideSheet() {
+  const sss = getStyleSheetService();
+  if (!sss || typeof Services === "undefined" || !Services.io) return;
+  try {
+    if (!newtabSearchHideSheetUri) {
+      const spec = `data:text/css;charset=utf-8,${encodeURIComponent(
+        NEWTAB_SEARCH_HIDE_CSS
+      )}`;
+      newtabSearchHideSheetUri = Services.io.newURI(spec);
+    }
+    if (!sss.sheetRegistered(newtabSearchHideSheetUri, sss.USER_SHEET)) {
+      sss.loadAndRegisterSheet(newtabSearchHideSheetUri, sss.USER_SHEET);
+    }
+  } catch {
+    // Ignore in restricted / mock environments
+  }
+}
+
+function unregisterNewtabSearchHideSheet() {
+  const sss = getStyleSheetService();
+  if (!sss || !newtabSearchHideSheetUri) return;
+  try {
+    if (sss.sheetRegistered(newtabSearchHideSheetUri, sss.USER_SHEET)) {
+      sss.unregisterSheet(newtabSearchHideSheetUri, sss.USER_SHEET);
+    }
+  } catch {
+    // ignore
+  }
+  newtabSearchHideSheetUri = null;
+}
 
 const timerLazy = {};
 if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGetters === "function") {
@@ -353,6 +399,9 @@ export function hideFloatingSidebar(win, { immediate = false } = {}) {
   if (!immediate && hasBlockingFloatingOverlay(doc, ctrl)) {
     return false;
   }
+  if (!immediate && ctrl?.hideTimer != null) {
+    return true;
+  }
   clearSidebarHideTimer(win);
   if (immediate) {
     root.removeAttribute("breeze-sidebar-revealed");
@@ -624,6 +673,13 @@ export function closeFloatingUrlBar(win) {
   const state = floatingUrlBarStates.get(win);
   if (!state) return false;
   floatingUrlBarStates.delete(win);
+  if (state.countedNewtabSheet) {
+    state.countedNewtabSheet = false;
+    floatingUrlBarOpenCount = Math.max(0, floatingUrlBarOpenCount - 1);
+    if (floatingUrlBarOpenCount === 0) {
+      unregisterNewtabSearchHideSheet();
+    }
+  }
   clearFloatingTimer(state, "enterCloseTimer", "cancelEnterCloseTimer");
   clearFloatingTimer(state, "blurCloseTimer", "cancelBlurCloseTimer");
   clearFloatingTimer(state, "rowPickCloseTimer", "cancelRowPickCloseTimer");
@@ -733,6 +789,7 @@ export function openFloatingUrlBar(win, options = {}) {
   const state = {
     ac,
     backdrop,
+    countedNewtabSheet: true,
     pointerDownInsideUrlbar: false,
     enterCloseTimer: null,
     cancelEnterCloseTimer: null,
@@ -743,6 +800,8 @@ export function openFloatingUrlBar(win, options = {}) {
   };
   root.setAttribute("breeze-floating-urlbar", "true");
   floatingUrlBarStates.set(win, state);
+  floatingUrlBarOpenCount++;
+  registerNewtabSearchHideSheet();
 
   const urlbarEl = doc.getElementById?.("urlbar");
 
