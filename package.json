@@ -32,6 +32,9 @@
     "eval:contracts": "node scripts/eval-ff-contracts.mjs",
     "eval:xray": "node scripts/eval-dom-xray.mjs",
     "eval:motion": "node scripts/eval-human-motion-and-roundtrip.mjs",
+    "eval:state-fuzz": "node scripts/eval-state-fuzz.mjs",
+    "eval:daily-driver": "node scripts/eval-daily-driver.mjs",
+    "eval:a11y": "node scripts/eval-a11y-keys.mjs",
     "eval:agent": "node scripts/eval-agent.mjs",
     "eval:impact": "node scripts/eval-impact-router.mjs",
     "hooks:install": "node scripts/install-git-hooks.mjs"
