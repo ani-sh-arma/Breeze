@@ -25,8 +25,11 @@ const APP_MENU_BUTTON_ID = "appMenu-breeze-settings-button";
 const APP_MENU_SETTINGS_BUTTON_ID = "appMenu-settings-button";
 const APP_MENU_MAIN_VIEW_ID = "appMenu-mainView";
 const HIDE_NATIVE_CUSTOMIZE_STYLE_ID = "breeze-hide-native-customize-style";
-const HIDE_NATIVE_CUSTOMIZE_CSS =
-  'moz-button[view="viewCustomizeSidebar"], .bottom-actions { display: none !important; }';
+const HIDE_NATIVE_CUSTOMIZE_CSS = [
+  'moz-button[view="viewCustomizeSidebar"], .bottom-actions, #sidebar-tools-and-extensions-splitter, .overflow-button { display: none !important; }',
+  '.buttons-wrapper { min-height: 0 !important; padding-block: 4px !important; justify-content: center !important; align-items: center !important; }',
+  '.tools-and-extensions { padding-block: 4px !important; justify-content: center !important; align-items: center !important; }',
+].join(" ");
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const ACTIVATION_DEDUPE_WINDOW_MS = 100;
 

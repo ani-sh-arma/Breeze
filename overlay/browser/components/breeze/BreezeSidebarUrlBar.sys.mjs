@@ -452,6 +452,14 @@ export function updateSidebarUrlBar(win) {
   const title = browser?.contentTitle || win.gBrowser?.selectedTab?.label || "";
   const info = formatSidebarUrlLabel(rawSpec, title);
 
+  const topBarTitle = doc.getElementById("breeze-top-bar-title");
+  if (topBarTitle) {
+    const trimmedTopTitle =
+      (browser?.contentTitle || "").trim() ||
+      (win.gBrowser?.selectedTab?.label || "").trim();
+    topBarTitle.textContent = trimmedTopTitle || "Breeze";
+  }
+
   const labelEl = doc.getElementById("breeze-sidebar-url-label");
   if (labelEl) {
     labelEl.textContent = info.label;
@@ -636,84 +644,13 @@ export function attachSidebarUrlBarController(win) {
   if (!sidebarContainer) return;
 
   doc.getElementById?.("breeze-sidebar-urlbar")?.remove?.();
+  doc.getElementById?.("breeze-top-window-bar")?.remove?.();
 
   const ac = new AbortController();
 
   const wrap = createHtmlEl(doc, "div");
   wrap.id = "breeze-sidebar-urlbar";
   wrap.className = "breeze-sidebar-urlbar";
-
-  // Row 0: Custom titlebar window controls (shown via CSS only when :root[customtitlebar] is set)
-  const windowRow = createHtmlEl(doc, "div");
-  windowRow.className = "breeze-sb-window-row";
-
-  const winDrag = createHtmlEl(doc, "div");
-  winDrag.className = "breeze-sb-window-drag";
-
-  const winMinBtn = makeNavButton(doc, {
-    id: "breeze-sb-win-min",
-    className: "breeze-sb-win-btn",
-    ariaLabel: "Minimize",
-    title: "Minimize",
-    iconName: "winMin",
-  });
-  winMinBtn.addEventListener(
-    "click",
-    (ev) => {
-      ev.preventDefault?.();
-      ev.stopPropagation?.();
-      win.minimize?.();
-    },
-    { signal: ac.signal }
-  );
-
-  const winMaxBtn = makeNavButton(doc, {
-    id: "breeze-sb-win-max",
-    className: "breeze-sb-win-btn",
-    ariaLabel: "Maximize or restore",
-    title: "Maximize or restore",
-    iconName: "winMax",
-  });
-  winMaxBtn.addEventListener(
-    "click",
-    (ev) => {
-      ev.preventDefault?.();
-      ev.stopPropagation?.();
-      if (win.STATE_MAXIMIZED !== undefined && win.windowState === win.STATE_MAXIMIZED) {
-        win.restore?.();
-      } else {
-        win.maximize?.();
-      }
-    },
-    { signal: ac.signal }
-  );
-
-  const winCloseBtn = makeNavButton(doc, {
-    id: "breeze-sb-win-close",
-    className: "breeze-sb-win-btn breeze-sb-win-close",
-    ariaLabel: "Close window",
-    title: "Close window",
-    iconName: "winClose",
-  });
-  winCloseBtn.addEventListener(
-    "click",
-    (ev) => {
-      ev.preventDefault?.();
-      ev.stopPropagation?.();
-      if (typeof win.BrowserCommands?.tryToCloseWindow === "function") {
-        win.BrowserCommands.tryToCloseWindow();
-      } else {
-        win.close?.();
-      }
-    },
-    { signal: ac.signal }
-  );
-
-  windowRow.appendChild(winDrag);
-  windowRow.appendChild(winMinBtn);
-  windowRow.appendChild(winMaxBtn);
-  windowRow.appendChild(winCloseBtn);
-  wrap.appendChild(windowRow);
 
   // Private window indicator badge (only in Private Browsing windows)
   if (isWindowPrivateSafe(win)) {
@@ -1170,6 +1107,89 @@ export function attachSidebarUrlBarController(win) {
     sidebarContainer.appendChild?.(wrap);
   }
 
+  // Zen-style top hover window bar mounted on documentElement (shown only with customtitlebar)
+  const topBar = createHtmlEl(doc, "div");
+  topBar.id = "breeze-top-window-bar";
+  topBar.className = "breeze-top-window-bar";
+
+  const topDrag = createHtmlEl(doc, "div");
+  topDrag.className = "breeze-top-bar-drag";
+
+  const topTitle = createHtmlEl(doc, "span");
+  topTitle.id = "breeze-top-bar-title";
+  topTitle.className = "breeze-top-bar-title";
+  topTitle.textContent = "Breeze";
+  topDrag.appendChild(topTitle);
+
+  const topControls = createHtmlEl(doc, "div");
+  topControls.className = "breeze-top-bar-controls";
+
+  const topMinBtn = makeNavButton(doc, {
+    id: "breeze-top-win-min",
+    className: "breeze-top-win-btn",
+    ariaLabel: "Minimize",
+    title: "Minimize",
+    iconName: "winMin",
+  });
+  topMinBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      win.minimize?.();
+    },
+    { signal: ac.signal }
+  );
+
+  const topMaxBtn = makeNavButton(doc, {
+    id: "breeze-top-win-max",
+    className: "breeze-top-win-btn",
+    ariaLabel: "Maximize or restore",
+    title: "Maximize or restore",
+    iconName: "winMax",
+  });
+  topMaxBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      if (win.STATE_MAXIMIZED !== undefined && win.windowState === win.STATE_MAXIMIZED) {
+        win.restore?.();
+      } else {
+        win.maximize?.();
+      }
+    },
+    { signal: ac.signal }
+  );
+
+  const topCloseBtn = makeNavButton(doc, {
+    id: "breeze-top-win-close",
+    className: "breeze-top-win-btn breeze-top-win-close",
+    ariaLabel: "Close window",
+    title: "Close window",
+    iconName: "winClose",
+  });
+  topCloseBtn.addEventListener(
+    "click",
+    (ev) => {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      if (typeof win.BrowserCommands?.tryToCloseWindow === "function") {
+        win.BrowserCommands.tryToCloseWindow();
+      } else {
+        win.close?.();
+      }
+    },
+    { signal: ac.signal }
+  );
+
+  topControls.appendChild(topMinBtn);
+  topControls.appendChild(topMaxBtn);
+  topControls.appendChild(topCloseBtn);
+  topBar.appendChild(topDrag);
+  topBar.appendChild(topControls);
+  doc.documentElement?.appendChild?.(topBar);
+
   const tabContainer = win.gBrowser?.tabContainer;
   if (tabContainer && typeof tabContainer.addEventListener === "function") {
     tabContainer.addEventListener("TabSelect", () => updateSidebarUrlBar(win), {
@@ -1294,6 +1314,7 @@ export function attachSidebarUrlBarController(win) {
       }
     }
     doc.getElementById?.("breeze-sidebar-urlbar")?.remove?.();
+    doc.getElementById?.("breeze-top-window-bar")?.remove?.();
   };
 
   sidebarUrlBarControllers.set(win, { ac, progressListener, prefObserver, domObserver, cleanup });

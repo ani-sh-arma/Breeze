@@ -1068,51 +1068,103 @@
   display: none !important;
 }
 
-:root[breeze-theme] .breeze-sb-window-row {
-  display: none;
-}
-
-:root[breeze-theme][customtitlebar][breeze-sidebar-urlbar="true"]:not([breeze-popup-window="true"]) .breeze-sb-window-row {
+/* Zen-style top hover window bar (solid surface, compositor-only reveal, zero backdrop-filter) */
+:root[breeze-theme] #breeze-top-window-bar {
+  position: fixed;
+  top: 0;
+  inset-inline: 0;
+  height: 28px;
+  z-index: 9250;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 2px 2px 4px;
+  gap: 8px;
+  padding-inline: 12px 6px;
+  box-sizing: border-box;
+  background-color: var(--breeze-frame);
+  border-bottom: 1px solid var(--breeze-hairline);
+  color: var(--breeze-ink);
+  opacity: 0;
+  transform: translateY(calc(-100% + 5px));
+  transition: opacity 110ms ease, transform 110ms ease;
+  pointer-events: auto;
+}
+
+:root[breeze-theme] #breeze-top-window-bar:hover,
+:root[breeze-theme] #breeze-top-window-bar:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+:root[breeze-theme]:not([customtitlebar]) #breeze-top-window-bar,
+:root[breeze-theme]:not([breeze-sidebar-urlbar="true"]) #breeze-top-window-bar,
+:root[breeze-theme][breeze-tabs-layout="top"] #breeze-top-window-bar,
+:root[breeze-theme][breeze-popup-window="true"] #breeze-top-window-bar,
+:root[breeze-theme][inFullscreen] #breeze-top-window-bar,
+:root[breeze-theme][inDOMFullscreen] #breeze-top-window-bar,
+:root[breeze-theme][customizing] #breeze-top-window-bar,
+:root[breeze-theme][breeze-floating-urlbar="true"] #breeze-top-window-bar {
+  display: none !important;
+}
+
+:root[breeze-theme] .breeze-top-bar-drag {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
   -moz-window-dragging: drag;
 }
 
-:root[breeze-theme] .breeze-sb-window-drag {
-  flex: 1 1 auto;
-  min-height: 18px;
-  -moz-window-dragging: drag;
+:root[breeze-theme] .breeze-top-bar-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--breeze-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+  pointer-events: none;
+}
+
+:root[breeze-theme] .breeze-top-bar-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  -moz-window-dragging: no-drag;
 }
 
 /* Respect Linux GTK/GNOME reversed CSD button placement (left-aligned Close/Max/Min) */
 @media (-moz-gtk-csd-reversed-placement) {
-  :root[breeze-theme][customtitlebar][breeze-sidebar-urlbar="true"] .breeze-sb-window-row {
+  :root[breeze-theme] #breeze-top-window-bar {
+    flex-direction: row-reverse;
+    padding-inline: 6px 12px;
+  }
+
+  :root[breeze-theme] .breeze-top-bar-controls {
     flex-direction: row-reverse;
   }
 }
 
 @media not (-moz-gtk-csd-minimize-button) {
-  :root[breeze-theme] #breeze-sb-win-min {
+  :root[breeze-theme] #breeze-top-win-min {
     display: none;
   }
 }
 
 @media not (-moz-gtk-csd-maximize-button) {
-  :root[breeze-theme] #breeze-sb-win-max {
+  :root[breeze-theme] #breeze-top-win-max {
     display: none;
   }
 }
 
 @media not (-moz-gtk-csd-close-button) {
-  :root[breeze-theme] #breeze-sb-win-close {
+  :root[breeze-theme] #breeze-top-win-close {
     display: none;
   }
 }
 
-:root[breeze-theme] .breeze-sb-win-btn {
+:root[breeze-theme] .breeze-top-win-btn {
   appearance: none !important;
   width: 22px;
   height: 22px;
@@ -1130,18 +1182,18 @@
   -moz-window-dragging: no-drag;
 }
 
-:root[breeze-theme] .breeze-sb-win-btn:hover {
+:root[breeze-theme] .breeze-top-win-btn:hover {
   background-color: var(--breeze-hover) !important;
   color: var(--breeze-ink);
 }
 
-:root[breeze-theme] .breeze-sb-win-btn[data-action="close"]:hover,
-:root[breeze-theme] .breeze-sb-win-close:hover {
+:root[breeze-theme] .breeze-top-win-btn[data-action="close"]:hover,
+:root[breeze-theme] .breeze-top-win-close:hover {
   background-color: color-mix(in srgb, var(--breeze-danger) 18%, transparent) !important;
   color: var(--breeze-danger) !important;
 }
 
-:root[breeze-theme] .breeze-sb-win-btn:focus-visible {
+:root[breeze-theme] .breeze-top-win-btn:focus-visible {
   outline: 2px solid var(--breeze-accent);
   outline-offset: 1px;
 }
@@ -1486,16 +1538,6 @@
 :root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-url-row,
 :root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-ext-strip,
 :root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-spacer {
-  display: none;
-}
-
-:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) .breeze-sb-window-row {
-  justify-content: center;
-  padding: 2px 0;
-}
-
-:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) #breeze-sb-win-min,
-:root[breeze-theme]:not([breeze-floating-sidebar="true"]) #sidebar-container:has(sidebar-main:not([expanded])) #breeze-sb-win-max {
   display: none;
 }
 

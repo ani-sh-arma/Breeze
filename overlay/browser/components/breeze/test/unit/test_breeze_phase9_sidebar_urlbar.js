@@ -113,6 +113,21 @@ function makeMockElement(tagName = "div", id = "") {
       }
       return false;
     },
+    querySelector(selector) {
+      if (selector.startsWith(".")) {
+        const cls = selector.slice(1);
+        for (const child of children) {
+          if (child.classList.contains(cls)) return child;
+          const hit = child.querySelector?.(selector);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      if (selector.startsWith("#")) {
+        return findById(el, selector.slice(1));
+      }
+      return null;
+    },
     addEventListener(type, fn, opts = {}) {
       if (opts?.signal?.aborted) return;
       if (!listeners.has(type)) {
@@ -184,11 +199,27 @@ function makeMockWindow(url = "https://www.github.com/ani-sh-arma/Breeze") {
 
   const progressListeners = new Set();
   const cmdCalls = [];
+  const winCalls = [];
   let focusCalls = 0;
   let selectCalls = 0;
 
+  const STATE_NORMAL = 3;
+  const STATE_MAXIMIZED = 1;
+
   const win = {
     closed: false,
+    STATE_MAXIMIZED,
+    windowState: STATE_NORMAL,
+    minimize: () => winCalls.push("minimize"),
+    maximize: () => {
+      winCalls.push("maximize");
+      win.windowState = STATE_MAXIMIZED;
+    },
+    restore: () => {
+      winCalls.push("restore");
+      win.windowState = STATE_NORMAL;
+    },
+    close: () => winCalls.push("close"),
     document: {
       documentElement: root,
       createElement: (tag) => makeMockElement(tag),
@@ -224,6 +255,7 @@ function makeMockWindow(url = "https://www.github.com/ani-sh-arma/Breeze") {
       back: () => cmdCalls.push("BrowserCommands.back"),
       forward: () => cmdCalls.push("BrowserCommands.forward"),
       reload: () => cmdCalls.push("BrowserCommands.reload"),
+      tryToCloseWindow: () => winCalls.push("tryToCloseWindow"),
     },
     addEventListener: (type, fn, opts) => winTarget.addEventListener(type, fn, opts),
     dispatchWinEvent: (ev) => winTarget.dispatchEvent(ev),
@@ -237,6 +269,7 @@ function makeMockWindow(url = "https://www.github.com/ani-sh-arma/Breeze") {
     _winTarget: winTarget,
     _progressListeners: progressListeners,
     _cmdCalls: cmdCalls,
+    _winCalls: winCalls,
     get _focusCalls() {
       return focusCalls;
     },
@@ -366,6 +399,77 @@ add_task(async function test_attach_update_click_and_detach() {
   );
   equal(win._sidebarContainer.children[1], win._spaceHeader);
 
+  // Sidebar URL bar no longer renders inline window controls row
+  equal(
+    bar.querySelector(".breeze-sb-window-row"),
+    null,
+    "Sidebar URL bar should not contain .breeze-sb-window-row"
+  );
+  equal(
+    win.document.getElementById("breeze-sb-win-min"),
+    null,
+    "Sidebar URL bar should not contain #breeze-sb-win-min"
+  );
+  equal(
+    win.document.getElementById("breeze-sb-win-max"),
+    null,
+    "Sidebar URL bar should not contain #breeze-sb-win-max"
+  );
+  equal(
+    win.document.getElementById("breeze-sb-win-close"),
+    null,
+    "Sidebar URL bar should not contain #breeze-sb-win-close"
+  );
+
+  // Zen-style top hover window bar mounts directly on documentElement
+  const topBar = win.document.getElementById("breeze-top-window-bar");
+  ok(Boolean(topBar), "Top hover window bar should be mounted");
+  equal(
+    topBar.parentNode,
+    win.document.documentElement,
+    "Top hover window bar should mount directly on documentElement"
+  );
+
+  const topTitle = win.document.getElementById("breeze-top-bar-title");
+  ok(Boolean(topTitle), "Top hover window bar title should exist");
+  equal(topTitle.textContent, "Breeze", "Empty tab title falls back to Breeze");
+
+  // Title syncs from active tab contentTitle / label
+  win.gBrowser.selectedBrowser.contentTitle = "Breeze Browser Repo";
+  updateSidebarUrlBar(win);
+  equal(topTitle.textContent, "Breeze Browser Repo");
+
+  win.gBrowser.selectedBrowser.contentTitle = "   ";
+  win.gBrowser.selectedTab.label = "Tab Fallback Label";
+  updateSidebarUrlBar(win);
+  equal(topTitle.textContent, "Tab Fallback Label");
+
+  // Top bar window controls wire minimize, maximize/restore, and tryToCloseWindow
+  const topMinBtn = win.document.getElementById("breeze-top-win-min");
+  const topMaxBtn = win.document.getElementById("breeze-top-win-max");
+  const topCloseBtn = win.document.getElementById("breeze-top-win-close");
+  ok(Boolean(topMinBtn), "Top minimize button mounted");
+  ok(Boolean(topMaxBtn), "Top maximize button mounted");
+  ok(Boolean(topCloseBtn), "Top close button mounted");
+
+  clickEl(topMinBtn);
+  clickEl(topMaxBtn);
+  clickEl(topMaxBtn);
+  clickEl(topCloseBtn);
+  deepEqual(win._winCalls, [
+    "minimize",
+    "maximize",
+    "restore",
+    "tryToCloseWindow",
+  ]);
+
+  // Fallback to win.close() when BrowserCommands.tryToCloseWindow is absent
+  const savedTryClose = win.BrowserCommands.tryToCloseWindow;
+  delete win.BrowserCommands.tryToCloseWindow;
+  clickEl(topCloseBtn);
+  equal(win._winCalls[win._winCalls.length - 1], "close");
+  win.BrowserCommands.tryToCloseWindow = savedTryClose;
+
   // Initial URL pill sync
   const label = win.document.getElementById("breeze-sidebar-url-label");
   const trigger = win.document.getElementById("breeze-sidebar-url-trigger");
@@ -443,6 +547,13 @@ add_task(async function test_attach_update_click_and_detach() {
   // Detach removes DOM and cleanly tears down all listeners
   detachSidebarUrlBarController(win);
   equal(win.document.getElementById("breeze-sidebar-urlbar"), null);
+  equal(win.document.getElementById("breeze-top-window-bar"), null);
+  equal(topMinBtn.listenerCount("click"), 0);
+  equal(topMaxBtn.listenerCount("click"), 0);
+  equal(topCloseBtn.listenerCount("click"), 0);
+  const callsBeforeDeadClick = win._winCalls.length;
+  clickEl(topMinBtn);
+  equal(win._winCalls.length, callsBeforeDeadClick, "No lingering top bar click listeners");
   equal(win._progressListeners.size, 0);
   equal(win._tabContainer.listenerCount("TabSelect"), 0);
   equal(win._winTarget.listenerCount("unload"), 0);
@@ -466,4 +577,20 @@ add_task(async function test_attach_without_sidebar_container() {
   };
   attachSidebarUrlBarController(win);
   equal(win.document.getElementById("breeze-sidebar-urlbar"), null);
+  equal(win.document.getElementById("breeze-top-window-bar"), null);
+});
+
+add_task(async function test_attach_removes_stale_top_window_bar() {
+  const win = makeMockWindow("https://example.com");
+  const stale = makeMockElement("div", "breeze-top-window-bar");
+  stale.setAttribute("data-stale", "true");
+  win.document.documentElement.appendChild(stale);
+
+  attachSidebarUrlBarController(win);
+  const mounted = win.document.getElementById("breeze-top-window-bar");
+  ok(Boolean(mounted), "Fresh top hover window bar should be mounted");
+  equal(mounted.getAttribute("data-stale"), null, "Stale top bar should be replaced");
+
+  detachSidebarUrlBarController(win);
+  equal(win.document.getElementById("breeze-top-window-bar"), null);
 });
