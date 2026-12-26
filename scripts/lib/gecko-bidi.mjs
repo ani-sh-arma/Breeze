@@ -196,16 +196,19 @@ export async function launchGeckoBiDi({
   startUrl = 'about:blank',
   headless = true,
   timeoutMs = 25000,
+  profileDirOverride = null,
+  keepProfileOnClose = false,
+  rawFreshProfile = false,
 } = {}) {
   const resolved = binaryOverride
     ? { binary: binaryOverride, mode: 'override' }
     : resolveGeckoBinary();
 
   const runId = `${name}-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
-  const profileDir = path.join(PROJECT_ROOT, 'build', 'test-profiles', runId);
+  const profileDir = profileDirOverride || path.join(PROJECT_ROOT, 'build', 'test-profiles', runId);
   fs.mkdirSync(profileDir, { recursive: true });
 
-  const mergedExtra = { ...TEST_HARNESS_EXTRA_PREFS, ...extraPrefs };
+  const mergedExtra = rawFreshProfile ? { ...extraPrefs } : { ...TEST_HARNESS_EXTRA_PREFS, ...extraPrefs };
 
   // When running against system Firefox (before engine/ omni.ja is built):
   //  1. Allow sandboxed content process (still at full sandbox level 4) to read ONLY Breeze's two child JSWindowActor files.
@@ -230,9 +233,11 @@ export async function launchGeckoBiDi({
     }
   }
 
-  if (applyBreezePrefs) {
+  if (rawFreshProfile && Object.keys(mergedExtra).length === 0) {
+    // Untouched fresh profile: let built Breeze defaults from breeze-prefs.js govern everything
+  } else if (applyBreezePrefs) {
     fs.writeFileSync(path.join(profileDir, 'user.js'), buildUserJsFromBreezePrefs(mergedExtra), 'utf8');
-  } else {
+  } else if (Object.keys(mergedExtra).length > 0) {
     const lines = Object.entries(mergedExtra).map(
       ([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`
     );
@@ -246,7 +251,7 @@ export async function launchGeckoBiDi({
     profileDir,
     '--remote-debugging-port=0',
     '--remote-allow-system-access',
-    startUrl,
+    ...(startUrl ? [startUrl] : []),
   ];
 
   const env = {
@@ -271,6 +276,14 @@ export async function launchGeckoBiDi({
   let nextId = 1;
   const pending = new Map();
   let outputBuf = '';
+  const appendOut = (chunk) => {
+    outputBuf += chunk.toString('utf8');
+    if (outputBuf.length > 200000) {
+      outputBuf = outputBuf.slice(-150000);
+    }
+  };
+  child.stdout.on('data', appendOut);
+  child.stderr.on('data', appendOut);
   let childExited = child.exitCode !== null || child.signalCode !== null;
   const exitPromise = new Promise((resolve) => {
     if (childExited) {
@@ -348,10 +361,12 @@ export async function launchGeckoBiDi({
     if (!childExited) {
       await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 500))]);
     }
-    try {
-      fs.rmSync(profileDir, { recursive: true, force: true });
-    } catch {
-      // ignore
+    if (!keepProfileOnClose) {
+      try {
+        fs.rmSync(profileDir, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
     }
   };
 
@@ -508,6 +523,7 @@ export async function launchGeckoBiDi({
     registerBreezeModules,
     navigate,
     captureScreenshot,
+    getOutputLog: () => outputBuf,
     getMetrics: () => readProcessTreeMetrics(realPid),
     sampleCpu: (ms = 5000) => sampleProcessTreeCpuPercent(realPid, ms),
     close: async () => {

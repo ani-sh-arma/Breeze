@@ -28,7 +28,11 @@
     "verify:drm:gecko": "node scripts/verify-drm-linux.mjs",
     "verify:wpt:gecko": "node scripts/verify-wpt-subset.mjs",
     "verify:compliance": "node scripts/verify-layer5-compliance.mjs",
-    "verify:gecko": "node scripts/verify-all-gecko.mjs"
+    "verify:gecko": "node scripts/verify-all-gecko.mjs",
+    "eval:contracts": "node scripts/eval-ff-contracts.mjs",
+    "eval:xray": "node scripts/eval-dom-xray.mjs",
+    "eval:motion": "node scripts/eval-human-motion-and-roundtrip.mjs",
+    "eval:agent": "node scripts/eval-agent.mjs"
   },
   "dependencies": {},
   "devDependencies": {}
