@@ -54,12 +54,12 @@ if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.defineESModuleGette
   try {
     ChromeUtils.defineESModuleGetters(urlbarLazy, {
       UrlbarProvider: "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs",
-      UrlbarProvidersManager: "moz-src:///browser/components/urlbar/UrlbarProvidersManager.sys.mjs",
+      ProvidersManager: "moz-src:///browser/components/urlbar/UrlbarProvidersManager.sys.mjs",
       UrlbarResult: "chrome://browser/content/urlbar/UrlbarResult.mjs",
       UrlbarShared: "chrome://browser/content/urlbar/UrlbarShared.mjs",
     });
   } catch {
-    // Minimal unit/Node harness without UrlbarProvidersManager
+    // Minimal unit/Node harness without ProvidersManager
   }
 }
 
@@ -737,18 +737,22 @@ export function toggleCommandBar(win) {
 export function registerBreezeUrlbarProvider() {
   if (registeredUrlbarProvider) return true;
   let BaseProvider;
-  let Manager;
+  let ManagerClass;
   let ResultClass;
   let Shared;
   try {
     BaseProvider = urlbarLazy.UrlbarProvider;
-    Manager = urlbarLazy.UrlbarProvidersManager;
+    ManagerClass = urlbarLazy.ProvidersManager;
     ResultClass = urlbarLazy.UrlbarResult;
     Shared = urlbarLazy.UrlbarShared;
   } catch {
     return false;
   }
-  if (!BaseProvider || !Manager || !ResultClass || !Shared) {
+  const manager =
+    typeof ManagerClass?.getInstanceForSap === "function"
+      ? ManagerClass.getInstanceForSap("urlbar")
+      : ManagerClass;
+  if (!BaseProvider || !manager || !ResultClass || !Shared) {
     return false;
   }
 
@@ -764,6 +768,9 @@ export function registerBreezeUrlbarProvider() {
     }
 
     async isActive(queryContext) {
+      if (queryContext?.searchMode?.source === Shared.RESULT_SOURCE.ACTIONS) {
+        return true;
+      }
       const raw = String(queryContext?.searchString || "");
       const trimmed = raw.trim();
       if (!trimmed) return false;
@@ -779,6 +786,7 @@ export function registerBreezeUrlbarProvider() {
     }
 
     async startQuery(queryContext, addCallback, controller) {
+      const inActionsMode = queryContext?.searchMode?.source === Shared.RESULT_SOURCE.ACTIONS;
       const raw = String(queryContext?.searchString || "").trim();
       const win =
         controller?.browserWindow ||
@@ -787,8 +795,8 @@ export function registerBreezeUrlbarProvider() {
           : null);
       if (!win) return;
 
-      const isCommandMode = raw.startsWith(">");
-      const subQuery = isCommandMode ? raw.slice(1).trim() : raw;
+      const isCommandMode = inActionsMode || raw.startsWith(">");
+      const subQuery = raw.startsWith(">") ? raw.slice(1).trim() : raw;
       const allEntries = buildCommandEntries(win);
 
       let matches;
@@ -819,7 +827,7 @@ export function registerBreezeUrlbarProvider() {
         pendingRuns.set(runKey, entry);
         const result = new ResultClass({
           type: Shared.RESULT_TYPE.DYNAMIC,
-          source: Shared.RESULT_SOURCE.ACTIONS,
+          source: inActionsMode ? Shared.RESULT_SOURCE.ACTIONS : Shared.RESULT_SOURCE.OTHER_LOCAL,
           suggestedIndex: isCommandMode ? idx : 1 + idx,
           payload: {
             dynamicType: "breezeCommand",
@@ -908,7 +916,7 @@ export function registerBreezeUrlbarProvider() {
 
   try {
     const provider = new BreezeUnifiedUrlbarProvider();
-    Manager.registerProvider(provider);
+    manager.registerProvider(provider);
     registeredUrlbarProvider = provider;
     return true;
   } catch {
@@ -919,7 +927,12 @@ export function registerBreezeUrlbarProvider() {
 export function unregisterBreezeUrlbarProvider() {
   if (!registeredUrlbarProvider) return;
   try {
-    urlbarLazy.UrlbarProvidersManager?.unregisterProvider?.(registeredUrlbarProvider);
+    const ManagerClass = urlbarLazy.ProvidersManager;
+    const manager =
+      typeof ManagerClass?.getInstanceForSap === "function"
+        ? ManagerClass.getInstanceForSap("urlbar")
+        : ManagerClass;
+    manager?.unregisterProvider?.(registeredUrlbarProvider);
   } catch {
     // ignore
   }

@@ -1409,7 +1409,7 @@ export function attachSpacesController(win) {
     if (state.disabled || state.isPrivate || !isSpacesEnabled()) return;
     const currentSpaces = loadSpaces();
     try {
-      const restoredWinSpace = win.SessionStore?.getWindowValue?.(win, WIN_SPACE_VALUE_KEY);
+      const restoredWinSpace = readSessionWindowValue(win, WIN_SPACE_VALUE_KEY);
       if (restoredWinSpace && currentSpaces.some((s) => s.id === restoredWinSpace)) {
         state.activeSpaceId = restoredWinSpace;
       }

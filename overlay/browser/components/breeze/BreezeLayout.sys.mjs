@@ -751,7 +751,11 @@ export function openFloatingUrlBar(win, options = {}) {
     }
     if (!skipQuery) {
       try {
-        win.gURLBar?.startQuery?.({ allowAutofill: false });
+        const queryOpts = { allowAutofill: false };
+        if (typeof initialValue === "string") {
+          queryOpts.searchString = initialValue;
+        }
+        win.gURLBar?.startQuery?.(queryOpts);
       } catch {
         // ignore
       }
