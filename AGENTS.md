@@ -10,7 +10,7 @@ This file defines non-negotiable engineering rules, architecture boundaries, bui
 
 ## 1. Mission & Product Identity
 
-**Breeze** is a minimal, fast, privacy-first desktop web browser (Linux / Ubuntu 26.04 LTS primary, cross-platform CI target) migrating from an Electron prototype (`src/`) to a **lean, surgical Firefox/Gecko fork** pinned to Firefox `162.0+` (`surfer.json`).
+**Breeze** is a minimal, fast, privacy-first desktop web browser (Linux / Ubuntu 26.04 LTS primary, cross-platform CI target) built as a **lean, surgical Firefox/Gecko fork** pinned to Firefox `162.0+` (`surfer.json`).
 
 **Core Principle:** Build a **razor-thin Breeze layer directly on top of Firefox's native 2026 primitives** (native Vertical Tabs, native Tab Groups, native Split View, native Containers, native Tab Unloading, native Reader View, native Picture-in-Picture, native WebExtensions MV2+MV3, native LoginManager/WebAuthn). Never re-implement what Gecko already provides natively.
 
@@ -58,22 +58,19 @@ Every rule below prevents a known resource/stability regression observed in heav
 
 ---
 
-## 3. Repository Layout & Migration Context
+## 3. Repository Layout
 
-During migration, the repository contains both the **legacy Electron reference implementation** (read-only spec for UX, themes, shortcuts, and feature parity) and the **new Gecko fork tree**:
+Breeze is a pure Gecko fork overlay (the legacy Electron prototype has been removed). Key directories:
 
 | Path | Role | Agent Guidance |
 |---|---|---|
-| `src/shared/themes.ts` | Reference: 5 Breeze palettes (`github`, `ocean-slate`, `tokyo-night`, `nord`, `rose-pine`) | Source of truth for Breeze CSS custom properties |
-| `src/shared/shortcuts.ts` | Reference: Breeze Linux keyboard shortcuts | Source of truth for `<keyset>` bindings |
-| `src/shared/types.ts` | Reference: Prefs & feature surface (`sleepPace`, `keepAwakeHosts`, `Curtain`, `Dusk`, `Spaces`) | Port semantics; drop Electron-only boilerplate |
-| `packaging/ubuntu26/` | Ubuntu 26.04 AppArmor (`abi/4.0`, `userns`) & `.desktop` files | Keep valid under `desktop-file-validate` and ABI 4.0 |
-| `surfer.json` & `configs/` | Upstream Firefox `162.0` pin + `mozconfig.artifact` / `mozconfig.release` | Always use `mozconfig.artifact` locally |
-| `patches/` | Minimal unified diffs against upstream `mozilla-firefox/firefox` | Atomic, numbered; zero unapproved C++/Rust diffs |
-| `overlay/browser/app/profile/breeze-prefs.js` | Anti-Zen efficiency, bloat-stripping, native UX & security defaults | Enforced by Layer 0 & Layer 2 |
+| `overlay/browser/components/breeze/` | Breeze `.sys.mjs` modules (`BreezeThemes`, `BreezeShortcuts`, `BreezeLayout`, `BreezeSpaces`, `BreezeSidebarUrlBar`, `BreezeCommandBar`, `BreezeTabSleep`, `BreezeBangs`, etc.), `JSWindowActor`s, chrome CSS, `about:breeze`, and tests | 90%+ of Breeze code MUST live here |
+| `overlay/browser/app/profile/breeze-prefs.js` | Anti-Zen efficiency, bloat-stripping, native UX & security defaults | Enforced by Layer 0, `eval:contracts` & Layer 2 |
 | `overlay/browser/branding/breeze/` | Branding `.ftl`/`.dtd`/`.properties`, `configure.sh`, icons | Built from `assets/breeze-icon.svg` |
-| `overlay/browser/components/breeze/` | Breeze `.sys.mjs` modules, `JSWindowActor`s, chrome CSS, tests | 90%+ of Breeze code MUST live here |
-| `scripts/` | Gecko CLI (`breeze-gecko.mjs`) + 6-layer verification scripts | Fast, deterministic, JSON-output capable |
+| `patches/` | Minimal unified diffs against upstream `mozilla-firefox/firefox` | Atomic, numbered; zero unapproved C++/Rust diffs |
+| `surfer.json` & `configs/` | Upstream Firefox `162.0` pin + `mozconfig.artifact` / `mozconfig.release` | Always use `mozconfig.artifact` locally |
+| `packaging/ubuntu26/` | Ubuntu 26.04 AppArmor (`abi/4.0`, `userns`) & `.desktop` files | Keep valid under `desktop-file-validate` and ABI 4.0 |
+| `scripts/` | Gecko CLI (`breeze-gecko.mjs`), 6-layer verification scripts (`verify-*.mjs`), Next-Gen Agent Eval Suite (`eval-*.mjs`), and Antigravity hooks (`hook-*.mjs`) | Fast, deterministic, JSON-output capable |
 
 ---
 
@@ -91,21 +88,38 @@ During migration, the repository contains both the **legacy Electron reference i
 
 ## 5. Mandatory Agent Self-Verification
 
-**No task is complete until verified.** Run the fastest applicable layers on every edit, and run the full 6-layer gate before finalizing a feature or PR (commit atomically per global `AGENTS.md` once verified):
+**No task is complete until verified.** Run the fastest applicable layers on every edit, run the Next-Gen Agent Eval Suite (`npm run eval:agent`) before committing any UI, chrome, pref, or logic change, and run the full 6-layer + UI gate before finalizing a feature or PR (commit atomically per global `AGENTS.md` once verified):
 
 ### Inner Loop (Every Edit — 2–15 seconds)
-1. **Layer 0 — Static & Anti-Zen Audit (< 2s):** `npm run audit:static`
-2. **Fast Rebuild (when `engine/` is built — 2–10s):** `npm run gecko:build:faster`
-3. **Layer 1 — Unit & XPCOM Tests (2–8s):** `npm run verify:unit:gecko`
+1. **Layer 0 — Static & Anti-Zen Audit (< 2s):** `npm run audit:static` (also auto-triggered by PostToolUse hook)
+2. **Upstream FF 162 Contract Guard (< 1s):** `npm run eval:contracts` — cross-checks every upstream Firefox API call (`SessionStore.*`, `gBrowser.*`, `SidebarController.*`, `BrowserCommands.*`, `gURLBar.*`, `ProvidersManager.*`, `ConfirmationHint.*`, `ContextualIdentityService.*`, `gUnifiedExtensions.*`), every non-`breeze.*` pref key in `breeze-prefs.js`, and every CSS custom property token against `engine/`. Catches dead/renamed upstream APIs and prefs immediately.
+3. **Fast Rebuild (when `engine/` is built — 2–10s):** `npm run gecko:build:faster`
+4. **Layer 1 — Unit & XPCOM Tests (2–8s):** `npm run verify:unit:gecko`
+
+### Agent Autonomous Evaluation Loop (Every UI, Chrome, Interaction, or Pref Change — 10–30 seconds)
+5. **Fresh-Eyes Cold-Boot & Chrome DOM X-Ray (`npm run eval:xray`, ~9s):**
+   - Boots Breeze on a **100% untouched fresh profile** (zero mock overrides) and asserts `0` startup/runtime console errors, exact first-run tab count (no duplicate Welcome tabs), and zero Mozilla bloat in `#urlbar` or `<sidebar-main>`.
+   - Runs a multi-state **Chrome DOM X-Ray** (`dark`/`light`, `docked`/`compact-zen`/`top-strip`, `left`/`right`, overflow) checking pairwise bounding-box collisions (`IoM > 1px`), true alpha-composited WCAG contrast on painted chrome text/icons, `elementFromPoint` hit-testing (button clickability + unobstructed web scrollbars), and `0` ghost windows.
+6. **60 Hz Human Motion, Isolation & Cold-Boot Restart Roundtrip (`npm run eval:motion`, ~16s):**
+   - Drives real WebDriver BiDi 60 Hz continuous pointer trajectories (floating sidebar must collapse while mouse keeps moving outside; edge brush `< 35ms` must not false-trigger; top-hover window bar reveals/retracts cleanly).
+   - Verifies HTML5 fullscreen edge-suppression, OAuth popup isolation, content-editor keyboard shortcut isolation, and unified floating URL/Command modal (`Ctrl+L`, `>`, `!bang`) latency budgets.
+   - Executes a real **two-process cold-boot SessionStore restart roundtrip** (Spaces, container tabs, pinned home URLs, and prefs survive graceful quit + relaunch).
+7. **Unified Agent Readiness Scorecard (`npm run eval:agent`, ~26s):**
+   - Orchestrates Layer 0 + `eval:contracts` + `eval:xray` + `eval:motion` sequentially. Supports `--scope=fast` (~11s), `--scope=motion` (~16s), and `--scope=full` (~26s).
+   - Writes `build/verify-gecko/agent-scorecard.json` and appends trend history to `build/verify-gecko/eval-history.jsonl`.
+   - **Commit Gate:** Require **`100/100 PASS` (`0` hard fails)** before committing any chrome UI, interaction, pref, or Gecko module change.
+8. **Mandatory Visual Screenshot Inspection (UI/CSS/Theme/Page Edits):**
+   - Whenever changing chrome CSS, layout, themes, floating URL bar, or `about:*` pages, run `npm run verify:ui:gecko` (or `npm run test:e2e:gecko`) and **visually inspect the freshly rendered PNGs in `build/verify-gecko/` using `read_file`** (e.g., `ui-compact-zen-hover-revealed.png`, `ui-newtab-search-typing.png`, `ui-floating-urlbar-modal.png`, `ui-light-theme.png`) to verify spacing, alignment, contrast, and absence of competing/duplicate controls before committing.
 
 ### Outer Loop (Feature Complete / Pre-PR — ~60–110 seconds)
-4. **Layer 2 — Privileged Chrome UI & Ghost-Window Tests:** `npm run verify:chrome:gecko`
-5. **Layer 3 — Black-Box E2E & Visual UI Screenshots:** `npm run test:e2e:gecko` (inspect `build/verify-gecko/*.png`)
-6. **Layer 4 — Perf, Memory, Tab-Sleep Savings & Idle CPU Gate:** `npm run verify:perf:gecko`
-7. **Layer 5 — Security Isolation & Ubuntu 26.04 Packaging Conformance:** `npm run verify:compliance`
-8. **All 6 Layers Together:** `npm run verify:gecko` (writes `build/verify-gecko/summary.json`)
+9. **Layer 2 — Privileged Chrome UI & Ghost-Window Tests:** `npm run verify:chrome:gecko`
+10. **Layer 3 — Black-Box E2E & Visual UI Screenshots:** `npm run test:e2e:gecko` (inspect `build/verify-gecko/*.png`)
+11. **UI/UX Gate:** `npm run verify:ui:gecko`
+12. **Layer 4 — Perf, Memory, Tab-Sleep Savings & Idle CPU Gate:** `npm run verify:perf:gecko`
+13. **Layer 5 — Security Isolation & Ubuntu 26.04 Packaging Conformance:** `npm run verify:compliance`
+14. **All Legacy Layers Together:** `npm run verify:gecko -- --strict` (writes `build/verify-gecko/summary.json`)
 
-> **WebDriver BiDi Chrome Note (Firefox 162+):** Always launch with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` + `--remote-debugging-port=0 --remote-allow-system-access` and place temp profiles under `build/test-profiles/` so runs work identically against both Snap Firefox and built Breeze binaries.
+> **WebDriver BiDi Chrome Note (Firefox 162+):** Always launch with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` + `--remote-debugging-port=0 --remote-allow-system-access` and place temp profiles under `build/test-profiles/` so runs work identically against both Snap Firefox and built Breeze binaries. Never run two Gecko eval/verification scripts concurrently on this 14 GiB RAM host.
 
 ---
 
