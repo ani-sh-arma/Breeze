@@ -723,9 +723,18 @@ export function openFloatingUrlBar(win, options = {}) {
   const root = doc?.documentElement;
   if (!doc || !root) return false;
 
-  // Never stack two competing modals: dismiss standalone command bar if present
+  // Never stack two competing modals: dismiss standalone command bar and other Breeze popovers
   try {
     doc.getElementById?.("breeze-command-backdrop")?.remove?.();
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof win.dispatchEvent === "function" && typeof win.CustomEvent === "function") {
+      win.dispatchEvent(
+        new win.CustomEvent("breeze:overlay-opening", { detail: { overlay: "floating-urlbar" } })
+      );
+    }
   } catch {
     // ignore
   }
@@ -808,6 +817,18 @@ export function openFloatingUrlBar(win, options = {}) {
   registerNewtabSearchHideSheet();
 
   const urlbarEl = doc.getElementById?.("urlbar");
+
+  if (typeof win.addEventListener === "function") {
+    win.addEventListener(
+      "breeze:overlay-opening",
+      (ev) => {
+        if (ev?.detail?.overlay !== "floating-urlbar") {
+          closeFloatingUrlBar(win);
+        }
+      },
+      { signal: ac.signal }
+    );
+  }
 
   if (typeof doc.addEventListener === "function") {
     doc.addEventListener(

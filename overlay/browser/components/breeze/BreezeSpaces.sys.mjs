@@ -454,7 +454,26 @@ export function openSpaceContextMenu(win, spaceId) {
 
   closeSpaceContextMenu(win);
 
+  try {
+    if (typeof win.dispatchEvent === "function" && typeof win.CustomEvent === "function") {
+      win.dispatchEvent(new win.CustomEvent("breeze:overlay-opening", { detail: { overlay: "space-menu" } }));
+    }
+  } catch {
+    // ignore
+  }
+
   const ac = new AbortController();
+  if (typeof win.addEventListener === "function") {
+    win.addEventListener(
+      "breeze:overlay-opening",
+      (ev) => {
+        if (ev?.detail?.overlay !== "space-menu") {
+          closeSpaceContextMenu(win);
+        }
+      },
+      { signal: ac.signal }
+    );
+  }
   let draftColour = Number.isInteger(space.colour) ? space.colour : 0;
   let draftIcon = SPACE_ICONS.includes(space.icon) ? space.icon : "home";
 

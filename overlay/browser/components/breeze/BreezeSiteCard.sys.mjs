@@ -267,7 +267,26 @@ export function openSiteCard(win) {
 
   closeSiteCard(win);
 
+  try {
+    if (typeof win.dispatchEvent === "function" && typeof win.CustomEvent === "function") {
+      win.dispatchEvent(new win.CustomEvent("breeze:overlay-opening", { detail: { overlay: "site-card" } }));
+    }
+  } catch {
+    // ignore
+  }
+
   const ac = new AbortController();
+  if (typeof win.addEventListener === "function") {
+    win.addEventListener(
+      "breeze:overlay-opening",
+      (ev) => {
+        if (ev?.detail?.overlay !== "site-card") {
+          closeSiteCard(win);
+        }
+      },
+      { signal: ac.signal }
+    );
+  }
   let renderAc = null;
 
   const card = createHtmlEl(doc, "div");
